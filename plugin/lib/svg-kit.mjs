@@ -4,11 +4,13 @@
 // (svg-live.mjs, svg-week.mjs, svg-today.mjs, svg-month.mjs, svg-work.mjs) and the street under them (svg-street.mjs)
 // import from here so every scene speaks the same visual language; lib/svg.mjs picks one per view. No
 // node:* imports: the desktop mod hooks module (no Node, no DOM) imports svg.mjs, which imports this file.
-import { AGENT_IDS, CAST, agentId } from './cast.mjs'
+import { AGENT_IDS, CAST, CAST_NIGHT, agentId } from './cast.mjs'
 import { clip, displayWidth, fmtAgo, fmtAgoAtLeast, fmtAtLeast, fmtCount, fmtMinutes, truncate } from './format.mjs'
 import { CLAWD_HEX, CLAWD_SPRITE, ROLE_HEX, STRIP_ORDER, agentShares, fnv1a, handsUp, idleGroups, plural, projectSlots, seeded } from './model.mjs'
+import { THEME } from './scenery.mjs'
 
 export { rangeWord } from './model.mjs'
+export { THEME }
 
 /** '3 desks', '1 desk' and '1 hand up', '2 hands up': model.mjs's, so the drawing and the text say it alike. */
 export { handsUp, plural }
@@ -41,12 +43,12 @@ export const CLAWD_EYE = CLAWD_HEX.eye
 
 /** Scene paint (not semantic): sky, bricks, slabs, furniture. Reuse these so a new scene sits in the same building. */
 export const K = {
-  star: '#e9e6ff', starDim: '#6f91dc', moon: '#f3ead0', sun: '#f6d860', cloud: '#f7fbff', cloudSh: '#d6e4f2',
-  brick: '#5a4334', mortar: '#47342a', parapet: '#3a2d26', parapetTop: '#6b5646',
-  wall: '#3b342e', wallLow: '#332d28', wallDark: '#1a1f2f', wallDarkLow: '#161a28',
-  slab: '#221e1a', wood: '#9a7b4f', woodD: '#6f5636', part: '#4a3d33', partHi: '#5f4f42',
-  walk: '#58514a', walkD: '#433d37', ground: '#14120f', plate: '#16110d', groupText: '#c9bda3',
-  chair: '#2a2a33', chairHi: '#3d3d4a',
+  star: THEME.sky.star, starDim: THEME.sky.starDim, moon: THEME.sky.moon, sun: THEME.sky.sun, cloud: THEME.sky.cloud, cloudSh: THEME.sky.cloudSh,
+  brick: THEME.building.brick, mortar: THEME.building.mortar, parapet: THEME.roof.parapet, parapetTop: THEME.roof.parapetTop,
+  wall: THEME.building.wall, wallLow: THEME.building.wallLow, wallDark: THEME.building.wallDark, wallDarkLow: THEME.building.wallDarkLow,
+  slab: THEME.building.slab, wood: THEME.props.wood, woodD: THEME.props.woodD, part: THEME.props.part, partHi: THEME.props.partHi,
+  walk: THEME.street.walk, walkD: THEME.street.walkD, ground: THEME.street.ground, plate: '#16110d', groupText: '#c9bda3',
+  chair: THEME.props.chair, chairHi: THEME.props.chairHi,
 }
 
 /**
@@ -54,13 +56,7 @@ export const K = {
  * the commits line's own paint (the road, the station sign, the train's shade, wheels and bogies, the headlight, the
  * cab glass by day). The street (svg-street.mjs) and the live building's basement, cut through beside it, share it.
  */
-export const UNDER = {
-  soil: '#1b1713', pebble: '#2a241e', pebbleD: '#231e19', tunnel: '#0e0d0c', tunnelRim: '#2b2622',
-  rail: '#6a625a', sleeper: '#2f2924', rock: '#110f0d', light: '#f6d860',
-  road: '#1d1b19', lane: '#8a7f5a', gutter: '#2a2520', roadEdge: '#141210', wall: '#151311', ballast: '#1a1714',
-  sign: '#16203e', signHi: '#2b3a66', cream: '#f3ead0', shade: '#a8533a', wheel: '#2a2622', bogie: '#3a342e',
-  beam: '#fff3c0', glass: '#9cc3dc', glassHi: '#d4ecf8',
-}
+export const UNDER = THEME.street.under
 
 /**
  * Whether a drawing wears the finer art (ctx.fine): the street front and the kitchen's and the meeting room's furniture
@@ -106,7 +102,15 @@ function partsOf(ch) {
     eyes: cut(() => true, eyes, eyeGrid),
   }
 }
-const PARTS = Object.fromEntries(AGENT_IDS.map((a) => [a, partsOf(CAST[a])]))
+// every character drawn: the cast and its small hours' twins
+const CHARS = [...AGENT_IDS.map((a) => CAST[a]), ...Object.values(CAST_NIGHT)]
+const PARTS = Object.fromEntries(CHARS.map((ch) => [ch.id, partsOf(ch)]))
+/** A character as a drawing shows it: its small hours' twin between 00:00 and 04:59 of a live one (not a replay). */
+const nightOf = (c, agent) => {
+  const ch = CAST[agentId(agent)]
+  const h = c.f?.now?.hour
+  return CAST_NIGHT[ch.id] && c.view !== 'timelapse' && Number.isInteger(h) && h >= 0 && h < 5 ? CAST_NIGHT[ch.id] : ch
+}
 /** CLAWD_15 cut into parts ([x, y, w, h] rects): body, armL, armR, legs, eyes, so a pose can move arms and eyes. */
 export const CL = Object.fromEntries(Object.entries(PARTS.claude).map(([k, rs]) => [k, rs.map(([x, y, w, h]) => [x, y, w, h])]))
 // Mini Clawd for interns (about half size, 11 × 6) and a micro one for the facade's tiny cells (7 × 5).
@@ -575,13 +579,17 @@ const mirror = (rs) => rs.map(([x, y, w, h]) => [25 - x - w, y, w, h])
  * it per figure: `{ 'wk-cheer': (c) => clawd(c, …) }`, or one per character with castSprites.
  */
 export function figure(c, agent, { look = [0, 0], shut = false, arms = ['out', 'out'], legs = false, sink = 0, blinkAt = null, typeDur = 0.5, typeAt = 0, lit = false } = {}) {
-  const ch = CAST[agentId(agent)]
+  const ch = nightOf(c, agent)
   const P = PARTS[ch.id]
+  const ARMS = ch.arms ?? ARM // a character may bring its own arm shapes (a narrow body wants narrow arms)
   const reach = ch.reach ?? 2
   const [lx, ly] = look.map((v) => Math.max(-reach, Math.min(reach, v)))
   const armFill = [].concat(ch.arm)
   const walking = legs === 'walk' && c.animate
+  const stepping = walking && !ch.float // a floater (Vex) keeps its feet still and bobs instead
+  const bob = (g) => (walking && ch.float ? `<g>${g}${aT(c, '0 0;0 -1', 0.5)}</g>` : g)
   let s
+  let shadow = ''
   if (fine(c)) {
     // The finer art: the figure put together from the cast's shared parts, as the live floors' are, so every figure of a
     // drawing is lit alike and a pose is a handful of <use>s (a body is drawn once, however many poses show it): its
@@ -589,29 +597,30 @@ export function figure(c, agent, { look = [0, 0], shut = false, arms = ['out', '
     // pair and a waving hand on the shared rhythms; its legs. `lit`: its shadow on the ground under its feet too.
     const plain = Boolean(c.caps?.art)
     const loop = (a, side) => (!c.animate ? null : a === 'type' ? (typeAt ? 'B' : 'A') : a === 'high' && side ? 'W' : null)
-    const arm = (side) => use(c, armName(arms[side] === 'type' ? 'out' : arms[side], side, loop(arms[side], side), shut, plain), 0, sink, ` color="${armFill[side] ?? armFill[0]}"`)
-    s = (lit ? paint([[5, 15 + sink, 18, 1, '#000/.3']]) : '') + use(c, `${ch.tag}-${shut ? 'dim' : 'lit'}`, 0, sink) +
-      (legs ? use(c, `${ch.tag}-${walking ? 'walk' : 'legs'}`, 0, sink) : '') + arm(0) + arm(1)
+    const arm = (side) => use(c, armName(arms[side] === 'type' ? 'out' : arms[side], side, loop(arms[side], side), shut, plain, ch.arms ? `${ch.tag}-` : ''), 0, sink, ` color="${armFill[side] ?? armFill[0]}"`)
+    shadow = lit ? paint([[5, 15 + sink, 18, 1, '#000/.3']]) : '' // on the ground: a floater does not bob it
+    s = use(c, `${ch.tag}-${shut ? 'dim' : 'lit'}`, 0, sink) +
+      (legs ? use(c, `${ch.tag}-${stepping ? 'walk' : 'legs'}`, 0, sink) : '') + arm(0) + arm(1)
     // its eyes the cast's too, where its look is one of the live floors' (FIGURE_EYES): they blink by themselves
     const eyes = Object.keys(FIGURE_EYES).find((k) => {
       const e = FIGURE_EYES[k]
       return (e.look?.[0] ?? 0) === look[0] && (e.look?.[1] ?? 0) === look[1] && (e.sink ?? 0) === sink && Boolean(e.shut) === shut
     })
-    if (eyes) return s + eyesOf(c, ch, eyes, 0, 0, c.animate && blinkAt != null && !shut)
+    if (eyes) return shadow + bob(s + eyesOf(c, ch, eyes, 0, 0, c.animate && blinkAt != null && !shut))
   } else {
-    const armRects = arms.map((a, side) => at(side ? mirror(ARM[a]) : ARM[a], 0, sink, armFill[side] ?? armFill[0]))
+    const armRects = arms.map((a, side) => at(side ? mirror(ARMS[a]) : ARMS[a], 0, sink, armFill[side] ?? armFill[0]))
     const moving = arms.map((a) => c.animate && (a === 'type' || a === 'high'))
-    s = paint([...at(P.body, 0, sink), ...armRects.filter((_, i) => !moving[i]).flat(), ...(legs && !walking ? at(P.legs, 0, sink) : [])])
+    s = paint([...at(P.body, 0, sink), ...armRects.filter((_, i) => !moving[i]).flat(), ...(legs && !stepping ? at(P.legs, 0, sink) : [])])
     arms.forEach((a, i) => {
       if (!moving[i]) return
       const v = a === 'high' ? '0 0;0 -1;0 0;0 0' : i ? '0 1;0 0' : '0 0;0 1'
       s += `<g>${paint(armRects[i])}${aT(c, v, a === 'high' ? 1.2 : typeDur, typeAt)}</g>`
     })
-    if (walking) s += walkLegs(c, at(P.legs, 0, sink), 15 + sink)
+    if (stepping) s += walkLegs(c, at(P.legs, 0, sink), 15 + sink)
   }
   const open = paint(at(P.eyes, lx, ly + sink))
   const dash = paint(P.eyes.map(([x, y, w, h, f]) => [x + lx, y + h - 1 + ly + sink, w, 1, f]))
-  return s + (shut ? dash : blinkAt == null ? open : blink(c, open, dash, 4.2, blinkAt))
+  return shadow + bob(s + (shut ? dash : blinkAt == null ? open : blink(c, open, dash, 4.2, blinkAt)))
 }
 
 // A walker's legs (`legs` rects, the feet on `floor`): the ones left of the middle and those right of it take turns
@@ -752,10 +761,10 @@ export const SPRITES = {
   // (0, 0) too, and its one cloud
   'sun-s': () => paint([[-1, -3, 3, 7, K.sun], [-3, -1, 7, 3, K.sun], [-2, -2, 5, 5, K.sun], [0, -5, 1, 1, K.sun], [0, 5, 1, 1, K.sun],
     [-5, 0, 1, 1, K.sun], [5, 0, 1, 1, K.sun]]),
-  'moon-s': () => sprite(MOON, { m: K.moon, M: '#d9cfae' }, -4, -4),
+  'moon-s': () => sprite(MOON, { m: K.moon, M: THEME.sky.moonShade }, -4, -4),
   cloud: () => sprite(CLOUD, { c: K.cloud, s: K.cloudSh }),
-  'cloud-dawn': () => sprite(CLOUD, { c: '#fff0ec', s: '#e0b4c8' }),
-  'cloud-dusk': () => sprite(CLOUD, { c: '#ffd2b4', s: '#c97c95' }),
+  'cloud-dawn': () => sprite(CLOUD, { c: THEME.sky.cloudDawn[0], s: THEME.sky.cloudDawn[1] }),
+  'cloud-dusk': () => sprite(CLOUD, { c: THEME.sky.cloudDusk[0], s: THEME.sky.cloudDusk[1] }),
   'cl-puff': () => cloudSprite('puff'),
   'cl-streak': () => cloudSprite('streak'),
   'cl-puffS': () => cloudSprite('puffS'),
@@ -811,7 +820,7 @@ function lightMap(ch) {
     }).join('')
   })
 }
-const LIGHT_MAP = Object.fromEntries(AGENT_IDS.map((a) => [a, lightMap(CAST[a])]))
+const LIGHT_MAP = Object.fromEntries(CHARS.map((ch) => [ch.id, lightMap(ch)]))
 // a character's body as its frames draw it: its shadow on the wall, its own colors, the light on them
 function litBody(c, ch, dark) {
   const L = lightOf(c)
@@ -885,22 +894,22 @@ function bodyFrame(c, ch, spec) {
   const fills = [].concat(ch.arm)
   // a lighter drawing's figures stand still: their arms take no light
   const plain = Boolean(c.caps?.art)
-  const arm = (side) => use(c, armName(spec.arms[side], side, spec.loop?.[side], spec.dark, plain), 0, sink, ` color="${fills[side] ?? fills[0]}"`)
+  const arm = (side) => use(c, armName(spec.arms[side], side, spec.loop?.[side], spec.dark, plain, ch.arms ? `${ch.tag}-` : ''), 0, sink, ` color="${fills[side] ?? fills[0]}"`)
   return use(c, `${ch.tag}-${spec.dark ? 'dim' : 'lit'}`, 0, sink) + (spec.legs ? use(c, `${ch.tag}-legs`, 0, sink) : '') + arm(0) + arm(1)
 }
-const armName = (shape, side, loop, dark, plain) => `arm-${shape}${side}${loop ?? ''}${dark ? 'd' : ''}${plain ? 'p' : ''}`
-function armSprite(c, shape, side, loop, dark, plain) {
-  const rs = (side ? mirror(ARM[shape]) : ARM[shape]).map(([x, y, w, h]) => [x, y, w, h, 'cur'])
+const armName = (shape, side, loop, dark, plain, key = '') => `arm-${key}${shape}${side}${loop ?? ''}${dark ? 'd' : ''}${plain ? 'p' : ''}`
+function armSprite(c, shape, side, loop, dark, plain, armsMap = ARM) {
+  const rs = (side ? mirror(armsMap[shape]) : armsMap[shape]).map(([x, y, w, h]) => [x, y, w, h, 'cur'])
   const m = paint(rs) + (plain ? '' : paint(armLight(rs, side, lightOf(c), dark)))
   const t = rhythm(c, loop, side)
   return t ? `<g>${m}${t}</g>` : m
 }
 // Eye shapes: where a character's eyes sit and how far they reach (cast.mjs); most of the cast shares Clawd's.
 const EYE_SHAPES = []
-const EYE_SHAPE = Object.fromEntries(AGENT_IDS.map((a) => {
-  const key = JSON.stringify({ eyes: PARTS[a].eyes.map(([x, y, w, h]) => [x, y, w, h]), reach: CAST[a].reach ?? 2 })
+const EYE_SHAPE = Object.fromEntries(CHARS.map((ch) => {
+  const key = JSON.stringify({ eyes: PARTS[ch.id].eyes.map(([x, y, w, h]) => [x, y, w, h]), reach: ch.reach ?? 2 })
   if (!EYE_SHAPES.includes(key)) EYE_SHAPES.push(key)
-  return [a, EYE_SHAPES.indexOf(key)]
+  return [ch.id, EYE_SHAPES.indexOf(key)]
 }))
 function eyeFrame(g, { look = [0, 0], sink = 0, shut = false }) {
   const { eyes, reach } = JSON.parse(EYE_SHAPES[g])
@@ -1175,7 +1184,7 @@ function onTimeline(c, ch, script, key, x, y) {
  * eyes blinking on their own (art 1) or not (art 2, the lightest); animate=false the still frame alone.
  */
 export function castFigure(ctx, agent, script, key, x, y, { shared } = {}) {
-  const ch = CAST[agentId(agent)]
+  const ch = nightOf(ctx, agent)
   const [b, e] = SCRIPT_STILL[script]
   if (!ctx.animate) return use(ctx, `${ch.tag}-f-${b}`, x, y) + eyesOf(ctx, ch, e, x, y)
   if (ctx.caps?.art) return use(ctx, `${ch.tag}-f-${b}`, x, y) + eyesOf(ctx, ch, e, x, y, ctx.caps.art === 1 && !FIGURE_EYES[e].shut)
@@ -1188,14 +1197,25 @@ defineSprites({
   'fig-clip': (c) => `<clipPath id="${c.id}fig-clip-p"><rect x="-10" y="-10" width="46" height="31"/></clipPath>`,
   ...Object.fromEntries(Object.keys(ARM).flatMap((shape) => [0, 1].flatMap((side) => [null, 'A', 'B', 'W'].flatMap((loop) => [false, true].flatMap((dark) =>
     [false, true].map((plain) => [armName(shape, side, loop, dark, plain), (c) => armSprite(c, shape, side, loop, dark, plain)])))))),
+  // a character with its own arm shapes (cast.mjs `arms`) gets its own set of arm sprites, keyed by its tag
+  ...Object.fromEntries(CHARS.filter((ch) => ch.arms).flatMap((ch) => {
+    const key = `${ch.tag}-`
+    const combos = []
+    for (const shape of Object.keys(ch.arms))
+      for (const side of [0, 1])
+        for (const loop of [null, 'A', 'B', 'W'])
+          for (const dark of [false, true])
+            for (const plain of [false, true])
+              combos.push([armName(shape, side, loop, dark, plain, key), (c) => armSprite(c, shape, side, loop, dark, plain, ch.arms)])
+    return combos
+  })),
   ...Object.fromEntries(EYE_SHAPES.flatMap((_, g) => Object.entries(FIGURE_EYES).flatMap(([n, spec]) => [
     [`eye${g}-${n}`, () => eyeFrame(g, spec)],
     // open eyes that blink by themselves, for a figure drawn without a timeline
     ...(spec.shut ? [] : [[`eye${g}-${n}-b`, (c) => blink(c, eyeFrame(g, spec), eyeFrame(g, { ...spec, shut: true }), 4.2, phase(`eye${g}${n}`, 4.2))]]),
   ]))),
-  ...Object.fromEntries(AGENT_IDS.flatMap((a) => {
-    const ch = CAST[a]
-    const P = PARTS[a]
+  ...Object.fromEntries(CHARS.flatMap((ch) => {
+    const P = PARTS[ch.id]
     return [
       [`${ch.tag}-lit`, (c) => litBody(c, ch, false)],
       [`${ch.tag}-dim`, (c) => litBody(c, ch, true)],
@@ -1211,10 +1231,11 @@ defineSprites({
 })
 
 function winSprite(night) {
-  const glass = night ? '#16203e' : '#9fd0f2'
-  const deco = night ? [[3, 2, 1, 1, K.star], [12, 5, 1, 1, K.starDim], [6, 5, 1, 1, K.starDim]] : [[3, 3, 4, 1, '#ffffff'],
-    [2, 4, 6, 1, '#ffffff'], [11, 2, 3, 1, '#e8f4ff']]
-  return paint([[0, 0, 18, 9, '#5c4f44'], [1, 1, 16, 7, glass], ...deco, [9, 1, 1, 7, '#5c4f44'], [0, 8, 18, 1, '#7a6a5a']])
+  const W = THEME.windows
+  const glass = night ? W.glassNight : W.glassDay
+  const deco = night ? [[3, 2, 1, 1, K.star], [12, 5, 1, 1, K.starDim], [6, 5, 1, 1, K.starDim]] : [[3, 3, 4, 1, W.glint],
+    [2, 4, 6, 1, W.glint], [11, 2, 3, 1, W.glintCool]]
+  return paint([[0, 0, 18, 9, W.frame], [1, 1, 16, 7, glass], ...deco, [9, 1, 1, 7, W.frame], [0, 8, 18, 1, W.sill]])
 }
 
 /**
@@ -1256,7 +1277,7 @@ export function brickRect(ctx, x, y, w, h) {
 // The wall's brick, one 16 × 12 tile: four courses of bricks 7 wide and 2 tall, the joints staggered, each brick lit
 // along its top row and a few a shade darker or lighter than the rest, so the wall reads as laid by hand.
 const BRICK_TILE = (() => {
-  const tone = { base: ['#62493a', K.brick], dark: ['#553e31', '#4d382c'], light: ['#6b503f', '#624939'] }
+  const tone = { base: [THEME.building.brickTone.base, K.brick], dark: THEME.building.brickTone.dark, light: THEME.building.brickTone.light }
   const courses = [[3, ['base', 'dark']], [7, ['light', 'base']], [3, ['dark', 'base']], [7, ['base', 'light']]]
   const rects = []
   courses.forEach(([joint, tones], c) => {
@@ -1653,10 +1674,7 @@ function celestialAt(ctx, arc, y0) {
 }
 
 // The glow on the horizon at dawn and dusk, warm at its heart, rosier outside: [half width, rows up, dash, color].
-const GLOWS = {
-  dawn: [[74, 18, '1 7', '#c48aa8'], [56, 14, '1 3', '#e9a29a'], [38, 10, '1 1', '#f6b48e'], [20, 6, '3 1', '#fcd3a0']],
-  dusk: [[74, 18, '1 7', '#c06a86'], [56, 14, '1 3', '#e08070'], [38, 10, '1 1', '#f39a5c'], [20, 6, '3 1', '#ffc66a']],
-}
+const GLOWS = THEME.sky.glows
 /**
  * The glow where the sun rises or sets, on the roofline at x: half an ellipse of dithered rows over it (the building
  * and its props over its foot), each step denser and warmer toward its heart; nothing but at dawn and dusk.
@@ -1676,7 +1694,7 @@ function horizonGlow(phase, x, roof) {
 }
 
 // The crown's stone: the coping's top, its face, the shade under a ledge, the dark of the dentils' bed.
-const CROWN = { hi: '#b29d7d', face: '#8a765c', shade: '#5c4c3b', bed: '#2b211b' }
+const CROWN = THEME.roof.crown
 
 /**
  * A building's brick shell from the roof down to `groundY`, and its crown: the parapet over the roof line (brick under
@@ -2006,9 +2024,9 @@ const sunSprite = () => `<g fill="none"><path stroke="currentColor" stroke-dasha
  * The sun's colors, [disc, rim]: high in the sky gold, low orange (under the dawn and the dusk, in a view at an hour of
  * its rising or its setting). Near enough that a fade from one to the other stays warm, never a beige.
  */
-export const SUN_TONES = { high: ['#ffe6a0', '#ffc04d'], low: ['#ffb35c', '#ff8a4a'] }
+export const SUN_TONES = THEME.sky.sunTones
 // The moon's light, band by band outward from its crescent: [how far from it, color, opacity].
-const MOON_LIGHT = [[1.5, '#e4ebff', '.34'], [2.9, '#b9c9f4', '.18'], [4.3, '#8fa3d8', '.09']]
+const MOON_LIGHT = THEME.sky.moonLight
 /**
  * The moon, a crescent 12 across, its middle at (0, 0): the lit side (the disc less a bite up and to the right), its
  * inner edge shaded, and its light round the crescent alone, in soft bands fainter outward (MOON_LIGHT), so the dark
@@ -2035,7 +2053,7 @@ const moonSprite = () => {
     }
   }
   return `<g fill="none">${bands.map((pts, k) => `<path stroke="${MOON_LIGHT[k][1]}" stroke-opacity="${MOON_LIGHT[k][2]}" d="${rowsOf(pts)}"/>`).join('')}` +
-    `<path stroke="${K.moon}" d="${rowsOf(lit)}"/><path stroke="#c8bea4" d="${rowsOf(edge)}"/></g>`
+    `<path stroke="${K.moon}" d="${rowsOf(lit)}"/><path stroke="${THEME.sky.moonEdge}" d="${rowsOf(edge)}"/></g>`
 }
 
 // The clouds' shapes: circles [x, y, r] over a base [x, y, w, h] for a puff, a run [from, to] a row for a streak.
@@ -2075,12 +2093,7 @@ function cloudSprite(shape) {
   return `<path fill="none" stroke="currentColor" d="${rowsOf(body)}"/><path fill="none" d="${rowsOf(rim)}"/><path stroke="none" d="${rectsOf(under)}"/>`
 }
 /** The clouds' colors in each light, as a <use>'s attributes: the body (color), the lit rim (stroke), the underside (fill). */
-export const CLOUD_TINTS = {
-  night: ['#1d2650', '#34417a', '#151b3c'],
-  dawn: ['#b49ccc', '#ffe0b8', '#f0a8a8'],
-  day: ['#e8f1fc', '#ffffff', '#b9d0ef'],
-  dusk: ['#7a6aa8', '#ffc27a', '#e88a7a'],
-}
+export const CLOUD_TINTS = THEME.cloudTints
 /** Each cloud shape's box, [w, h], and the order a sky draws them in. */
 export const CLOUD_BOX = Object.fromEntries(Object.keys(CLOUD_SHAPES).map((k) => {
   const xs = [...cloudMask(CLOUD_SHAPES[k])].map((p) => p.split(',').map(Number))
@@ -2100,26 +2113,10 @@ export const cloudTint = (light) => {
  * horizon (the city's at night, the sun's at dawn and dusk, a pale haze by day). sky() paints the ramp in bands.
  * `cloud`: the clouds' sprite (none at night: stars).
  */
-export const SKIES = {
-  night: {
-    head: [[0, '#04071a'], [30, '#0a1130'], [SKY, '#131b40']], fall: [[0.4, '#1b2250'], [0.72, '#2c275a'], [0.9, '#46305f'], [1, '#6a3d5e']],
-  },
-  twilight: {
-    head: [[0, '#0b1236'], [SKY, '#28306a']], fall: [[0.35, '#3a3878'], [0.65, '#5d4282'], [0.86, '#9a587e'], [1, '#e08a63']],
-  },
-  dawn: {
-    head: [[0, '#3a5ea8'], [SKY, '#8193cc']], fall: [[0.3, '#b4a2d2'], [0.6, '#e3b0c6'], [0.85, '#f6c4a8'], [1, '#fde0a2']],
-    cloud: 'cloud-dawn',
-  },
-  day: {
-    head: [[0, '#3e86d6'], [SKY, '#7db6e8']], fall: [[0.5, '#a2cff2'], [0.85, '#c8e4f6'], [1, '#eaf2ee']],
-    cloud: 'cloud',
-  },
-  dusk: {
-    head: [[0, '#232c6c'], [SKY, '#6b4d93']], fall: [[0.3, '#b05f8a'], [0.58, '#e3786d'], [0.82, '#f6a25c'], [1, '#ffd56e']],
-    cloud: 'cloud-dusk',
-  },
-}
+export const SKIES = Object.fromEntries(Object.entries(THEME.skies).map(([light, sky]) => [light, {
+  ...sky,
+  head: sky.head.map(([y, color]) => [y === 'SKY' ? SKY : y, color]),
+}]))
 /**
  * The light the sky is in (SKIES' keys), by the facts' night and hour, as the moon and the sun keep time
  * (celestialAt): twilight at 20:00 and 06:00, the moon low; dawn at 07:00 and 08:00, the sun rising; dusk from 17:00 to
