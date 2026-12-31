@@ -1,0 +1,63 @@
+/* The two floors under the roof: the year in recap (recap.js) and the 2.0 paper. */
+
+/* ---------------------------------------------------------------- the recap: a front of small windows, the screen on it */
+.recap { display: grid; justify-items: center; gap: 30px; padding: 30px 12px 40px; background: #171b4e; }
+.recap canvas { display: block; image-rendering: pixelated; }
+.recap .panes { position: absolute; left: 0; top: 0; }
+/* the title is told by the windows; until they are drawn, by the site's own pixel type */
+.recap-title { position: relative; height: 236px; margin: 0; font: 400 26px/52px 'Office Pixel', var(--font); text-align: center; text-transform: uppercase; color: #ffd766; }
+.recap-title span { display: block; }
+.recap[data-ready] .recap-title span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.recap-screen {
+  position: relative; width: fit-content; padding: 6px; background: #0b0713;
+  box-shadow: 0 0 0 2px #0b0713, 0 0 0 8px #8c7a5f, 0 -2px 0 8px #b8a47f, 0 0 0 10px #12122e, 8px 12px 0 8px rgb(0 0 0 / .4), 0 0 0 26px rgb(140 160 255 / .1), 0 0 0 44px rgb(140 160 255 / .05);
+}
+/* the first card, whole, until the film takes over */
+#recap-screen { width: 240px; aspect-ratio: 4 / 5; background: url(img/recap-card.png) 0 0 / 100% 100%; }
+.recap-keys { position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-self: stretch; gap: 14px; min-height: 64px; }
+.recap-keys .btn { min-height: 48px; padding-inline: 20px; font-size: 15px; text-decoration: none; }
+.recap-keys .big { min-height: 64px; padding-inline: 30px; font-size: 20px; }
+@media (min-width: 600px) { .recap-title { height: 320px; font-size: 40px; line-height: 100px; } }
+@media (min-width: 1120px) {
+  .recap { grid-template: 'screen title' auto 'screen keys' 1fr / 512px minmax(0, 1fr); justify-items: start; gap: 34px 44px; padding: 40px 34px 44px 42px; }
+  .recap-title { grid-area: title; height: 420px; padding-top: 60px; text-align: left; }
+  .recap-screen { grid-area: screen; }
+  .recap-keys { grid-area: keys; align-self: start; padding-left: 26px; }
+  #recap-screen { width: 480px; }
+}
+@media (max-width: 599px) { .recap-keys .big { width: 100%; } }
+
+/* ---------------------------------------------------------------- the news: a short paper, pinned up */
+.newsroom { padding: 16px 20px 20px; background: #3a2a1f linear-gradient(90deg, rgb(255 255 255 / .03) 50%, transparent 0) 0 0 / 8px 8px; }
+.paper {
+  --ink: #2a2019; --soft: #5c4c3d; --px: 3px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; padding: 14px 20px 18px; color: var(--ink);
+  background: #f0e5c9; box-shadow: 0 0 0 2px #cbb88f, 6px 6px 0 2px rgb(0 0 0 / .4);
+}
+.masthead { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; padding-bottom: 6px; border-bottom: 4px double var(--ink); }
+.masthead h3 { margin: 0; font: 400 20px/28px 'Office Pixel', var(--font); -webkit-font-smoothing: none; }
+.masthead p { margin: 0; font-size: 13px; line-height: 20px; }
+.masthead a { color: var(--soft); text-underline-offset: 3px; }
+.story { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; }
+.story h4 { align-self: end; margin: 0 0 2px; font-size: 18px; line-height: 24px; font-weight: 700; text-wrap: balance; }
+.story p { margin: 0; font-size: 14px; line-height: 20px; color: var(--soft); }
+/* a strip of frames, 80 x 40 art pixels each (newyear-art.mjs) */
+.film { grid-row: 1 / 3; width: calc(80 * var(--px)); height: calc(40 * var(--px)); background: 0 0 / 100% auto no-repeat; image-rendering: pixelated; box-shadow: 0 0 0 2px var(--ink); animation: film var(--long) steps(var(--frames)) infinite; }
+.film.hand { --frames: 36; --long: 4.5s; background-image: url(img/news-hand.png); }
+.film.robot { --frames: 32; --long: 4s; background-image: url(img/news-robot.png); }
+@keyframes film { to { background-position: 0 calc(-40 * var(--px) * var(--frames)); } }
+@media (prefers-reduced-motion: reduce) { .film { animation: none; } }
+@media (max-width: 1147px) { .paper { --px: 2px; } }
+@media (max-width: 859px) {
+  .newsroom { padding: 12px 8px; }
+  .paper { padding: 12px 12px 14px; }
+  .story { grid-column: 1 / -1; column-gap: 14px; }
+  .story h4 { font-size: 16px; line-height: 21px; }
+}
+.news-link .short { display: none; }
+.simple-header .news-link { font-size: 12px; }
+@media (max-width: 599px) {
+  .simple-header .long { display: none; }
+  .news-link .short { display: inline; }
+  .simple-header .news-link { font-size: 11px; }
+}

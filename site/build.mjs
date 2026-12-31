@@ -15,8 +15,19 @@ import { pageDays } from '../plugin/lib/period.mjs'
 import { EDGE, FEATURE_VIEWS, TOWER, pictureParts } from './pictures.mjs'
 import { officeScene } from './office.mjs'
 import { createInitialPictures } from './initial-pictures.mjs'
+import { sampleRecap } from '../plugin/lib/annual-recap.mjs'
+import { Sheet } from '../plugin/lib/recap-stage.mjs'
+import { recapFacts } from '../plugin/lib/recap-facts.mjs'
+import { recapTracks } from '../plugin/lib/recap-tracks.mjs'
+import { SCENES, frame } from '../plugin/lib/recap-scenes.mjs'
+import { lookOf } from '../plugin/lib/recap-poster.mjs'
+import { untouched } from '../plugin/lib/recap-touch.mjs'
+import { dress } from '../plugin/lib/recap-set.mjs'
+import { FACES, maskOf } from '../plugin/lib/recap-type.mjs'
+import { recapAtlas } from '../plugin/lib/recap-atlas.mjs'
 import { deskProps } from '../plugin/lib/svg-live.mjs'
 import { AGENT_IDS, CAST } from '../plugin/lib/cast.mjs'
+import { DEPARTMENT_WORK } from '../plugin/lib/model.mjs'
 import * as kit from '../plugin/lib/svg-kit.mjs'
 import { K, ROLE, NEON, CLOUD, MOON, CAT, CAT_LEG, PLANT, PLANT_LEG, COOLER, COOLER_LEG, VAC, ROBOT, ROBOT_LEG } from '../plugin/lib/svg-kit.mjs'
 
@@ -25,6 +36,25 @@ const ROOT = path.join(SITE, '..')
 const read = (p) => JSON.parse(fs.readFileSync(path.join(ROOT, p), 'utf8'))
 const { version } = read('plugin/.claude-plugin/plugin.json')
 const clone = (o) => structuredClone(o)
+
+// The page's New Year dress (newyear.js): a build before `until` moves the sample to the old year's last day, so the
+// app's own theme dresses its floors and its calendar; a build after it brings the plain office back.
+const SEASON = { year: 2027, eve: '2026-12-31', until: '2027-01-08' }
+const NEW_YEAR = new Date().toISOString().slice(0, 10) < SEASON.until ? SEASON : null
+/** The facts with their last day moved to `day`, every other date by as much. */
+function moved(facts, day) {
+  const by = Date.parse(day) - Date.parse(facts.now.local_date)
+  const later = (d) => new Date(Date.parse(d) + by).toISOString().slice(0, 10)
+  const move = (v) => {
+    if (typeof v === 'string') return v.replace(/^\d{4}-\d{2}-\d{2}(?=T|$)/, later)
+    if (Array.isArray(v)) return v.map(move)
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [move(k), move(x)]))
+    return v
+  }
+  const f = move(facts), of = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
+  if (f.now.weekday) f.now.weekday = of(day).slice(0, facts.now.weekday.length)
+  return f
+}
 
 // The sample keeps its five busiest projects, so the week's tower stands five floors high, in balance with the page; the
 // rest wait in storage (projects_more), as those the collector's own cap leaves out do
@@ -46,7 +76,8 @@ const REAL = [
   ['Validate the sample book with epubcheck', 'Check the edited page still prints'],
 ]
 const realNames = (text) => REAL.reduce((t, [from, to]) => t.replaceAll(`"${from}"`, `"${to}"`).replaceAll(`/${from}"`, `/${to}"`), text)
-const SAMPLE = busiest(JSON.parse(realNames(fs.readFileSync(path.join(ROOT, 'test/fixtures/facts-sample.json'), 'utf8'))))
+const FACTS = JSON.parse(realNames(fs.readFileSync(path.join(ROOT, 'test/fixtures/facts-sample.json'), 'utf8')))
+const SAMPLE = busiest(NEW_YEAR ? moved(FACTS, NEW_YEAR.eve) : FACTS)
 
 // The tower's width, 2 CSS px per art pixel. A drawing is laid out EDGE art pixels wider on each side (lib/svg-kit.mjs EDGE),
 // the margin outside its walls: rooms() takes it off, so its walls are the tower's
@@ -166,6 +197,8 @@ function ship(file) {
 try { ship('svg-menu.mjs') } catch { shipped.clear() }
 ship('svg.mjs')
 ship('svg-canvas.mjs')
+// the recap's screen (recap.js): the app's own cards
+for (const file of ['recap-facts.mjs', 'recap-tracks.mjs', 'recap-scenes.mjs', 'recap-poster.mjs', 'recap-touch.mjs', 'recap-set.mjs', 'recap-type.mjs', 'recap-stage.mjs', 'cast.mjs', 'model.mjs']) ship(file)
 const sample = JSON.stringify(samples)
 
 const img = path.join(SITE, 'img')
@@ -179,6 +212,18 @@ console.log(`initial pictures: ${initial.stats.count} assets, ${(initial.stats.b
 
 fs.writeFileSync(path.join(SITE, 'sample.json'), sample)
 console.log(`sample.json ${Math.round(sample.length / 1024)}k`)
+
+// ---- the recap's sample year
+const year = sampleRecap(2026)
+const recap = JSON.stringify({ data: year, atlas: recapAtlas() })
+fs.writeFileSync(path.join(SITE, 'recap.json'), recap)
+// the floor's title in the recap's own type, a window for a pixel (recap.js)
+const masks = ['DISCOVER', 'YOUR YEAR', 'IN RECAP'].map((line) => maskOf('text', line, 1))
+const RECAP_TITLE = {
+  width: Math.max(...masks.map((m) => m.w)),
+  lines: masks.map((m) => Array.from({ length: FACES.text.cap }, (_, y) => Array.from({ length: m.w }, (_, x) => (m.on[(y + m.top) * m.w + x] ? '#' : '.')).join(''))),
+}
+console.log(`recap.json ${Math.round(recap.length / 1024)}k`)
 
 const lib = path.join(SITE, 'lib')
 fs.rmSync(lib, { recursive: true, force: true })
@@ -199,6 +244,10 @@ const PROPS = {
 }
 fs.writeFileSync(path.join(SITE, 'data.js'), `// Written by build.mjs from plugin/lib/ and plugin/.claude-plugin/plugin.json: do not edit.
 export const VERSION = ${JSON.stringify(version)}
+// the New Year dress of the page: the year in lights and the day it comes down, or null
+export const NEW_YEAR = ${JSON.stringify(NEW_YEAR && { year: NEW_YEAR.year, until: NEW_YEAR.until })}
+// the recap floor's title, a window for a pixel
+export const RECAP_TITLE = ${JSON.stringify(RECAP_TITLE)}
 // the cast: each character's colors (hex: dark for dark grounds, light for light ones), its 17 x 10 sprite (and its
 // 11 x 6 mini and 7 x 5 micro), a legend per char, the eye chars and the eye color painted over them
 export const CAST = ${JSON.stringify(cast)}
@@ -224,7 +273,21 @@ export const INITIAL_LAYOUTS = ${JSON.stringify(initial.layouts)}
 `)
 console.log(`data.js v${version}`)
 
-// the frames and tiles, drawn from the data.js just written
+// drawn from the data.js just written
+const { newYearArt, newsStrips, png } = await import('./newyear-art.mjs')
+fs.writeFileSync(path.join(SITE, 'newyear.json'), JSON.stringify(newYearArt()))
+// the recap's first card, whole, as recap-screen.js draws it: the screen shows it until the film is in
+{
+  dress(recapAtlas())
+  const words = { names: Object.fromEntries(Object.entries(CAST).map(([id, { name }]) => [id, name])), work: DEPARTMENT_WORK }
+  const tracks = recapTracks(year, words), facts = recapFacts(year, words), [track] = tracks, card = new Sheet()
+  frame(card, track.id, SCENES[track.id].done, {
+    data: year, tracks, facts, crew: year.agents.map((a) => a.agent).slice(0, 6), index: 0, track, year: year.year,
+    look: lookOf(track.id, facts), marks: `SAMPLE · ${year.year}`, play: { ...untouched(), at: null }, spots: [], still: false,
+  })
+  fs.writeFileSync(path.join(img, 'recap-card.png'), png(card))
+}
+for (const [name, strip] of Object.entries(newsStrips())) fs.writeFileSync(path.join(img, `news-${name}.png`), png(strip))
 const { artCss } = await import('./theme.js')
 fs.writeFileSync(path.join(SITE, 'art.css'), `${artCss()}\n`)
 console.log('art.css')

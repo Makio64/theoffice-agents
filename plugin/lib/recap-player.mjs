@@ -7,6 +7,9 @@
 // The reader leads: a card waits to be left, and its picture answers a hand. Two cards ask for a guess first
 // (lib/recap-quiz.mjs) and three come out of a poster (lib/recap-poster.mjs), the first time they are met; the lift goes
 // between all the others.
+//
+// Any card can be shared: its key opens a sheet over the screen with the picture as it would go out and the words of a post
+// (lib/recap-share.mjs). Nothing leaves this computer by itself: the reader copies the picture, saves it, or starts a post.
 import { recapFacts } from './recap-facts.mjs'
 import { recapTracks } from './recap-tracks.mjs'
 import { H, Sheet, W, clamp, ease, lerp } from './recap-stage.mjs'
@@ -14,10 +17,11 @@ import { dress, signal } from './recap-set.mjs'
 import { CALL, SCENES, carried, frame, ride, ticker } from './recap-scenes.mjs'
 import { ROUND } from './recap-quiz.mjs'
 import { LEAVE, OPENING, lookOf, opens, tell } from './recap-poster.mjs'
+import { NAMED, PICTURE, POSTS, framed, postOf, unnamed } from './recap-share.mjs'
 import { press, settle, slid, spotAt, untouched } from './recap-touch.mjs'
 import { maskOf, onForeign } from './recap-type.mjs'
 
-const EXPORT = 5 // a saved card's pixels to one of the art's: 1200 × 1500
+const EXPORT = 5 // a shared card's pixels to one of the art's: 1320 × 1650, its frame counted in
 const STRIP = 19 // the strip's height while the rest of a year is read (ticker())
 const LIFT = 0.62 // seconds from a card to the next
 const BUSY = 30 // how often to ask again, a second apart, while the office is reading another year
@@ -88,6 +92,8 @@ const REPLAY = ['..###..', '.#...#.', '#.....#', '#..#..#', '#..##.#', '...###.'
 const CROSS = ['##...##', '.##.##.', '..###..', '...#...', '..###..', '.##.##.', '##...##']
 const HAND = ['...##....', '...##....', '...##....', '...####..', '...######', '##.######', '#########', '.########', '..######.', '..######.']
 const DISK = ['#########', '#..###..#', '#..###..#', '#..###..#', '#.......#', '#.#####.#', '#.#####.#', '#.#####.#', '#########']
+const SHARE = ['....#....', '...###...', '..#.#.#..', '....#....', '....#....', '##..#..##', '#.......#', '#.......#', '#########']
+const TICKED = ['#########', '#.......#', '#.....#.#', '#....##.#', '#.#.##..#', '#.###...#', '#..#....#', '#.......#', '#########'], OPEN = TICKED.map((r, y) => (y && y < 8 ? '#.......#' : r))
 
 const NOTCH = 'polygon(var(--u) 0,calc(100% - var(--u)) 0,calc(100% - var(--u)) var(--u),100% var(--u),100% calc(100% - var(--u)),calc(100% - var(--u)) calc(100% - var(--u)),calc(100% - var(--u)) 100%,var(--u) 100%,var(--u) calc(100% - var(--u)),0 calc(100% - var(--u)),0 var(--u),var(--u) var(--u))'
 const RIVETS = [['3', '3'], ['100% - 5', '3'], ['3', '100% - 5'], ['100% - 5', '100% - 5']].map(([x, y]) => {
@@ -107,16 +113,16 @@ html:has(#office-recap[open]){overflow:hidden}
 #office-recap header{display:flex;align-items:center;gap:calc(2*var(--u));padding:calc(5*var(--u)) calc(3*var(--u)) calc(3*var(--u))}
 #office-recap .brand{flex:1;min-width:0;overflow:hidden;color:#e9dfc7}
 #office-recap .year{display:grid;place-items:center;height:calc(15*var(--u));padding:0 calc(5*var(--u));background:#14100c;color:#ff9d5c;clip-path:${NOTCH}}
-#office-recap button{all:unset;box-sizing:border-box;position:relative;display:grid;min-width:max(calc(16*var(--u)),32px);min-height:max(calc(17*var(--u)),34px);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-#office-recap button i{display:flex;align-items:center;justify-content:center;gap:calc(3*var(--u));padding:0 calc(5*var(--u)) calc(2*var(--u));font-style:normal;color:#2a211b;background:linear-gradient(#fffaf0 0 0) 0 0/100% var(--u) no-repeat,linear-gradient(#a3967b 0 0) 0 100%/100% calc(2*var(--u)) no-repeat,#e9dfc7;clip-path:${NOTCH}}
-#office-recap button:hover:not(:disabled) i{background-color:#fbf3df}
-#office-recap button.go i{color:#fff6ea;background:linear-gradient(#f5a58f 0 0) 0 0/100% var(--u) no-repeat,linear-gradient(#9e4a35 0 0) 0 100%/100% calc(2*var(--u)) no-repeat,#e07a61}
-#office-recap button.go:hover:not(:disabled) i{background-color:#ea8a72}
-#office-recap button:active:not(:disabled) i{padding:calc(2*var(--u)) calc(5*var(--u)) 0;background:linear-gradient(#00000038 0 0) 0 0/100% calc(2*var(--u)) no-repeat,#d2c5a8}
-#office-recap button.go:active:not(:disabled) i{background-color:#cc6a52}
+#office-recap :is(button,a){all:unset;box-sizing:border-box;position:relative;display:grid;min-width:max(calc(16*var(--u)),32px);min-height:max(calc(17*var(--u)),34px);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#office-recap :is(button,a) i{display:flex;align-items:center;justify-content:center;gap:calc(3*var(--u));padding:0 calc(5*var(--u)) calc(2*var(--u));font-style:normal;color:#2a211b;background:linear-gradient(#fffaf0 0 0) 0 0/100% var(--u) no-repeat,linear-gradient(#a3967b 0 0) 0 100%/100% calc(2*var(--u)) no-repeat,#e9dfc7;clip-path:${NOTCH}}
+#office-recap :is(button,a):hover:not(:disabled) i{background-color:#fbf3df}
+#office-recap :is(button,a).go i{color:#fff6ea;background:linear-gradient(#f5a58f 0 0) 0 0/100% var(--u) no-repeat,linear-gradient(#9e4a35 0 0) 0 100%/100% calc(2*var(--u)) no-repeat,#e07a61}
+#office-recap :is(button,a).go:hover:not(:disabled) i{background-color:#ea8a72}
+#office-recap :is(button,a):active:not(:disabled) i{padding:calc(2*var(--u)) calc(5*var(--u)) 0;background:linear-gradient(#00000038 0 0) 0 0/100% calc(2*var(--u)) no-repeat,#d2c5a8}
+#office-recap :is(button,a).go:active:not(:disabled) i{background-color:#cc6a52}
 #office-recap button:disabled{cursor:default}
 #office-recap button:disabled i{color:#2c2620;background:linear-gradient(#37302a 0 0) 0 100%/100% calc(2*var(--u)) no-repeat,#4f463b}
-#office-recap :is(button,summary):focus-visible{outline:var(--u) solid #f6d860;outline-offset:var(--u)}
+#office-recap :is(button,a,summary):focus-visible{outline:var(--u) solid #f6d860;outline-offset:var(--u)}
 #office-recap .screen{position:relative;padding:calc(2*var(--u));background:#0e0b09;clip-path:${NOTCH};width:calc(${W}*var(--px) + 4*var(--u))}
 #office-recap .art{display:block;width:calc(${W}*var(--px));height:calc(${H}*var(--px));background:#050818;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #office-recap[data-crisp=true] canvas{image-rendering:pixelated}
@@ -155,14 +161,28 @@ html:has(#office-recap[open]){overflow:hidden}
 #office-recap .notice:not(:empty){padding:4px calc(3*var(--u)) 8px;color:#ffc55c}
 #office-recap[data-slim=true] .shell{width:calc(${W}*var(--px) + 2*var(--u));padding:0 0 calc(4*var(--u));border-width:0}
 #office-recap[data-slim=true] .screen{padding:calc(2*var(--u)) var(--u);width:auto}
-#office-recap[data-keys=few] .save svg+svg{display:none}
+#office-recap .pad .share i{background-color:#f6d860}
+#office-recap .pad .share:hover:not(:disabled) i{background-color:#ffe98a}
+#office-recap .pad .share:disabled i{background-color:#4f463b}
+#office-recap .sheet{position:absolute;inset:calc(2*var(--u));display:flex;flex-direction:column;gap:calc(5*var(--u));padding:calc(7*var(--u));overflow:auto;scrollbar-width:none;background:#120e1cf5;color:#fff4dc}
+#office-recap .sheet canvas{flex:none;width:calc(${PICTURE.w * 0.44}*var(--px));height:calc(${PICTURE.h * 0.44}*var(--px));image-rendering:auto;outline:var(--u) solid #c9a24a}
+#office-recap .sheet .out{display:flex;gap:calc(7*var(--u))}
+#office-recap .sheet .say{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:calc(4*var(--u));min-width:0}
+#office-recap .sheet .top{display:flex;align-items:center;justify-content:space-between;width:100%;color:#ffcf2e}
+#office-recap .sheet p{margin:0}
+#office-recap .sheet .post{flex:1;font-size:12px;overflow-wrap:anywhere;white-space:pre-line}
+#office-recap .sheet .ways{display:flex;flex-wrap:wrap;gap:calc(3*var(--u))}
+#office-recap .sheet .ways>*{flex:1 1 auto}
+#office-recap .sheet .done{min-height:1.5em;color:#a6ff5c}
+#office-recap .sheet .done[data-bad=true]{color:#ffc55c}
+#office-recap[data-keys=few] .share svg+svg{display:none}
 #office-recap[data-keys=few] :is(.pad,.answers){gap:calc(2*var(--u))}
 #office-recap[data-keys=few] .pad .go{min-width:max-content}
 #office-recap[data-keys=few] .answers{min-width:0}
 #office-recap[data-keys=few] .answers button{flex:1 1 0;min-width:0}
 #office-recap[data-keys=few] .answers button i{padding-left:0;padding-right:0}
 #office-recap[data-keys=few] .lamps i{width:calc(100% - var(--u));max-width:calc(11*var(--u))}
-@media(pointer:coarse){#office-recap button{min-width:44px;min-height:44px}#office-recap .lamps button{min-width:0;min-height:32px}#office-recap .answers button{min-width:38px}}
+@media(pointer:coarse){#office-recap :is(button,a){min-width:44px;min-height:44px}#office-recap .lamps button{min-width:0;min-height:32px}#office-recap .answers button{min-width:38px}}
 @media(prefers-reduced-motion:no-preference){#office-recap .tape{transition:height .32s steps(8),margin .32s steps(8)}
 #office-recap .message button{transition:opacity .2s steps(4),translate .2s steps(4)}#office-recap .message[data-up=false] button{opacity:0;translate:0 calc(12*var(--u));pointer-events:none}
 #office-recap[open] .shell{animation:recap-in .24s steps(5) both}@keyframes recap-in{from{opacity:0;translate:0 calc(10*var(--u))}}
@@ -172,13 +192,13 @@ html:has(#office-recap[open]){overflow:hidden}
 // ---------------------------------------------------------------- the dialog
 
 /**
- * Opens the recap on `currentYear`. `kit` is recapTracks()'s, the agents' names and the departments' words;
- * `fetchYear(year, polling)` resolves with a year's recap (lib/annual-recap.mjs), perhaps `partial` while older files are
- * still read (it is asked again, `polling`, every five seconds), or `paused` until the reader asks for more. It rejects
- * with a `busy` error while the office is on another year, and is asked again shortly. `saves`, whether a card can be kept
- * as a PNG.
+ * Opens the recap on the year `first`; `currentYear` is the last it goes to. `kit` is recapTracks()'s, the agents' names
+ * and the departments' words; `fetchYear(year, polling)` resolves with a year's recap (lib/annual-recap.mjs), perhaps
+ * `partial` while older files are still read (it is asked again, `polling`, every five seconds), or `paused` until the
+ * reader asks for more. It rejects with a `busy` error while the office is on another year, and is asked again shortly.
+ * `saves`, whether a card's picture can be copied and kept as a PNG.
  */
-export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
+export function openRecap(kit, fetchYear, currentYear, { saves = true, first = currentYear } = {}) {
   // one that has just been closed is still in the page for a moment: it does not stand in the way of the next
   const id = 'office-recap', was = document.getElementById(id)
   if (was?.open) return
@@ -242,15 +262,49 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
   const lamps = element('div', 'lamps'), pad = element('div', 'pad')
   const prev = button('Previous card', () => show(index - 1), 'back', lettering(LEFT))
   const toy = button('Play with this card', poke, 'toy', lettering(HAND))
-  const save = button('Save PNG of this card', download, 'save', lettering(DISK), lettering('Save PNG'))
+  const share = button('Share this card', () => (sheet.hidden ? offer() : shut()), 'share', lettering(SHARE), lettering('Share'))
   const next = button('Next card', onward, 'go', lettering('Next'), lettering(RIGHT))
-  save.hidden = !saves
   // while a guess is asked for, a key an answer
   const answers = element('div', 'answers')
   answers.setAttribute('role', 'group')
   answers.hidden = true
-  pad.append(prev, answers, toy, save, next)
+  pad.append(prev, answers, toy, share, next)
   nav.append(lamps, pad)
+
+  // the sheet a card is shared from: the picture as it goes out, the post, whether projects are named, and the ways out
+  const sheet = element('section', 'sheet')
+  sheet.setAttribute('aria-label', 'Sharing')
+  sheet.hidden = true
+  const top = element('div', 'top'), say = element('div', 'say'), out = element('div', 'out'), ways = element('div', 'ways')
+  top.append(lettering('Share', 'bold'), button('Close sharing', () => shut(), '', lettering(CROSS)))
+  const proof = element('canvas')
+  proof.setAttribute('aria-hidden', 'true')
+  const post = element('p', 'post')
+  const named = button('', () => { bare = !bare; done(); write() })
+  say.append(top, post, named)
+  out.append(proof, say)
+  const done = (words = '', bad = false) => { told.textContent = words; told.dataset.bad = String(bad) }
+  const told = element('p', 'done')
+  told.setAttribute('role', 'status')
+  // on a phone the apps come first, on a computer the sites
+  const thumb = window.matchMedia('(pointer: coarse)').matches
+  const pass = button('Share with an app', () => { hand() }, thumb ? 'go' : '', lettering('Share…'))
+  const posts = Object.keys(POSTS).map((where) => {
+    const el = element('a', where === 'X' && !thumb ? 'go' : ''), face = element('i')
+    rename(el, `Post on ${where}`)
+    el.target = '_blank'
+    el.rel = 'noopener noreferrer'
+    face.append(lettering(`Post on ${where}`))
+    el.append(face)
+    el.addEventListener('click', (e) => start(e, el, where))
+    return el
+  })
+  const copies = button('Copy the picture', () => { copyPicture().then((ok) => (ok ? done('Picture copied.') : done('Could not copy it here. Save it instead.', true))) }, '', lettering('Copy picture'))
+  const save = button('Save PNG of this card', download, 'save', lettering(DISK), lettering('Save PNG'))
+  ways.append(...(thumb ? [pass, ...posts] : [...posts, pass]), copies, save)
+  sheet.append(out, ways, told)
+  screen.append(sheet)
+
   const notes = element('details'), summary = element('summary'), lines = element('div')
   summary.setAttribute('aria-label', 'Stats & notes')
   summary.append(lettering(RIGHT.map((r) => r.slice(0, 5))), lettering('Stats & notes'))
@@ -260,11 +314,13 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
   shell.append(header, screen, caption, nav, notes, notice)
   modal.append(element('style', '', STYLE), shell)
 
-  let tracks = [], index = 0, request = 0, data = null, facts = null, year = currentYear, timer = null, busy = 0
+  let tracks = [], index = 0, request = 0, data = null, facts = null, year = first, timer = null, busy = 0
   // the guesses made, by card (null: it was skipped); the cards that have been on, which come without their poster again;
   // and the part of the picture the hand's key has just played with
   const guesses = new Map(), met = new Set()
   let poked = -1
+  // whether a shared picture goes without its projects' names: it does until the reader says so
+  let bare = true
 
   // ---- the screen
 
@@ -429,13 +485,13 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
   const won = () => [...guesses.values()].filter(Boolean).length
   const scored = (item) => item.id === 'credits' && [...guesses.values()].some((g) => g !== null)
   const score = (item) => (scored(item) ? { ...item, rows: [['Guessed right', `${won()} of ${asked().length}`], ...item.rows] } : item)
-  function remarks(item) {
+  function remarks(item, facts) {
     if (!scored(item)) return facts
     const k = won() / asked().length, words = k >= 0.8 ? 'You know your office by heart!' : k >= 0.5 ? 'You do drop by now and then.' : 'You should come in more often!'
     return { ...facts, cards: { ...facts.cards, credits: [words, ...facts.cards.credits] } }
   }
-  const cardState = (n) => ({
-    data, tracks, track: score(tracks[n]), index: n, crew: crewOf(data), year, facts: remarks(tracks[n]), look: lookOf(tracks[n].id, facts),
+  const cardState = (n, of = { data, tracks, facts }) => ({
+    ...of, track: score(of.tracks[n]), index: n, crew: crewOf(data), year, facts: remarks(of.tracks[n], of.facts), look: lookOf(tracks[n].id, facts),
     marks: [data.sample ? 'SAMPLE' : '', data.partial === true ? 'PARTIAL' : ''].filter(Boolean).join(' ') + (data.sample || data.partial === true ? ' · ' : '') + year,
   })
   // the key on the right: from a question or a poster to its card, else on to the next; after the last, all over again
@@ -479,8 +535,10 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
       const { ask, round, of, picked } = on.state
       if (picked < 0) caption.textContent = [year, place, `Question ${round} of ${of}`, ask.ask, ...ask.options.map(({ text }, i) => `${'ABCD'[i]}: ${text}`)].join('. ')
       lines.replaceChildren(element('p', '', 'Guess first: the card and its notes come after your answer.'))
+      shut()
       return
     }
+    if (!sheet.hidden) { done(); write() }
     const summary = [item.title, item.lead, item.caption].join(' · ')
     const rows = item.rows.map((row) => row.filter(Boolean).join(' · '))
     if (item.id === 'beat') data.monthly.forEach((minutes, month) => {
@@ -507,8 +565,8 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
     prev.disabled = none || !index
     answers.hidden = !asks
     toy.hidden = Boolean(asks)
-    save.hidden = Boolean(asks) || !saves
-    toy.disabled = save.disabled = next.disabled = none
+    share.hidden = Boolean(asks)
+    toy.disabled = share.disabled = save.disabled = next.disabled = none
     const words = asks ? (asks.picked < 0 ? 'Skip' : 'Next') : again ? 'Replay' : 'Next'
     rename(next, asks ? (asks.picked < 0 ? 'Skip the question' : 'See the card') : again ? 'Replay recap' : 'Next card')
     next.children[0].replaceChildren(lettering(words), lettering(again && !asks ? REPLAY : RIGHT))
@@ -589,6 +647,7 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
     data = facts = null
     afresh()
     notes.open = false
+    shut()
     floors()
     caption.textContent = notice.textContent = ''
     play('loading', { crew: MOVERS }, { dir, words: String(year) })
@@ -674,26 +733,97 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
     }
   }
 
-  // The card as it stands, or as it ends if it is still being told, five of the file's pixels to one of the art's.
+  // ---- sharing
+
+  function offer() {
+    if (!tracks.length || on.name === 'quiz') return
+    skip()
+    bare = !data.sample
+    done()
+    write()
+    sheet.hidden = false
+    share.setAttribute('aria-expanded', 'true')
+    ;[...ways.children].find((el) => !el.hidden)?.focus?.()
+  }
+  function shut() {
+    if (sheet.hidden) return
+    sheet.hidden = true
+    share.setAttribute('aria-expanded', 'false')
+    share.focus?.()
+  }
+  /** Puts the card that is on into the sheet. */
+  function write() {
+    const item = score(tracks[index]), words = postOf(item, data, facts), names = NAMED.has(item.id)
+    shared(proof, 3)
+    post.textContent = words
+    for (const [i, to] of Object.values(POSTS).entries()) posts[i].href = to(words)
+    named.hidden = !names
+    if (names) {
+      rename(named, bare ? 'Show project names' : 'Hide project names')
+      named.setAttribute('aria-pressed', String(bare))
+      named.children[0].replaceChildren(lettering(bare ? TICKED : OPEN), lettering('Hide names'))
+    }
+    save.hidden = !saves
+    copies.hidden = !saves || !window.ClipboardItem || !navigator.clipboard?.write
+    pass.hidden = !saves || !sends()
+  }
+  // whether this browser hands pictures to other apps
+  const sends = () => { try { return Boolean(navigator.canShare?.({ files: [new File([], 'card.png', { type: 'image/png' })] })) } catch { return false } }
+  const fileName = () => `agent-recap-${year}-${tracks[index].id}${data.partial === true ? '-partial' : ''}.png`
+  // The card as it stands, or as it ends if it is still being told, in the office's frame; `k` pixels to one of the art's.
+  function shared(to, k = EXPORT) {
+    const item = tracks[index], art = new Sheet(), at = on.name === item.id ? clock() : 0
+    let of
+    if (bare) { const blank = unnamed(data); of = { data: blank, tracks: recapTracks(blank, kit), facts: recapFacts(blank, kit) } }
+    frame(art, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(index, of), still: true })
+    const plain = document.createElement('canvas')
+    plain.width = PICTURE.w
+    plain.height = PICTURE.h
+    copy(plain, framed(art, crewOf(data)))
+    to.width = PICTURE.w * k
+    to.height = PICTURE.h * k
+    const c = to.getContext('2d')
+    c.imageSmoothingEnabled = false
+    c.drawImage(plain, 0, 0, to.width, to.height)
+    plain.width = plain.height = 0
+    return to
+  }
+  const blobOf = async () => {
+    const big = shared(document.createElement('canvas'))
+    try { return await new Promise((ok, no) => big.toBlob((blob) => (blob ? ok(blob) : no(new Error('No picture'))), 'image/png')) } finally { big.width = big.height = 0 }
+  }
+  // the picture is promised to the clipboard within the click itself: Safari takes it no later
+  async function copyPicture() {
+    try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blobOf() })]); return true } catch { return false }
+  }
+  // A site's own form takes words but no picture: it is copied first, for the reader to paste.
+  let going = ''
+  async function start(e, link, where) {
+    if (going === 'out' || copies.hidden) return
+    e.preventDefault()
+    if (going) return
+    going = 'copying'
+    const ok = await copyPicture()
+    ok ? done(`Picture copied: paste it into your post on ${where}.`) : done('Save the picture, then add it to your post.', true)
+    going = 'out'
+    try { link.click() } finally { going = '' }
+  }
+  async function hand() {
+    try { await navigator.share({ files: [new File([await blobOf()], fileName(), { type: 'image/png' })], text: post.textContent }) } catch (error) {
+      if (error?.name !== 'AbortError') done('Could not share it from here. Save it instead.', true)
+    }
+  }
   function download() {
     let big
     try {
-      const item = tracks[index], g = new Sheet(), at = on.name === item.id ? clock() : 0
-      frame(g, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(index), still: true })
-      copy(small, g)
-      big = document.createElement('canvas')
-      big.width = W * EXPORT
-      big.height = H * EXPORT
-      const c = big.getContext('2d')
-      c.imageSmoothingEnabled = false
-      c.drawImage(small, 0, 0, big.width, big.height)
+      big = shared(document.createElement('canvas'))
       const link = element('a')
-      link.download = `agent-recap-${year}-${item.id}${data.partial === true ? '-partial' : ''}.png`
+      link.download = fileName()
       link.href = big.toDataURL('image/png')
       link.click()
-      if (!still) flash = 0.85
+      done('Saved to your downloads.')
     } catch {
-      notice.textContent = 'Could not save here. Try the local dashboard in a browser.'
+      done('Could not save here. Try the local dashboard in a browser.', true)
     } finally {
       if (big) { big.width = 0; big.height = 0 }
     }
@@ -705,13 +835,13 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
     if (!modal.open) return
     e.stopPropagation()
     if (e.altKey || e.ctrlKey || e.metaKey) return
-    if (e.key === 'Escape') { e.preventDefault(); modal.close(); return }
+    if (e.key === 'Escape') { e.preventDefault(); sheet.hidden ? modal.close() : shut(); return }
     if (on.name === 'quiz') {
       const at = 'abcd1234'.indexOf(e.key.toLowerCase())
       if (e.key.length === 1 && at >= 0) { e.preventDefault(); guess(at % 4); return }
     }
     // Enter and the space bar are the hand's key; one of the console's that has the focus is pressed instead
-    if ((e.key === ' ' || e.key === 'Enter') && tracks.length && !e.target?.closest?.('button,summary')) {
+    if ((e.key === ' ' || e.key === 'Enter') && tracks.length && !e.target?.closest?.('button,a,summary')) {
       e.preventDefault()
       if (!toy.hidden) toy.click()
       return
@@ -775,6 +905,7 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true } = {}) {
     loop = 0
     small.width = small.height = 0
     canvas.width = canvas.height = 0
+    proof.width = proof.height = 0
     tape.width = tape.height = 0
     window.removeEventListener('resize', fit)
     document.removeEventListener('keydown', navigate, true)

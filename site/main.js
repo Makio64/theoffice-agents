@@ -1,6 +1,7 @@
 // Show the native pictures in the viewport first, then draw the rest behind the opening curtain.
 import * as art from './art.js';
-import { CAST, INITIAL_LAYOUTS } from './data.js';
+import { CAST, INITIAL_LAYOUTS, NEW_YEAR } from './data.js';
+import { mountRecap } from './recap.js';
 import { menuIconSvg } from './lib/svg-menu.mjs';
 import { createPictureRenderer } from './picture-renderer.js';
 import { createProgressivePictures } from './progressive-pictures.js';
@@ -20,9 +21,18 @@ const loader = mountLoader({ onTimeout: () => revealFirstView(true) });
 // the first pictures and is built once the curtain rises (the bottom-up reveal uncovers it last); the guide follows.
 const skyModule = import('./scenery.js');
 skyModule.catch(() => {});
-// The floor in view keeps its lights on and leads the guide's text; it is mounted with the first view.
+// The floor in view leads the guide's text; it is mounted with the first view.
 const spotlightModule = import('./spotlight.js');
 spotlightModule.catch(() => {});
+// The first view is the roof, in its New Year dress while it lasts, and the recap's floor. Its film starts once both show.
+const newYear = NEW_YEAR && Date.now() < Date.parse(NEW_YEAR.until);
+let dress;
+const recap = mountRecap();
+firstView.then(() => recap.play()).catch(() => { /* The first card stays up. */ });
+const roofArt = newYear && fetch(new URL('./newyear.json', import.meta.url));
+const roofReady = newYear ? import('./newyear.js')
+  .then(({ mountNewYear }) => mountNewYear({ art: roofArt, onMidnight: () => guide?.then(dialogue => dialogue?.explain('midnight')) }))
+  .then(mounted => { dress = mounted; if (destroyed) dress.destroy(); }).catch(() => { /* The roof keeps its everyday props. */ }) : undefined;
 const cleanupFooter = mountFooter({ animationsReady: firstView });
 let guide;
 let spotlight;
@@ -117,9 +127,12 @@ async function revealFirstView(force = false) {
   await nextFrame();
   if (destroyed || pictures.key !== key || firstDrawReady) return;
   if (startAtTop) scrollTo({ top: 0, left: 0, behavior: 'instant' });
-  else if (location.hash === '#install' && navigation !== 'back_forward') {
-    install.scrollIntoView({ behavior: 'instant', block: 'center' });
+  else if (navigation !== 'back_forward') {
+    // the footer's own parts are not in the page yet when the browser looks for them
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant', block: location.hash === '#install' ? 'center' : 'start' });
   }
+  if (!force) await roofReady;
+  if (destroyed || pictures.key !== key || firstDrawReady) return;
   // Exact heights are already reserved. Only native floor pictures actually on screen gate the opening.
   const critical = visibleNames().filter(name => images[name].dataset.floorView);
   if (!force) {
@@ -168,7 +181,7 @@ function mountSpotlight() {
 
 function loadGuide() {
   guide ??= import('./dialogue.js')
-    .then(({ mountDialogue }) => (destroyed ? undefined : mountDialogue({ autoStart: false })))
+    .then(({ mountDialogue }) => (destroyed ? undefined : mountDialogue({ autoStart: false, newYear })))
     .catch(() => undefined);
   return guide;
 }
@@ -193,7 +206,7 @@ const toggle = art.toggleIcons();
 switcher.querySelector('.tg').innerHTML = toggle.sun + toggle.moon;
 for (const icon of document.querySelectorAll('[data-floor-icon]')) icon.innerHTML = menuIconSvg(icon.dataset.floorIcon);
 const props = art.roofProps();
-document.querySelector('#roof-props').innerHTML = `<span class="prop water-tower" style="left:48px">${props.tower}</span><span class="prop" style="left:132px">${props.ac}</span><span class="prop wide" style="right:116px">${props.dish}</span><span class="prop antenna" style="right:44px">${props.antenna}</span>`;
+if (!newYear) document.querySelector('#roof-props').innerHTML = `<span class="prop water-tower" style="left:48px">${props.tower}</span><span class="prop" style="left:132px">${props.ac}</span><span class="prop wide" style="right:116px">${props.dish}</span><span class="prop antenna" style="right:44px">${props.antenna}</span>`;
 document.querySelector('#roof-cat').innerHTML = props.cat;
 document.querySelector('#roof-pigeon').innerHTML = props.pigeon;
 
@@ -249,6 +262,8 @@ addEventListener('pagehide', event => {
   loader.destroy();
   guide?.then(dialogue => dialogue?.destroy());
   spotlight?.destroy();
+  recap.destroy();
+  dress?.destroy();
   scenery?.destroy();
   cleanupFooter();
   animObserver?.disconnect();

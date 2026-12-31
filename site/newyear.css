@@ -1,0 +1,42 @@
+/* The page's New Year dress (newyear.js): the year in lights, the crew on the roof, the strings of lights, the fireworks. */
+.fireworks { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+
+/* the lights strung along the console's top, in sight all the way down */
+.shell-lights, .garland { position: absolute; pointer-events: none; background: var(--garland-a) 0 0 / 120px 14px repeat-x; }
+.shell-lights::after, .garland::after { content: ''; position: absolute; inset: 0; background: var(--garland-b) 0 0 / 120px 14px repeat-x; opacity: 0; animation: marquee 1.6s steps(1) infinite; }
+.shell-lights { position: fixed; z-index: 7; left: 30px; right: 30px; top: 6px; height: 14px; }
+.newyear .shell-led { top: auto; bottom: 8px; right: 30px; height: 14px; }
+.garland { left: 0; right: 0; top: 0; height: 14px; z-index: 3; }
+
+/* ---------------------------------------------------------------- the roof */
+.newyear .simple-rooftop { padding-top: 26px; padding-bottom: 58px; }
+.newyear .sign-leg { height: 56px; }
+.newyear .simple-sign p { margin: 8px 0 0; }
+.newyear .simple-sign .count { margin: 4px 0 8px; color: #ffe27a; font: 16px/20px 'Office Pixel', var(--font); -webkit-font-smoothing: none; text-shadow: 2px 2px 0 #6d3f0f; font-variant-numeric: tabular-nums; }
+/* the button is the roof's whole width, its two halves either side of the sign the only parts to press */
+.year { position: absolute; left: 0; right: 0; bottom: -2px; z-index: 1; height: 152px; padding: 0; pointer-events: none; }
+.year-half { position: absolute; bottom: 0; display: flex; gap: 6px; pointer-events: auto; }
+.year-half:first-child { right: calc(50% + 226px); }
+.year-half:last-child { left: calc(50% + 226px); }
+.bulb-a { animation: bulbs 1.4s steps(1) infinite; } .bulb-b { animation: bulbs 1.4s steps(1) -.7s infinite; }
+@keyframes bulbs { 50% { opacity: .15; } }
+.roof-crew { position: absolute; z-index: 3; bottom: -2px; left: 50%; display: flex; transform: translateX(-50%); pointer-events: none; }
+.roof-crew span { margin: 0 -5px; animation: hop 1.2s steps(1) calc(var(--i) * -.37s) infinite; }
+@keyframes hop { 0%, 60% { translate: 0 0; } 20%, 40% { translate: 0 -4px; } }
+.newyear .simple-props .prop { bottom: -2px; }
+.newyear #street .footer-walker::before { content: ''; position: absolute; left: 14px; top: -14px; width: 18px; height: 16px; background: var(--party-hat) 0 0 / 18px 16px no-repeat; }
+@media (max-width: 1119px) {
+  .newyear .simple-rooftop { flex-direction: column; align-items: center; padding-top: 14px; }
+  .newyear .simple-sign { margin: 0 auto; }
+  /* the year stands where the moon and the sun do */
+  .newyear .moon, .newyear .sun { visibility: hidden; }
+  .year { position: static; display: flex; justify-content: center; gap: 6px; height: auto; margin-bottom: 10px; }
+  .year-half { position: static; }
+}
+@media (max-width: 1199px) { .newyear .shell-led { display: none; } }
+@media (max-width: 599px) {
+  .shell-lights { display: none; }
+  .newyear .simple-props { display: none; }
+  .roof-crew span:last-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .shell-lights::after, .garland::after { animation: none !important; } }

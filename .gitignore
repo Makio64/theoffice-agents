@@ -16,6 +16,8 @@ plugin/bin/office-daemon
 site/img/
 site/data.js
 site/sample.json
+site/recap.json
+site/newyear.json
 site/art.css
 site/lib/
 # content-addressed publish output; source pages stay at their original paths

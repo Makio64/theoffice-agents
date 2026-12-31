@@ -25,7 +25,7 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"The Office","url":"https://theoffice.makio.io/","image":"https://theoffice.makio.io/og.png","description":"A living pixel-art office for your AI coding agents: Claude, Codex, Gemini, Cursor, Kimi and Grok. A Claude Code plugin.","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Makio64","url":"https://github.com/Makio64"},"sameAs":"https://github.com/Makio64/theoffice-agents"}</script>
   <style>html { overflow-y: scroll; }</style>
   <script>
-    // Fetch the first native-width picture while the rest of the page is still being read.
+    // Fetch the live floor, a little under the first view, while the rest of the page is still being read.
     if (innerHeight > 340 && !location.hash && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') {
       const phone = matchMedia('(max-width: 599px)').matches;
       // the console's case keeps 30 px round the screen (shell.css --shell-m), none on a phone
@@ -36,7 +36,7 @@
       const file = `img/initial-office-${width}${still}.svg`;
       const initialFiles = /* build:initial-files */ null;
       const url = new URL(initialFiles?.[width + still] ?? file, document.baseURI).href;
-      const promise = fetch(url, { priority: 'high' }).then(response => {
+      const promise = fetch(url, { priority: 'low' }).then(response => {
         if (!response.ok) throw new Error('Initial office picture unavailable');
         return response.blob();
       });
@@ -154,13 +154,16 @@
   <link rel="stylesheet" href="footer.css">
   <link rel="stylesheet" href="dialogue.css">
   <link rel="stylesheet" href="shell.css">
+  <link rel="stylesheet" href="floors.css">
+  <link rel="stylesheet" href="newyear.css">
   <a class="simple-skip" href="#office">Skip to the office</a>
   <div class="sky" aria-hidden="true"></div>
   <div class="shell" aria-hidden="true"><i class="shell-case"></i><i class="shell-screen"></i><span class="shell-led">Power</span></div>
   <header class="simple-header col">
     <a href="./" class="site-logo" aria-label="The Office home"><span id="header-mascot" aria-hidden="true"></span><span class="site-wordmark">THE OFFICE</span></a>
     <span class="header-gap"></span>
-    <a class="btn steel install-link" id="install-link" href="#install"><span aria-hidden="true">↓</span><span>Install</span></a>
+    <a class="btn steel news-link" href="#news"><span class="long">What’s new in 2.0</span><span class="short">New: 2.0</span></a>
+    <a class="btn lit install-link" id="install-link" href="#install"><span aria-hidden="true">↓</span><span>Install<span class="long"> now</span></span></a>
     <button class="btn steel toggle" id="sky-switch" type="button" aria-label="Switch to day"><span class="tg"></span></button>
     <a class="btn brass gh" href="https://github.com/Makio64/theoffice-agents" target="_blank" rel="noopener noreferrer" aria-label="The Office on GitHub"><span id="github-icon" aria-hidden="true"></span><span>GitHub</span></a>
   </header>
@@ -181,6 +184,26 @@
     </section>
     <section class="tower col" id="office" aria-label="The Office interactive preview">
       <div class="upper">
+        <section class="building-floor" id="year" aria-labelledby="year-title">
+          <div class="simple-view recap">
+            <canvas class="panes" aria-hidden="true"></canvas>
+            <h2 class="recap-title" id="year-title"><span>Discover</span> <span>your year</span> <span>in recap</span></h2>
+            <div class="recap-screen"><canvas id="recap-screen" width="240" height="300" role="img" aria-label="Your Agent Recap playing a sample year"></canvas></div>
+            <div class="recap-keys"><a class="btn lit big" href="#install" data-dialogue-topic="install"><span aria-hidden="true">↓</span><span>Install now</span></a></div>
+          </div>
+        </section>
+        <div class="ledge"></div>
+        <section class="building-floor" id="news" aria-labelledby="news-title">
+          <header class="floor-heading"><h2 class="chip floor-title" id="news-title"><span data-floor-icon="page" aria-hidden="true"></span>What’s new in 2.0</h2></header>
+          <div class="simple-view newsroom">
+            <article class="paper">
+              <header class="masthead"><h3>The Daily Desk</h3><p><a href="https://github.com/Makio64/theoffice-agents/blob/main/docs/releases/2.0.0.md" target="_blank" rel="noopener noreferrer">Everything in 2.0</a></p></header>
+              <section class="story"><div class="film hand" role="img" aria-label="A click on an agent with its hand up opens its chat"></div><h4>Hand up? Click the desk.</h4><p>You land in the right chat.</p></section>
+              <section class="story"><div class="film robot" role="img" aria-label="A robot waving in the Mac menu bar"></div><h4>A robot in your menu bar</h4><p>It waves until you answer. Mac only.</p></section>
+            </article>
+          </div>
+        </section>
+        <div class="ledge"></div>
         <section class="building-floor" aria-labelledby="live-title">
           <header class="floor-heading"><h2 class="chip floor-title" id="live-title"><span data-floor-icon="live" aria-hidden="true"></span>Live Floor</h2><span class="floor-note"><span class="demo-dot" aria-hidden="true"></span>Sample activity</span></header>
           <div class="simple-view"><img id="simple-picture-office" data-floor-view="office" width="1088" height="282" alt="Sample live floor: coding agents working at desks, grouped by project, under a bar counting who works and who needs you."><noscript><img src="img/office-night.svg" width="1088" height="282" alt="Sample live floor: coding agents working at desks, grouped by project, under a bar counting who works and who needs you."></noscript></div>

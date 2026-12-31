@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { sampleRecap } from '../plugin/lib/annual-recap.mjs'
-import { recapScript, recapTracks } from '../plugin/lib/recap-page.mjs'
+import { recapScript, recapTracks, recapYear } from '../plugin/lib/recap-page.mjs'
 import { openRecap, warm } from '../plugin/lib/recap-player.mjs'
 import { flush, overlay, painted } from './helpers/recap-dialog.mjs'
 
@@ -117,7 +117,7 @@ test('all twelve cards render, navigate, replay, save locally and release keyboa
   }
   app.click('Save PNG of this card')
   assert.deepEqual(app.downloads, [['data:image/png;base64,pixels', 'agent-recap-2026-credits.png']])
-  assert.deepEqual(app.saved, [[1200, 1500]])
+  assert.deepEqual(app.saved, [[1320, 1650]])
   app.click('Replay recap')
   assert.match(app.caption.textContent, /1\/12\./)
   app.touch([210, 30], [140, 30])
@@ -386,4 +386,12 @@ test('played: the loader, the cover, the lift between cards and years, and nothi
   app.key('Escape')
   assert.equal(app.running, false)
   assert.equal(app.timers.size, 0)
+})
+
+test('in January the recap opens on the year just over, the new one a step away', async t => {
+  assert.deepEqual(['2026-12-31', '2027-01-01', '2027-01-31', '2027-02-01'].map(recapYear), [2026, 2026, 2026, 2027])
+  const years = []
+  overlay(t, async (year) => { years.push(year); return sampleRecap(year) }, { first: 2025 })
+  await flush()
+  assert.deepEqual(years, [2025])
 })

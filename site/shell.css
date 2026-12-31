@@ -110,16 +110,16 @@ html[data-sky="day"] { --shell-glow: 255 226 160; }
 /* ---------------------------------------------------------------- the command list (a phone keeps the app's own keys) */
 .office-dialogue-ico { display: none; }
 @media (min-width: 600px) {
-  .office-dialogue { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 12px; }
+  .office-dialogue { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; }
   .office-dialogue-page { min-height: 128px; }
   .office-dialogue-topics {
-    display: flex; flex-direction: column; justify-content: center; gap: 0; margin: 0; padding: 4px 6px;
+    display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 0; margin: 0; padding: 4px 6px;
     border: 9px solid transparent; border-image: var(--shell-frame) 3 fill / 9px stretch;
   }
   .office-dialogue-topics button,
   .office-dialogue-topics button:hover,
   .office-dialogue-topics button[aria-pressed="true"] {
-    position: relative; display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 8px 0 24px;
+    position: relative; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px 0 24px; white-space: nowrap;
     border: 0; background: none; box-shadow: none; color: #ece2cd; text-align: left; font: 16px/30px 'Office Pixel', monospace;
   }
   .office-dialogue-topics button:hover, .office-dialogue-topics button[aria-pressed="true"] { color: #ffd23f; }

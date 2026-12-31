@@ -1,4 +1,4 @@
-// The floor the reader is on: its lights come on, the others dim, and the guide's text follows it.
+// The floor the reader is on: the guide's text follows it.
 // The reading line sits a third of the way down what the guide box leaves of the window; the section whose top has
 // passed it last is the current one, and the foot of the page is always the street's.
 
@@ -8,18 +8,16 @@ const SETTLE = 250;
 export function mountSpotlight({ onSection } = {}) {
   const root = document.documentElement;
   const floor = (id) => document.querySelector(id)?.closest('.building-floor');
-  const floors = { live: floor('#live-title'), week: floor('#weekly-title'), month: floor('#monthly-title') };
   // In page order: the roof welcomes, each floor speaks for itself, the entrance and the street invite you in.
   const sections = [
-    ['live', floors.live],
-    ['week', floors.week],
-    ['month', floors.month],
+    ['year', floor('#year-title')],
+    ['news', floor('#news-title')],
+    ['live', floor('#live-title')],
+    ['week', floor('#weekly-title')],
+    ['month', floor('#monthly-title')],
     ['install', document.querySelector('.front') || document.querySelector('#street')],
   ].filter(([, element]) => element);
-  // The roof has no floor of its own: the first one under it keeps its lights on.
-  const lights = { welcome: floors.live, live: floors.live, week: floors.week, month: floors.month };
   let section;
-  let lit;
   let stops = [];
   let timer;
   let destroyed = false;
@@ -39,14 +37,6 @@ export function mountSpotlight({ onSection } = {}) {
     update();
   }
 
-  function light(next) {
-    const element = lights[next];
-    if (element === lit) return;
-    lit?.removeAttribute('data-lit');
-    lit = element;
-    lit?.setAttribute('data-lit', '');
-  }
-
   function update() {
     const y = scrollY;
     let next = 'welcome';
@@ -54,7 +44,6 @@ export function mountSpotlight({ onSection } = {}) {
     if (next === section) return;
     const initial = section === undefined;
     section = next;
-    light(next);
     clearTimeout(timer);
     if (!initial) timer = setTimeout(() => { if (!destroyed && section === next) onSection?.(next); }, SETTLE);
   }
@@ -65,7 +54,6 @@ export function mountSpotlight({ onSection } = {}) {
   addEventListener('scroll', update, { passive: true });
   addEventListener('resize', measure, { passive: true });
   measure();
-  root.dataset.lights = '';
 
   return {
     get section() { return section; },
@@ -76,8 +64,6 @@ export function mountSpotlight({ onSection } = {}) {
       clearTimeout(timer);
       removeEventListener('scroll', update);
       removeEventListener('resize', measure);
-      lit?.removeAttribute('data-lit');
-      delete root.dataset.lights;
     },
   };
 }

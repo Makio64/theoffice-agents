@@ -338,7 +338,9 @@ async function openRecapDialog() {
       if (!res.ok) throw new Error(`/_ext/recap HTTP ${res.status}`)
       return res.json()
     }
-    mod.openRecap(RECAP_KIT, fetchYear, currentYear)
+    // in January the year just over
+    const first = (today || '').slice(5, 7) === '01' ? currentYear - 1 : currentYear
+    mod.openRecap(RECAP_KIT, fetchYear, currentYear, { first })
   } catch (err) {
     notice(`Could not open Agent Recap: ${err?.message || err}`)
   }

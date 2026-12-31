@@ -1,4 +1,5 @@
-import { recapScript } from './recap-page.mjs'
+import { recapScript, recapYear } from './recap-page.mjs'
+import { FACES, maskOf } from './recap-type.mjs'
 import { momentScript } from './live-moments.mjs'
 import { canvasRendererScript } from './svg-canvas.mjs'
 import { conversationStyles, mountConversations } from './conversation-list.mjs'
@@ -14,6 +15,19 @@ import { conversationStyles, mountConversations } from './conversation-list.mjs'
 // again; the server hands back the same revision when nothing drawn changed, so the drawing never reloads for nothing.
 // With no stream (a host that blocks it, a server gone), it asks every 5 seconds while visible, as it always did.
 // `stoppable: false`: a host owns the server's life (Antigravity's sidecar), so the page offers no Stop button.
+// words in the recap's own letters, a path of the button's ink
+function lettered(face, words, k) {
+  const { w, on } = maskOf(face, words, 1), h = on.length / w
+  let d = ''
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let n = 0
+    while (x + n < w && on[y * w + x + n]) n++
+    if (n) { d += `M${x} ${y}h${n}v1h-${n}z`; x += n }
+  }
+  return `<svg class="${face}" width="${w * k}" height="${h * k}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${d}"/></svg>`
+}
+const CLAWD = '<svg class="clawd" viewBox="0 0 20 14" aria-hidden="true"><path fill="#d77757" d="M4 2h12v9H4zM0 1h2v4h2v2H0zM18 1h2v6h-4V5h2zM5 11h2v3H5zM13 11h2v3h-2z"/><path fill="#241a2e" d="M6 4h2v3H6zM12 4h2v3h-2z"/></svg>'
+
 export function dashboardPage({ nonce, selection, restore = true, preferences = null, stoppable = true, shared = false, restartable = stoppable, restartUntil = 0, today = '' }) {
   const json = (value) => JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' })[c])
   return `<!doctype html>
@@ -46,8 +60,19 @@ main{max-width:1148px;margin:0 auto;padding:16px 16px 24px}
 .studio svg{width:16px;height:16px;flex:none;fill:currentColor;shape-rendering:crispEdges}
 .studio label svg{color:var(--accent)}
 .studio select{cursor:pointer;font:inherit;color:inherit;background:var(--plate);border:none;padding:2px 0}
-.studio button{background:#24202f;border-color:#55465b;color:#dbff92;cursor:pointer;box-shadow:inset 0 -2px #191620}
-.studio button:hover{background:#413450}
+/* the recap is on: a cinema's board, its bulbs running */
+.studio #recap{--bulb:repeating-linear-gradient(90deg,#ffe27a 0 4px,#0000 4px 16px);--side:repeating-linear-gradient(#ffe27a 0 4px,#0000 4px 16px);position:relative;flex:1 1 320px;justify-content:center;gap:18px;min-height:76px;padding:14px 22px 16px;border:0;border-radius:0;color:#241a2e;fill:currentColor;background:#fff3d6 repeating-linear-gradient(#0000 0 6px,#e9d3a3 6px 8px);box-shadow:inset 0 0 0 10px #d8432f,inset 0 0 0 12px #7d1f1d,0 4px #7d1f1d;cursor:pointer}
+#recap::before,#recap::after{content:'';position:absolute;inset:3px;background:var(--bulb) 0 0/100% 4px,var(--bulb) 0 100%/100% 4px,var(--side) 0 0/4px 100%,var(--side) 100% 0/4px 100%;background-repeat:no-repeat;animation:bulbs 1s steps(1) infinite}
+#recap::after{background-position:8px 0,8px 100%,0 8px,100% 8px;animation-delay:-.5s}
+@keyframes bulbs{50%{opacity:.25}}
+#recap svg{width:auto;height:auto}
+#recap .bold{height:32px}#recap .year{padding:4px 8px 2px;background:#d8432f;color:#fff3d6}#recap .year svg{height:26px;display:block}
+#recap .clawd{width:60px;height:42px;animation:hop .9s steps(1) infinite}#recap .clawd:last-child{animation-delay:-.45s}
+@keyframes hop{50%{transform:translateY(-4px)}}
+#recap:hover{filter:brightness(1.08)}#recap:active{transform:translateY(3px);box-shadow:inset 0 0 0 10px #d8432f,inset 0 0 0 12px #7d1f1d,0 1px #7d1f1d}
+@media(max-width:760px){#recap{flex-basis:100%!important}#recap .clawd{display:none}}
+@media(max-width:440px){#recap{gap:10px!important}#recap .bold{height:22px}#recap .year svg{height:18px}}
+@media(prefers-reduced-motion:reduce){#recap::before,#recap::after,#recap .clawd{animation:none}}
 .studio :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:365px){.studio label,.studio button{gap:4px;font-size:11px;padding:4px 6px}.studio{gap:4px}}
 .drawing{line-height:0;min-height:120px}
@@ -82,7 +107,7 @@ ${conversationStyles}
 </div>
 <div class="studio" id="studio">
 <label><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 0h2v4h2v2h2v1h2v2H1V7h2V6h2V4h2zM2 10h12v1H2zm4 2h4v2H6z"/></svg><select id="theme" aria-label="Office style"><option value="auto">Auto season</option><option value="classic">Classic</option><option value="christmas">Christmas</option><option value="nye">New Year’s Eve</option></select></label>
-<button id="recap" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M0 6h2v5H0zm3-3h2v10H3zm3-3h2v16H6zm3 5h2v7H9zm3-3h2v12h-2zm3 5h1v3h-1z"/></svg>Your Agent Recap</button>
+<button id="recap" type="button" aria-label="Your Agent Recap">${CLAWD}${lettered('bold', 'Your Agent Recap', 2)}<span class="year">${lettered('bold', String(recapYear(today || new Date().toISOString().slice(0, 10))), 2)}</span>${CLAWD}</button>
 </div>
 <p class="line" id="line" role="status" aria-live="polite">Opening the office…</p>
 <section id="conversations" aria-label="Conversations by project" hidden></section>
@@ -94,6 +119,7 @@ ${conversationStyles}
 <footer><span><span class="dot" id="dot"></span><span id="foot">Local activity only</span></span>${stoppable ? `<button id="stop" type="button">${shared ? 'Pause view' : restartUntil ? 'Restart server' : 'Stop server'}</button>` : ''}</footer>
 </main><script nonce="${nonce}">
 ${recapScript()}
+const recapYear=${recapYear.toString()};
 const moments=${momentScript};
 const canvasRenderer=${canvasRendererScript};
 const initial=${json(selection)},restore=${restore ? 'true' : 'false'},persisted=${json(preferences)},serverToday=${json(today)};
@@ -119,7 +145,7 @@ byId('recap').addEventListener('click',()=>openRecap(async (year,polling)=>{
   const url=selectionUrl('/recap');url.searchParams.set('year',String(year));
   const response=await fetch(url,polling?{headers:{'X-Office-Poll':'1'}}:undefined);if(!response.ok)throw Object.assign(new Error('Recap unavailable'),{busy:response.status===429});
   return response.json()
-},Number(today.slice(0,4))||new Date().getFullYear()));
+},...(day=>[Number(day.slice(0,4)),recapYear(day)])(today||new Date().toISOString().slice(0,10))));
 let quiet=initial.quiet===true||(flags.get('quiet')!=='0'&&Boolean(stored?.quiet)),zoom=initial.zoom===true||(flags.get('zoom')!=='0'&&Boolean(stored?.zoom)),backs={today:0,week:0,month:0};
 for(const [unit,max] of Object.entries(MAX_BACK)){const n=stored?.backs?.[unit];if(Number.isInteger(n)&&n>=0&&n<=max)backs[unit]=n}
 if(!saved&&UNIT[initial.view])backs[initial.view==='work'?'week':initial.view]=initial.back;

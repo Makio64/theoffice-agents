@@ -77,7 +77,7 @@ export const PAGE_MODULES = [
   'svg-live.mjs', 'svg-loading.mjs', 'svg-month.mjs', 'svg-roof.mjs', 'svg-street.mjs', 'svg-timelapse.mjs', 'svg-today.mjs', 'svg-week.mjs', 'svg-work.mjs',
   'activity.mjs', 'cast.mjs', 'conversation-list.mjs', 'format.mjs', 'live-moments.mjs', 'model.mjs',
   'recap-player.mjs', 'recap-tracks.mjs', 'recap-facts.mjs', 'recap-scenes.mjs', 'recap-cards.mjs', 'recap-calendar.mjs', 'recap-quiz.mjs', 'recap-poster.mjs', 'recap-arcade.mjs', 'recap-busiest.mjs',
-  'recap-titles.mjs', 'recap-touch.mjs', 'recap-set.mjs', 'recap-stage.mjs', 'recap-type.mjs',
+  'recap-share.mjs', 'recap-titles.mjs', 'recap-touch.mjs', 'recap-set.mjs', 'recap-stage.mjs', 'recap-type.mjs',
 ]
 /** The office's sprites the recap paints with, baked from the drawing kit when first asked for (lib/recap-atlas.mjs). */
 const RECAP_ART = 'recap-atlas.json'

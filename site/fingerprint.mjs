@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 const STATIC = /\.(?:m?js|css|json|svg|png|webp|jpe?g|gif|ico|woff2?|ttf|mp4|vtt)$/i
 const TEXT = /\.(?:m?js|css)$/i
 const FIXED = new Set(['og.png', 'apple-touch-icon.png'])
-const BUILD_ONLY = new Set(['build.mjs', 'serve.mjs', 'fingerprint.mjs', 'initial-pictures.mjs', 'alternative/preview.mjs'])
+const BUILD_ONLY = new Set(['build.mjs', 'serve.mjs', 'fingerprint.mjs', 'initial-pictures.mjs', 'newyear-art.mjs', 'alternative/preview.mjs'])
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 const REVALIDATE = 'public, max-age=0, must-revalidate'
 const digest = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16)

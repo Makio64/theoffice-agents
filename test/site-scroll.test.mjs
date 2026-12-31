@@ -20,8 +20,6 @@ function page(module, timeline = false) {
         reads++
         return { left: 60, top: this.top - env.scrollY, bottom: this.top + height - env.scrollY }
       },
-      setAttribute() { this.lit = true },
-      removeAttribute() { this.lit = false },
       animate(keys, options) {
         assert.ok(options.timeline instanceof env.ScrollTimeline)
         this.keys = keys
@@ -105,7 +103,6 @@ test('the floor guide uses cached stops across scrolls and remeasures after a la
   assert.equal(lights.section, 'live')
   p.scroll(1100)
   assert.equal(lights.section, 'month')
-  assert.ok(p.els['#monthly-title'].lit)
   p.scroll(2000)
   assert.equal(lights.section, 'install')
   p.scroll(0)

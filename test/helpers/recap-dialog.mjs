@@ -11,9 +11,9 @@ export const painted = []
 const say = Sheet.prototype.say
 Sheet.prototype.say = function (words, ...rest) { painted.push(String(words)); return say.call(this, words, ...rest) }
 
-/** Opens the recap on a page of its own; `still`, for a reader who wants no motion. */
-export function overlay(t, fetchYear, { still = true, pixels = 1 } = {}) {
-  const downloads = [], saved = [], frames = [], doc = new EventTarget(), win = new EventTarget(), timers = new Map(), asked = []
+/** Opens the recap on a page of its own; `still`, for a reader who wants no motion; `clipboard`, whether pictures can be copied. */
+export function overlay(t, fetchYear, { still = true, pixels = 1, clipboard = false, ...options } = {}) {
+  const copied = [], downloads = [], saved = [], frames = [], doc = new EventTarget(), win = new EventTarget(), timers = new Map(), asked = []
   let id = 0
   class Node extends EventTarget {
     constructor(tag) {
@@ -31,7 +31,10 @@ export function overlay(t, fetchYear, { still = true, pixels = 1 } = {}) {
     showModal() { this.open = true }
     close() { this.open = false; this.dispatchEvent(new Event('close')) }
     click() {
-      if (this.tag === 'a') downloads.push([this.href, this.download])
+      if (this.tag === 'a') {
+        const e = new Event('click', { cancelable: true })
+        if (this.dispatchEvent(e)) downloads.push([this.href, this.download])
+      }
       else if (!this.disabled) this.dispatchEvent(new Event('click'))
     }
     getContext() {
@@ -41,6 +44,7 @@ export function overlay(t, fetchYear, { still = true, pixels = 1 } = {}) {
       }
     }
     toDataURL() { saved.push([this.width, this.height]); return 'data:image/png;base64,pixels' }
+    toBlob(done) { saved.push([this.width, this.height]); done(new Blob(['pixels'], { type: 'image/png' })) }
     set innerHTML(_) { assert.fail('recap data must never be parsed as markup') }
     setPointerCapture() {}
     getBoundingClientRect() { return { left: 0, top: 0, width: 240, height: 300 } }
@@ -50,9 +54,11 @@ export function overlay(t, fetchYear, { still = true, pixels = 1 } = {}) {
   doc.body = new Node('body')
   doc.getElementById = (id) => doc.body.children.find((n) => n.id === id)
   Object.assign(win, { matchMedia: () => ({ matches: still }), innerWidth: 1200, innerHeight: 900, devicePixelRatio: pixels })
+  if (clipboard) win.ClipboardItem = class { constructor(types) { this.types = types } }
   let loop = null, now = 1000
   const page = {
     document: doc, window: win,
+    navigator: { clipboard: clipboard ? { write: async ([item]) => { if (clipboard === 'refused') throw new Error('refused'); copied.push(await item.types['image/png']) } } : undefined },
     ImageData: class { constructor(data, width, height) { Object.assign(this, { data, width, height }) } },
     fetch: async (url) => { asked.push(url); return { ok: true, json: async () => ATLAS } },
     setTimeout(fn, ms) { timers.set(++id, { fn, ms }); return id },
@@ -65,11 +71,11 @@ export function overlay(t, fetchYear, { still = true, pixels = 1 } = {}) {
   t.after(() => { for (const [k, d] of Object.entries(before)) d ? Object.defineProperty(globalThis, k, d) : delete globalThis[k] })
 
   painted.length = 0
-  openRecap({ names: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor' }, work: { coding: 'coding' } }, fetchYear, 2026)
+  openRecap({ names: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor' }, work: { coding: 'coding' } }, fetchYear, 2026, options)
   const dialog = doc.body.children[0]
   const find = (condition, n = dialog) => (condition(n) ? n : n.children.map((child) => find(condition, child)).find(Boolean))
   return {
-    doc, dialog, downloads, saved, frames, asked, find, timers,
+    doc, dialog, copied, downloads, saved, frames, asked, find, timers,
     get status() { return find((n) => n.role === 'status') },
     /** What a screen reader hears of the card on screen. */
     get caption() { return find((n) => n.className === 'sr caption') },
