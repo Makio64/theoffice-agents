@@ -22,62 +22,92 @@ export function startParallax() {
   ]
   const neighbours = [...document.querySelectorAll('.nb')]
   const far = document.querySelector('.far')
-  let frame = 0, measure = true, streetAt = 0, maxScroll = 0, strength = 1
-  let neighbourTravel = 0, skylineTravel = 0
+  // Let the compositor sample the native scroll position. In particular, the
+  // skyline must move in the same frame as the street it stands on.
+  const timeline = typeof ScrollTimeline === 'function'
+    ? new ScrollTimeline({ source: document.scrollingElement, axis: 'block' }) : null
+  const animations = []
+  let tracks = []
+  let frame = 0
 
-  function move(el, y) {
-    if (!el) return
-    // Integer art pixels keep every window and star crisp while the layers move.
-    const offset = `${Math.round(y / 2) * 2}px`
-    if (el.style.getPropertyValue('--parallax-y') !== offset) el.style.setProperty('--parallax-y', offset)
-  }
-
-  // How far a street layer stands above its place at the top of the page: as slow as its depth asks, but never so
-  // slow that it shows in the first window, which stays the roof's and the sky's.
-  function travel(speed, height) {
-    if (!streetAt || !height) return 0
-    return Math.max(0, Math.min(streetAt * (1 - speed), streetAt - height))
-  }
-
+  // The fallback draws from the same endpoints, without measuring the page.
   function draw() {
     frame = 0
-    if (measure) {
-      // Layout is read only after a resize, including tab images changing the building's height.
-      streetAt = Math.max(0, main.getBoundingClientRect().bottom + scrollY - innerHeight)
-      maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight)
-      strength = innerWidth < 760 ? 0.65 : 1
-      const room = !tower || tower.getBoundingClientRect().left >= ROOM
-      neighbourTravel = room ? travel(NEIGHBOURS, Math.max(0, ...neighbours.map((el) => el.offsetHeight))) : 0
-      // A sticky skyline already stands on the window's foot all the way down (the alternative page's): it only sinks
-      // a little under it at the top, to rise out of the horizon as you go down.
-      const sticky = far?.parentElement && getComputedStyle(far.parentElement).position === 'sticky'
-      if (sticky) skylineTravel = -Math.min(48, streetAt * 0.07)
-      else skylineTravel = room ? travel(SKYLINE, far?.offsetHeight) : 0
-      measure = false
+    const y = Math.max(0, scrollY)
+    for (const track of tracks) {
+      const { el, from, to, end } = track
+      const offset = pixels(from + (to - from) * Math.min(1, y / end))
+      if (offset === track.offset) continue
+      track.offset = offset
+      el.style.translate = `0 ${offset}px`
     }
-    const y = Math.min(maxScroll, Math.max(0, scrollY))
-    const remaining = motion.matches || !streetAt ? 0 : Math.max(0, 1 - y / streetAt)
-    for (const layer of layers) move(layer.el, motion.matches ? 0 : -y * layer.speed * strength)
-    for (const el of neighbours) move(el, -neighbourTravel * remaining)
-    move(far, -skylineTravel * remaining)
   }
 
   function requestDraw() {
-    if (!frame) frame = requestAnimationFrame(draw)
-  }
-  function resize() {
-    measure = true
-    requestDraw()
+    if (!frame && tracks.length) frame = requestAnimationFrame(draw)
   }
 
-  addEventListener('scroll', () => { if (!motion.matches) requestDraw() }, { passive: true })
-  addEventListener('resize', resize, { passive: true })
-  motion.addEventListener('change', requestDraw)
-  // Image loads, view switching and responsive text wrapping can all move the street without a window resize, and the
-  // neighbours are redrawn to the room the tower leaves them.
-  const observer = new ResizeObserver(resize)
-  observer.observe(main)
-  observer.observe(document.body)
-  for (const el of neighbours) observer.observe(el)
-  draw()
+  function clear() {
+    cancelAnimationFrame(frame)
+    frame = 0
+    for (const animation of animations) animation.cancel()
+    animations.length = 0
+    for (const { el } of tracks) el.style.translate = ''
+    tracks = []
+  }
+
+  const pixels = n => Math.round(n / 2) * 2
+
+  function layout() {
+    if (motion.matches) return clear()
+    const maxScroll = document.documentElement.scrollHeight - innerHeight
+    if (maxScroll <= 0) return clear()
+    const streetAt = Math.max(0, main.getBoundingClientRect().bottom + scrollY - innerHeight)
+    const strength = innerWidth < 760 ? 0.65 : 1
+    const room = !tower || tower.getBoundingClientRect().left >= ROOM
+    const travel = (speed, height) => !room || !height ? 0 :
+      Math.max(0, Math.min(streetAt * (1 - speed), streetAt - height))
+    const neighbourTravel = travel(NEIGHBOURS, Math.max(0, ...neighbours.map(el => el.offsetHeight)))
+    const sticky = far?.parentElement && getComputedStyle(far.parentElement).position === 'sticky'
+    const skylineTravel = sticky ? -Math.min(48, streetAt * 0.07) : travel(SKYLINE, far?.offsetHeight)
+
+    clear()
+    function track(el, from, to, end) {
+      if (!el || !end) return
+      from = pixels(from)
+      to = pixels(to)
+      if (from === to) return
+      if (!timeline) {
+        tracks.push({ el, from, to, end })
+        return
+      }
+      // Keep the original two-pixel grid. The street layers stop travelling
+      // when they meet the sidewalk, even if the footer keeps scrolling.
+      const keyframes = [
+        { translate: `0 ${from}px`, offset: 0, easing: `steps(${Math.abs(to - from) / 2})` },
+        { translate: `0 ${to}px`, offset: Math.min(1, end / maxScroll) },
+      ]
+      if (end < maxScroll) keyframes.push({ translate: `0 ${to}px`, offset: 1 })
+      animations.push(el.animate(keyframes, { timeline, fill: 'both' }))
+    }
+
+    for (const { el, speed } of layers) track(el, 0, -maxScroll * speed * strength, maxScroll)
+    for (const el of neighbours) track(el, -neighbourTravel, 0, streetAt)
+    track(far, -skylineTravel, 0, streetAt)
+    if (!timeline) draw()
+  }
+
+  if (!timeline) addEventListener('scroll', requestDraw, { passive: true })
+  addEventListener('resize', layout, { passive: true })
+  motion.addEventListener('change', layout)
+  const observer = new ResizeObserver(layout)
+  for (const el of [main, document.body, ...neighbours]) observer.observe(el)
+  layout()
+  return () => {
+    clear()
+    observer.disconnect()
+    removeEventListener('resize', layout)
+    removeEventListener('scroll', requestDraw)
+    motion.removeEventListener('change', layout)
+  }
 }

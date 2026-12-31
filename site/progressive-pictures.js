@@ -1,4 +1,4 @@
-// Load only the rooms the visitor can see. Night floors and the street under them
+// Load requested rooms once per layout. Night floors and the street under them
 // are already laid out at every native width; the sample facts and worker are
 // needed only by later art (the day's light).
 import { assetPath } from './asset-path.js';
@@ -172,10 +172,17 @@ export function createProgressivePictures({ images, layouts, createRenderer, onC
     return decode(objectURL, request, true);
   }
 
+  let nextPaint = Promise.resolve();
   async function mountCanvasFor(record, blob, request) {
     const kit = await loadCanvasKit();
     if (!kit || destroyed || request.generation !== generation || request.signal.aborted) return false;
     const raw = await until(blob.text(), request.signal);
+    // Fetch in parallel, but spread the offscreen SVG parsing and first canvas
+    // paints across frames so they cannot all block the same scroll or reveal.
+    if (request.priority === 'low') {
+      nextPaint = nextPaint.then(() => request.signal.aborted ? undefined : new Promise(resolve => requestAnimationFrame(resolve)));
+      await until(nextPaint, request.signal);
+    }
     if (destroyed || request.generation !== generation || request.signal.aborted) return false;
     const svgText = request.options.animate ? kit.onBeat(raw, `sb-${record.name}-`, 440_000) : raw;
     if (!record.host) {
@@ -309,6 +316,15 @@ export function createProgressivePictures({ images, layouts, createRenderer, onC
     },
     get key() { return currentKey; },
     ready(name) { return !destroyed && currentKey !== undefined && records.get(name)?.readyKey === currentKey; },
+    async loadBuilding(visible) {
+      if (destroyed) throw aborted('Picture loading disposed');
+      if (!options) throw new Error('Set picture options before loading');
+      const remaining = [...records.keys()].filter(name => !visible.includes(name));
+      await until(Promise.all([
+        ...visible.map(name => loadOne(name, 'auto')),
+        ...remaining.map(name => loadOne(name, 'low')),
+      ]), cancellation.signal);
+    },
     async load(names, { priority = 'auto' } = {}) {
       if (destroyed) throw aborted('Picture loading disposed');
       if (!options) throw new Error('Set picture options before loading');

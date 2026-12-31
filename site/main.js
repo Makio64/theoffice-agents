@@ -1,4 +1,4 @@
-// Show the native pictures in the viewport first; the rest of the building follows as it approaches.
+// Show the native pictures in the viewport first, then draw the rest behind the opening curtain.
 import * as art from './art.js';
 import { CAST, INITIAL_LAYOUTS } from './data.js';
 import { menuIconSvg } from './lib/svg-menu.mjs';
@@ -13,8 +13,8 @@ const navigation = performance.getEntriesByType('navigation')[0]?.type;
 const startAtTop = !location.hash && navigation !== 'back_forward';
 const scrollRestoration = history.scrollRestoration;
 if (startAtTop) history.scrollRestoration = 'manual';
-let showStreet;
-const streetVisible = new Promise(resolve => { showStreet = resolve; });
+let startWalkers;
+const firstView = new Promise(resolve => { startWalkers = resolve; });
 const loader = mountLoader({ onTimeout: () => revealFirstView(true) });
 // The sky's decoration and the guide are chunks of their own, off the way to the first view: the sky downloads beside
 // the first pictures and is built once the curtain rises (the bottom-up reveal uncovers it last); the guide follows.
@@ -23,7 +23,7 @@ skyModule.catch(() => {});
 // The floor in view keeps its lights on and leads the guide's text; it is mounted with the first view.
 const spotlightModule = import('./spotlight.js');
 spotlightModule.catch(() => {});
-const cleanupFooter = mountFooter({ animationsReady: streetVisible });
+const cleanupFooter = mountFooter({ animationsReady: firstView });
 let guide;
 let spotlight;
 const images = Object.fromEntries([...document.querySelectorAll('[data-floor-view]')].map(image => [image.dataset.floorView, image]));
@@ -42,7 +42,6 @@ let renderTimer;
 let openingKey;
 let firstDrawReady = false;
 let destroyed = false;
-let observer;
 let animObserver;
 const onVis = () => {
   root.dataset.hidden = String(document.hidden);
@@ -79,7 +78,8 @@ function getRenderer() {
 const pictures = createProgressivePictures({
   images, layouts: INITIAL_LAYOUTS, createRenderer: getRenderer,
   initialPicture: window.__officeInitialPicture,
-  baseURL: document.baseURI, onCommit: updateStreet,
+  baseURL: document.baseURI,
+  onCommit: ([name]) => { if (name === 'front' || name === 'subway') updateStreet(); },
 });
 delete window.__officeInitialPicture;
 
@@ -91,29 +91,22 @@ function options() {
   };
 }
 
-function visibleNames(margin = 0) {
+function visibleNames() {
   return Object.entries(images).filter(([, image]) => {
     const rect = image.getBoundingClientRect();
-    return rect.bottom > -margin && rect.top < innerHeight + margin;
+    return rect.bottom > 0 && rect.top < innerHeight;
   }).map(([name]) => name);
 }
 
 function loadViews(names, priority = 'auto') {
   if (!names.length || destroyed) return Promise.resolve();
-  return pictures.load(names, { priority }).then(() => {
-    if (names.some(name => name === 'front' || name === 'subway')) showStreet();
-    updateStreet();
-  });
+  return pictures.load(names, { priority });
 }
 
-function watchLowerFloors() {
-  if (observer || destroyed) return;
-  observer = new IntersectionObserver(entries => {
-    const names = entries.filter(entry => entry.isIntersecting).map(entry =>
-      Object.keys(images).find(name => images[name] === entry.target));
-    loadViews(names, 'low').catch(() => {});
-  }, { rootMargin: '400px 0px' });
-  for (const image of Object.values(images)) observer.observe(image);
+// A fast flick can cross the whole tower before a lazy image has decoded.
+// Keep animation visibility-driven, but have a painted frame ready at every stop.
+function drawBuilding() {
+  pictures.loadBuilding(visibleNames()).catch(() => {});
 }
 
 async function revealFirstView(force = false) {
@@ -143,14 +136,19 @@ async function revealFirstView(force = false) {
   performance.mark('office:first-view');
   const lights = mountSpotlight();
   const opened = loader.ready();
+  startWalkers();
+  drawBuilding();
   // after the curtain's first frame, so it starts to rise at once
   requestAnimationFrame(() => setTimeout(mountSky));
   loadGuide();
   await opened;
   if (startAtTop) history.scrollRestoration = scrollRestoration;
   if (destroyed) return;
-  Promise.all([loadGuide(), fontReady, lights]).then(([dialogue]) => { if (!destroyed) dialogue?.start(spotlight?.section); });
-  watchLowerFloors();
+  Promise.all([loadGuide(), fontReady, lights]).then(([dialogue]) => {
+    if (destroyed) return;
+    dialogue?.start(spotlight?.section);
+    spotlight?.measure();
+  });
 }
 
 function mountSky() {
@@ -185,7 +183,7 @@ function draw() {
   pictures.setOptions(options());
   updateStreet();
   if (!firstDrawReady) revealFirstView();
-  else loadViews(visibleNames(400), 'auto').catch(() => {});
+  else drawBuilding();
 }
 
 document.querySelector('#neon').innerHTML = art.neonSvg(3);
@@ -253,7 +251,6 @@ addEventListener('pagehide', event => {
   spotlight?.destroy();
   scenery?.destroy();
   cleanupFooter();
-  observer?.disconnect();
   animObserver?.disconnect();
   document.removeEventListener('visibilitychange', onVis);
   resize.disconnect();

@@ -130,6 +130,24 @@ test('native first floors reserve exact layout without starting facts, worker or
   assert.equal(app.factories, 0);
 });
 
+test('after first paint the entire tower and street are ready without waiting for a scroll', async t => {
+  const app = fixture(t);
+  app.options();
+  const first = app.controller.load(['office'], { priority: 'high' });
+  await flush();
+  app.resolve();
+  await first;
+  const rest = app.controller.loadBuilding(['office', 'week']);
+  await flush();
+  assert.deepEqual(app.fetches.map(f => f.options.priority), ['high', 'auto', 'low', 'low', 'low']);
+  for (let i = 1; i < NAMES.length; ++i) app.resolve(i);
+  await rest;
+  assert.ok(NAMES.every(name => app.controller.ready(name)));
+  await app.controller.loadBuilding(['front', 'subway']);
+  assert.equal(app.fetches.length, 5, 'moving to the entrance reuses the painted pictures');
+  assert.equal(app.factories, 0);
+});
+
 test('reduced motion selects the native still drawing and identical requests share decoding', async t => {
   const app = fixture(t);
   app.options({ animate: false });

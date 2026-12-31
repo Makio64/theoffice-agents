@@ -20,28 +20,23 @@ export function mountSpotlight({ onSection } = {}) {
   const lights = { welcome: floors.live, live: floors.live, week: floors.week, month: floors.month };
   let section;
   let lit;
-  let frame = 0;
+  let stops = [];
   let timer;
   let destroyed = false;
 
-  function readingLine() {
+  // Reserve the guide's final height even during its short slide into place.
+  // A scroll then needs only the scroll position, never a layout read per floor.
+  function measure() {
+    if (destroyed) return;
     const guide = document.querySelector('.office-dialogue');
-    const box = guide && !guide.hidden && !guide.classList.contains('is-folded') ? guide.getBoundingClientRect() : null;
-    const bottom = box && box.height ? Math.min(innerHeight, box.top) : innerHeight;
-    return Math.max(0, bottom) / 3;
-  }
-
-  function current() {
+    if (guide) observer.observe(guide);
+    const dock = guide && !guide.hidden && !guide.classList.contains('is-folded') ? guide.offsetHeight : 0;
+    const line = Math.max(0, innerHeight - dock) / 3;
     const scroller = document.scrollingElement || root;
-    if (sections.length && scroller.scrollTop > 0 && scroller.scrollTop + innerHeight >= scroller.scrollHeight - 2) {
-      return sections.at(-1)[0];
-    }
-    const line = readingLine();
-    let id = 'welcome';
-    for (const [key, element] of sections) {
-      if (element.getBoundingClientRect().top <= line) id = key;
-    }
-    return id;
+    const bottom = Math.max(1, scroller.scrollHeight - innerHeight - 2);
+    const y = scrollY;
+    stops = sections.map(([key, element]) => [key, Math.min(bottom, element.getBoundingClientRect().top + y - line)]);
+    update();
   }
 
   function light(next) {
@@ -52,31 +47,35 @@ export function mountSpotlight({ onSection } = {}) {
     lit?.setAttribute('data-lit', '');
   }
 
-  function update(initial = false) {
-    frame = 0;
-    if (destroyed) return;
-    const next = current();
+  function update() {
+    const y = scrollY;
+    let next = 'welcome';
+    for (const [key, start] of stops) if (y >= start) next = key;
     if (next === section) return;
+    const initial = section === undefined;
     section = next;
     light(next);
     clearTimeout(timer);
     if (!initial) timer = setTimeout(() => { if (!destroyed && section === next) onSection?.(next); }, SETTLE);
   }
 
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(() => update()); };
-  addEventListener('scroll', schedule, { passive: true });
-  addEventListener('resize', schedule, { passive: true });
-  update(true);
+  const observer = new ResizeObserver(measure);
+  observer.observe(document.body);
+  for (const [, element] of sections) observer.observe(element);
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', measure, { passive: true });
+  measure();
   root.dataset.lights = '';
 
   return {
     get section() { return section; },
+    measure,
     destroy() {
       destroyed = true;
-      cancelAnimationFrame(frame);
+      observer.disconnect();
       clearTimeout(timer);
-      removeEventListener('scroll', schedule);
-      removeEventListener('resize', schedule);
+      removeEventListener('scroll', update);
+      removeEventListener('resize', measure);
       lit?.removeAttribute('data-lit');
       delete root.dataset.lights;
     },

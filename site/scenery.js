@@ -59,6 +59,7 @@ export function mountScenery({ onPhase = () => {} } = {}) {
   let wasReduced = motion.matches;
   let destroyed = false;
   let sceneryKey = '';
+  let skylineWidth = 0;
   let neighbourhoodKey = '';
   let resizeTimer;
   const textureCache = new Map();
@@ -80,6 +81,11 @@ export function mountScenery({ onPhase = () => {} } = {}) {
     if (key !== sceneryKey) {
       for (const wash of washes) wash.style.backgroundImage = texture(wash.dataset.sceneryPhase, rows);
       stars.innerHTML = starsLayers(width, rows);
+      sceneryKey = key;
+    }
+    // Showing or hiding mobile browser controls changes the height during a
+    // scroll. The buildings and cloud routes only depend on the width.
+    if (width !== skylineWidth) {
       const skyline = layoutCity(width);
       far.innerHTML = `<span class="n">${farSvg(skyline, width, 'night')}</span><span class="d">${farSvg(skyline, width, 'day')}</span>`;
       // The orbit's endpoints are multiples of 96 so its stepped motion stays on whole pixels.
@@ -96,7 +102,7 @@ export function mountScenery({ onPhase = () => {} } = {}) {
         cloud.el.style.setProperty('--dl', `${-cloud.start * duration}s`);
         cloud.el.style.setProperty('--x', `${Math.round((from - cloud.start * (from - to)) / 2) * 2}px`);
       }
-      sceneryKey = key;
+      skylineWidth = width;
     }
     const left = Math.max(0, Math.round(building.left) + 8);
     const right = Math.max(0, Math.round(innerWidth - building.right) + 8);
@@ -187,7 +193,7 @@ export function mountScenery({ onPhase = () => {} } = {}) {
   publishPhase(true);
   updateRunning();
   // Its layer inventory is taken once, after the clouds and neighbours exist.
-  startParallax();
+  const stopParallax = startParallax();
   addEventListener('resize', resize, { passive: true });
   document.addEventListener('visibilitychange', visibility);
   motion.addEventListener('change', motionChange);
@@ -204,6 +210,7 @@ export function mountScenery({ onPhase = () => {} } = {}) {
       updateRunning();
       clearTimeout(resizeTimer);
       observer.disconnect();
+      stopParallax();
       removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', visibility);
       motion.removeEventListener('change', motionChange);

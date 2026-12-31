@@ -55,7 +55,7 @@ html[data-lights] .building-floor:not([data-lit]) .simple-view::before { opacity
 html[data-sky="day"] .site-logo { color: #fff5dd; text-shadow: 1px 1px #263653; }
 html[data-playing="false"] .simple-office *, html[data-playing="false"] .simple-office *::before, html[data-playing="false"] .simple-office *::after,
 html[data-hidden="true"] .simple-office *, html[data-hidden="true"] .simple-office *::before, html[data-hidden="true"] .simple-office *::after,
-html[data-hero-visible="false"] .simple-office .scenery *, html[data-hero-visible="false"] .simple-office .roof *, html[data-hero-visible="false"] .simple-office .roof *::before,
+html[data-hero-visible="false"] .simple-office .roof *, html[data-hero-visible="false"] .simple-office .roof *::before,
 html[data-hero-visible="false"] .simple-office .city *, html[data-hero-visible="false"] .simple-office .nbrs *,
 html[data-street-visible="false"] .simple-office #street *, html[data-street-visible="false"] .simple-office #street *::before, html[data-street-visible="false"] .simple-office #street *::after { animation-play-state: paused !important; }
 #install { scroll-margin-block: 24px; }

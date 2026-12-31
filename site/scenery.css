@@ -39,7 +39,9 @@ html[data-phase="dusk"] { --cl-body: #7a6aa8; --cl-rim: #ffc27a; --cl-under: #e8
 .simple-office .city { position: absolute; left: 0; right: 0; height: 0; z-index: 0; pointer-events: none; }
 .simple-office .city .far { left: 0; bottom: 0; width: 100%; opacity: .82; }
 .simple-office .city .far > span, .simple-office .nbrs .nb > span { display: block; }
-.simple-office .city .far > span + span, .simple-office .nbrs .nb > span + span { position: absolute; inset: 0; }
+/* Only one skyline is displayed. Let either one size the parallax layer so
+   switching to daylight doesn't drop its height to zero. */
+.simple-office .nbrs .nb > span + span { position: absolute; inset: 0; }
 html[data-sky="night"] .simple-office .city .far > .d,
 html[data-sky="night"] .simple-office .nbrs .nb > .d,
 html[data-sky="day"] .simple-office .city .far > .n,

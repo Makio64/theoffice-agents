@@ -33,7 +33,7 @@ body { padding: var(--shell-m) var(--shell-m) 0; }
 /* ---------------------------------------------------------------- the case, over the page, the screen cut out of it */
 .shell-case, .shell-screen, .shell-led { position: fixed; z-index: 7; pointer-events: none; }
 .shell-case {
-  inset: 0; padding: var(--shell-m) var(--shell-m) var(--shell-low);
+  inset: 0;
   background:
     var(--shell-screw) left 9px top 9px / 12px no-repeat,
     var(--shell-screw) right 9px top 9px / 12px no-repeat,
@@ -44,9 +44,13 @@ body { padding: var(--shell-m) var(--shell-m) 0; }
     #1a1512;
   /* its rim: lit along the top and left, shaded along the foot and right */
   box-shadow: inset 0 2px #5a4a3e, inset 2px 0 #46392f, inset 0 -2px #0b0a09, inset -2px 0 #0d0b09;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  /* Cut out the screen with one shape instead of compositing two full-page masks. */
+  --right: calc(100% - var(--shell-m));
+  --bottom: calc(100% - var(--shell-low));
+  clip-path: polygon(evenodd,
+    0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    var(--shell-m) var(--shell-m), var(--right) var(--shell-m), var(--right) var(--bottom),
+    var(--shell-m) var(--bottom), var(--shell-m) var(--shell-m));
 }
 /* the screen, set into the case: a dark lip, a lit lower edge, its light on the case in three bands; inside, the case's
    shade along its top and left */
@@ -131,7 +135,7 @@ html[data-sky="day"] { --shell-glow: 255 226 160; }
 /* ---------------------------------------------------------------- a phone: the screen to the window's edge */
 @media (max-width: 599px) {
   :root { --shell-m: 0px; --shell-bezel: 6px; --shell-overlap: 16px; --shell-dock: 214px; }
-  .shell-case { background: var(--shell-grain) 0 0 / 16px 16px, var(--shell-bands) left top / 8px 900px repeat-x, #1a1512; }
+  .shell-case { clip-path: inset(var(--bottom) 0 0); background: var(--shell-grain) 0 0 / 16px 16px, var(--shell-bands) left top / 8px 900px repeat-x, #1a1512; }
   .shell-led { display: none; }
   .office-dialogue { width: auto; padding: 0 6px calc(6px + env(safe-area-inset-bottom)); }
   .office-dialogue-board { border-width: 6px; border-image-width: 6px; }

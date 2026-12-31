@@ -97,19 +97,6 @@ html[data-sky="night"] .far .d, html[data-sky="day"] .far .n { display: none; }
 .nb { position: absolute; bottom: 0; line-height: 0; }
 .nb:empty { display: none; }
 html[data-sky="night"] .nb .d, html[data-sky="day"] .nb .n { display: none; }
-/* Scroll depth only moves scenery; cloud drift keeps its own horizontal animation. */
-/* Each layer owns its offset; its SVG paths never need to inherit scroll updates. */
-@property --parallax-y {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-.stars, .moon, .sun, .far, .nb { transform: translate3d(0, var(--parallax-y, 0px), 0); }
-.cloud { translate: 0 var(--parallax-y, 0px); }
-@media (prefers-reduced-motion: reduce) {
-  .stars, .moon, .sun, .far, .nb { transform: none; }
-  .cloud { translate: none; }
-}
 /* the night's lights: stars twinkling, windows going out and back on, beacons blinking */
 .tw { animation: tw var(--t, 6s) steps(1) var(--dl, 0s) infinite; }
 .blink { animation: tw 1.6s steps(1) var(--dl, 0s) infinite; }
