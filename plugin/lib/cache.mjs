@@ -3,6 +3,36 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { crc32 } from 'node:zlib'
+
+// An entry's byte offsets can stay unchanged when a checkpoint was
+// reinterpreted (for example after a time zone or parser change).
+const revisions = new WeakMap()
+export function historyRevision(e) {
+  return revisions.get(e) ?? crc32(JSON.stringify(e.days))
+}
+
+// Private state for verified summaries only. A JSON checkpoint cannot turn
+// an arbitrary object into a deferred bucket by supplying a flag or offset.
+export class DeferredDay {
+  constructor(summary, body) {
+    this.a = summary[0]
+    this.start = summary[1]
+    this.end = summary[2]
+    this.body = body
+  }
+  toJSON() { return JSON.parse(this.body.slice(this.start, this.end)) }
+}
+
+export function fullBucket(b) {
+  return b instanceof DeferredDay ? b.toJSON() : b
+}
+
+function hydrate(e) {
+  if (!revisions.delete(e)) return
+  for (const day of Object.keys(e.days)) e.days[day] = fullBucket(e.days[day])
+}
 
 export const CACHE_VERSION = 1
 /**
@@ -97,7 +127,11 @@ const tzOffsets = () => `|${new Date(2026, 0, 15).getTimezoneOffset()}|${new Dat
 const sameZone = (tz) => typeof tz === 'string' && tz.endsWith(tzOffsets())
 
 export function emptyCache() {
-  return { v: CACHE_VERSION, tz: tzSignature(), files: {}, wf: {}, git: {}, novi: {}, slugs: {}, repos: {}, links: {}, families: {} }
+  return {
+    v: CACHE_VERSION, tz: tzSignature(),
+    files: Object.create(null), wf: Object.create(null), git: Object.create(null), novi: Object.create(null),
+    slugs: Object.create(null), repos: Object.create(null), links: Object.create(null), families: Object.create(null),
+  }
 }
 
 // ---------------------------------------------------------------- validation
@@ -185,10 +219,10 @@ const validWf = (e) => isObj(e) && isNum(e.size) && isNum(e.mtime) && isNum(e.st
 
 /** Copy the entries of `obj` that `check` accepts (it returns the value to keep, or a falsy value to drop). */
 function keep(obj, check) {
-  const out = {}
+  const out = Object.create(null)
   if (!isObj(obj)) return out
   for (const [k, v] of Object.entries(obj)) {
-    if (k === '__proto__') continue
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
     const r = check(k, v)
     if (r) out[k] = r === true ? v : r
   }
@@ -218,38 +252,68 @@ function sanitize(c) {
  * Load the cache; anything unreadable or from another version starts fresh; malformed entries are dropped. From another
  * time zone only the files go, to be read again in this one: commits, repos and the rest do not hang on a zone.
  */
-export function loadCache(dir) {
+export function loadCache(dir, memo, pages) {
   if (!dir) return emptyCache()
   try {
-    const c = JSON.parse(fs.readFileSync(cacheFile(dir), 'utf8'))
+    const file = cacheFile(dir)
+    if (memo) {
+      // A serialized reader takes sole ownership. An exception during a
+      // collection must never leave a partially updated checkpoint reusable.
+      const hit = memo.hot
+      memo.hot = null
+      memo.stamp = cacheIdentity(file)
+      memo.pending = null
+      if (memo.stamp && memo.stamp === hit?.stamp && hit.file === file && sameZone(hit.cache.tz)) {
+        memo.pending = hit.pending
+        return hit.cache
+      }
+    }
+    const stamp = pages && (memo?.stamp ?? cacheIdentity(file))
+    const direct = stamp && pages.readPages(dir, 'hot', stamp, revisions)
+    if (direct?.v === CACHE_VERSION && sameZone(direct.tz) && stamp === cacheIdentity(file)) return direct
+    const c = JSON.parse(fs.readFileSync(file, 'utf8'))
     if (!isObj(c) || c.v !== CACHE_VERSION) return emptyCache()
     const s = sanitize(c)
-    if (sameZone(c.tz)) return s
+    if (sameZone(c.tz)) {
+      if (stamp && stamp === cacheIdentity(file)) pages.writePages(dir, 'hot', stamp, s, historyRevision)
+      return s
+    }
     // savedAt 0: a hot tier cut again is saved at once, or the next run would find the old zone and cut it again; a kept
     // session has no file to read again, and its days stay as they were lived
+    if (memo) memo.stamp = null
     const kept = keptSessions(s)
     return { ...s, tz: tzSignature(), files: keep(s.files, (k, e) => isKept(kept, k, e)), savedAt: 0 }
   } catch {}
   return emptyCache()
 }
 
+// Keep the hot tier only. A deferred append must still count towards the
+// next checkpoint even if no more bytes arrive before the save deadline.
+export function rememberHot(dir, memo, cache, pending) {
+  if (!memo?.stamp) return
+  const file = cacheFile(dir)
+  if (cacheIdentity(file) === memo.stamp) memo.hot = { file, stamp: memo.stamp, cache, pending }
+}
+
 // The entries that came from the cold file, and from the archive, and are there still: a save leaves them out of the
 // hot file, and one that does not rewrite the archive leaves its entries where they are.
 const fromCold = new WeakSet()
 const fromArchive = new WeakSet()
+// Exact loaded entry count per cache object so saveCache can skip rewriting an unchanged cold/archive tier.
+const tierCounts = new WeakMap()
 
 /**
  * Merge the cold tier into `cache.files` (a hot entry with a newer mtime wins), whatever zone its days were cut in.
  * Returns entries merged, or -1 when the file is there but could not be read: a save must not replace a tier it never
  * saw. One that reads but does not parse holds nothing to keep.
  */
-export function loadColdInto(dir, cache) {
-  return dir ? loadTierInto(coldCacheFile(dir), cache, fromCold) : 0
+export function loadColdInto(dir, cache, pages) {
+  return dir ? loadTierInto(coldCacheFile(dir), cache, fromCold, pages) : 0
 }
 
 /** Merge the archive tier into `cache.files` as loadColdInto does the cold one (a hot or cold entry with a newer mtime wins). */
-export function loadArchiveInto(dir, cache) {
-  return dir ? loadTierInto(archiveCacheFile(dir), cache, fromArchive) : 0
+export function loadArchiveInto(dir, cache, pages) {
+  return dir ? loadTierInto(archiveCacheFile(dir), cache, fromArchive, pages) : 0
 }
 
 /** The tier file a loaded entry came from and is still in, 'cold' or 'archive'; null for the hot tier's and this run's. */
@@ -285,27 +349,35 @@ export function loadKeptInto(dir, cache) {
   return typeof owner === 'string' ? owner : null
 }
 
-function loadTierInto(file, cache, marks) {
-  let text
-  try {
-    text = fs.readFileSync(file, 'utf8')
-  } catch (err) {
-    return err?.code === 'ENOENT' ? 0 : -1
+function loadTierInto(file, cache, marks, pages) {
+  const tier = marks === fromCold ? 'cold' : 'archive'
+  const dir = path.dirname(file)
+  const stamp = pages && cacheIdentity(file)
+  let c = stamp && pages.readPages(dir, tier, stamp, revisions)
+  if (!c || c.v !== CACHE_VERSION || stamp !== cacheIdentity(file)) {
+    let text
+    try { text = fs.readFileSync(file, 'utf8') } catch (err) {
+      return err?.code === 'ENOENT' ? 0 : -1
+    }
+    try { c = JSON.parse(text) } catch { return 0 }
+    if (!isObj(c) || c.v !== CACHE_VERSION || !isObj(c.files)) return 0
+    for (const k of Object.keys(c.files)) {
+      if (k === '__proto__' || !validEntry(c.files[k])) delete c.files[k]
+    }
+    if (stamp && stamp === cacheIdentity(file)) pages.writePages(dir, tier, stamp, c, historyRevision)
   }
   let n = 0
-  try {
-    const c = JSON.parse(text)
-    if (!isObj(c) || c.v !== CACHE_VERSION || !isObj(c.files)) return 0
-    for (const [k, e] of Object.entries(c.files)) {
-      if (k === '__proto__' || !validEntry(e)) continue
-      const h = cache.files[k]
-      if (!h || !(h.mtime >= e.mtime)) {
-        cache.files[k] = e
-        marks.add(e)
-        n++
-      }
+  for (const k in c.files) {
+    const h = cache.files[k], e = c.files[k]
+    if (!h || !(h.mtime >= e.mtime)) {
+      cache.files[k] = e
+      marks.add(e)
+      n++
     }
-  } catch {}
+  }
+  const counts = tierCounts.get(cache) ?? {}
+  counts[tier] = (counts[tier] ?? 0) + n
+  tierCounts.set(cache, counts)
   return n
 }
 
@@ -313,31 +385,159 @@ function loadTierInto(file, cache, marks) {
  * The walks a series of runs keeps (agents.mjs readOtherAgents): `{ at, from, homes: { <home prefix>: files } }`, the
  * files written since `from`. Null past WALK_MS, or for a run reaching further back than they do.
  */
-export function loadWalks(dir, nowMs, fromMs) {
+// A replacement from the CLI or another reader must invalidate our copy even
+// if its size and wall-clock time happen to match.
+export function cacheIdentity(file) {
   try {
-    const w = JSON.parse(fs.readFileSync(walksFile(dir), 'utf8'))
-    return isObj(w) && isObj(w.homes) && isNum(w.at) && nowMs >= w.at && nowMs - w.at < WALK_MS && w.from <= fromMs ? w : null
-  } catch {
-    return null
-  }
+    const s = fs.statSync(file, { throwIfNoEntry: false })
+    if (s?.isFile() && s.ino) return [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join(':')
+  } catch {}
+  return null
 }
 
-export function saveWalks(dir, walks) {
+export function loadWalks(dir, nowMs, fromMs, memo) {
+  const file = walksFile(dir)
+  const valid = w => isNum(w.at) && nowMs >= w.at && nowMs - w.at < WALK_MS && w.from <= fromMs
+  let fd
+  try {
+    const stamp = memo && cacheIdentity(file)
+    if (stamp && memo.walk?.file === file && memo.walk.stamp === stamp) {
+      return valid(memo.walk.value) ? memo.walk.value : null
+    }
+    if (memo) memo.walk = null
+    fd = fs.openSync(file, 'r')
+    // Reject an expired multi-megabyte inventory from its canonical header.
+    // A differently formatted file still goes through normal validation.
+    const buf = Buffer.allocUnsafe(128)
+    const n = fs.readSync(fd, buf, 0, buf.length, 0)
+    const header = /^\{"at":(\d+),"from":(-?\d+),"homes":\{/.exec(buf.toString('latin1', 0, n))
+    if (header && !valid({ at: +header[1], from: +header[2] })) return null
+    const w = JSON.parse(fs.readFileSync(fd, 'utf8'))
+    if (!isObj(w) || !isObj(w.homes) || !valid(w)) return null
+    if (stamp && stamp === cacheIdentity(file)) memo.walk = { file, stamp, value: w }
+    return w
+  } catch {
+    return null
+  } finally { if (fd !== undefined) fs.closeSync(fd) }
+}
+
+export function saveWalks(dir, walks, memo) {
   try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }) } catch { return false }
-  return writeAtomic(walksFile(dir), walks)
+  const file = walksFile(dir)
+  return writeAtomic(file, walks, memo && (stamp => { memo.walk = { file, stamp, value: walks } }))
 }
 
 const walksFile = (dir) => path.join(dir, `walks-v${CACHE_VERSION}.json`)
 
+// Many Claude project directories hold memory files alone. A directory's
+// timestamps reflect files coming and going, not appends. Only a negative
+// result can be reused. The caller always supplies paths from a fresh listing.
+const MAX_PROJECT_STAMPS = 16_384
+export function projectDirectoryIndex(cacheDir, reset = false) {
+  const file = cacheDir && path.join(cacheDir, `walks-v${CACHE_VERSION}-folders.json`)
+  const previous = new Set()
+  const current = new Set()
+  if (file && !reset) {
+    try {
+      if (fs.statSync(file).size <= MAX_PROJECT_STAMPS * 128) {
+        const entries = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (Array.isArray(entries) && entries.length <= MAX_PROJECT_STAMPS) {
+          for (const key of entries) if (typeof key === 'string') previous.add(key)
+        }
+      }
+    } catch { /* Missing or unreadable indexes just cost a directory walk. */ }
+  }
+  let changed = reset
+  return {
+    list(dir, readListing) {
+      let st
+      // NTFS file IDs can exceed the range of exact JavaScript numbers.
+      try { st = fs.lstatSync(dir, { bigint: true }) } catch { return readListing(dir) }
+      if (!st.isDirectory() || !st.ino) return readListing(dir)
+      const key = `${st.dev}:${st.ino}:${st.ctimeNs}:${st.mtimeNs}`
+      if (!previous.has(key)) {
+        const entries = readListing(dir)
+        if (!entries || entries.some(({ name }) => name.endsWith('.jsonl') ||
+          name === 'sessions-index.json' || name.endsWith('.desktop-released.json'))) return entries
+        if (current.size < MAX_PROJECT_STAMPS) changed = true
+      }
+      if (current.size < MAX_PROJECT_STAMPS) current.add(key)
+      return []
+    },
+    save() {
+      if (!file || (!changed && current.size === previous.size)) return true
+      try { fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 }) } catch { return false }
+      return writeAtomic(file, [...current])
+    },
+  }
+}
+
 // The cache holds titles, edited paths, commit subjects and the git email: owner-only, like the transcripts it comes
 // from (~/.claude/sessions is 0700). The rename keeps the tmp file's mode, so every save leaves a 0600 file.
-function writeAtomic(file, data) {
-  const tmp = `${file}.${process.pid}.tmp`
+const WRITE_CHUNK = 256 * 1024
+
+// Stream objects carrying a large `.files` map in 256 KiB chunks so saving
+// multi-megabyte tiers never allocates one contiguous JSON string + UTF-8 Buffer.
+function writeChunkedJson(fd, data) {
+  let buf = '{'
+  let firstTop = true
+  const flush = () => {
+    if (!buf.length) return
+    fs.writeSync(fd, buf)
+    buf = ''
+  }
+  const emit = (s) => {
+    buf += s
+    if (buf.length >= WRITE_CHUNK) flush()
+  }
+  for (const k in data) {
+    if (!Object.hasOwn(data, k)) continue
+    const v = data[k]
+    if (v === undefined) continue
+    const prefix = (firstTop ? '' : ',') + JSON.stringify(k) + ':'
+    firstTop = false
+    if (k === 'files' && v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      emit(prefix + '{')
+      let firstFile = true
+      for (const fk in v) {
+        if (!Object.hasOwn(v, fk)) continue
+        const fv = v[fk]
+        if (fv === undefined) continue
+        emit((firstFile ? '' : ',') + JSON.stringify(fk) + ':' + JSON.stringify(fv))
+        firstFile = false
+      }
+      emit('}')
+    } else {
+      emit(prefix + JSON.stringify(v))
+    }
+  }
+  buf += '}'
+  flush()
+}
+
+function writeAtomic(file, data, remember) {
+  const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
+  let fd
   try {
-    fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 })
+    let ino
+    if (data && typeof data === 'object' && data.files && typeof data.files === 'object') {
+      fd = fs.openSync(tmp, 'wx', 0o600)
+      writeChunkedJson(fd, data)
+      if (remember) ino = fs.fstatSync(fd).ino
+      fs.closeSync(fd)
+      fd = undefined
+    } else {
+      fs.writeFileSync(tmp, JSON.stringify(data), { flag: 'wx', mode: 0o600 })
+      ino = remember && fs.statSync(tmp).ino
+    }
     fs.renameSync(tmp, file)
+    if (ino) {
+      const stamp = cacheIdentity(file)
+      if (Number(stamp?.split(':')[1]) === ino) remember(stamp)
+    }
     return true
   } catch {
+    if (fd !== undefined) try { fs.closeSync(fd) } catch {}
     try { fs.unlinkSync(tmp) } catch {}
   }
   return false
@@ -351,28 +551,75 @@ function writeAtomic(file, data) {
  * goes to the archive, rewritten with them; otherwise the archive's entries stay out of the other files, and what aged
  * past COLD_MS waits in the cold tier for the day's run that moves it.
  */
-export function saveCache(dir, cache, { withCold = false, withArchive = false, nowMs = Date.now() } = {}) {
+export function saveCache(dir, cache, { withCold = false, withArchive = false, coldDirty = true, archiveDirty = true, nowMs = Date.now(), memo = null, pages = null } = {}) {
   if (!dir) return false
-  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }) } catch { return false }
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    if (!fs.lstatSync(dir).isDirectory()) return false
+  } catch { return false }
   // an install from before files were private: tighten our own default folder (never a folder the user picked)
   if (dir === path.join(os.homedir(), '.cache', 'theoffice')) try { fs.chmodSync(dir, 0o700) } catch {}
   const toCold = withCold || withArchive
   const hot = {}
   const cold = {}
   const archive = {}
-  for (const [k, e] of Object.entries(cache.files)) {
-    if (e.mtime >= nowMs - HOT_MS) hot[k] = e
-    else if (withArchive && !(e.mtime >= nowMs - COLD_MS)) archive[k] = e
+  let coldNew = 0, coldKept = 0, archiveNew = 0, archiveKept = 0
+  for (const k in cache.files) {
+    const e = cache.files[k]
+    if (e.mtime >= nowMs - HOT_MS) {
+      // A promoted entry can be consumed by a later replay that needs
+      // all of the per-quarter data directly from the reader's hot memo.
+      if (fromCold.has(e) || fromArchive.has(e)) hydrate(e)
+      hot[k] = e
+    }
+    else if (withArchive && !(e.mtime >= nowMs - COLD_MS)) {
+      archive[k] = e
+      if (fromArchive.has(e)) archiveKept++; else archiveNew++
+    }
     else if (!withArchive && fromArchive.has(e)) continue
-    else if (toCold) cold[k] = e
+    else if (toCold) {
+      cold[k] = e
+      if (fromCold.has(e)) coldKept++; else coldNew++
+    }
     else if (!fromCold.has(e)) hot[k] = e
   }
   const stamps = { savedAt: nowMs, ...(toCold ? { coldAt: nowMs } : {}), ...(withArchive ? { archiveAt: nowMs } : {}) }
-  if (!toCold) return writeAtomic(cacheFile(dir), { ...cache, ...stamps, files: hot })
+  const writeHot = () => {
+    const file = cacheFile(dir)
+    const data = { ...cache, ...stamps, files: hot }
+    return writeAtomic(file, data, (memo || pages) && (stamp => {
+      if (pages) pages.writePages(dir, 'hot', stamp, data, historyRevision)
+      if (memo) {
+        for (const e of Object.values(hot)) { fromCold.delete(e); fromArchive.delete(e) }
+        memo.hot = { file, stamp, cache: data }
+      }
+    }))
+  }
+  if (!toCold) return writeHot()
   sweepTmp(dir, nowMs)
-  const okArchive = !withArchive || writeAtomic(archiveCacheFile(dir), { v: cache.v, tz: cache.tz, files: archive })
-  const okCold = writeAtomic(coldCacheFile(dir), { v: cache.v, tz: cache.tz, files: cold })
-  return writeAtomic(cacheFile(dir), { ...cache, ...stamps, files: hot }) && okCold && okArchive
+  const writeTier = (file, tier, files) => {
+    const data = { v: cache.v, tz: cache.tz, files }
+    return writeAtomic(file, data, pages && (stamp => pages.writePages(dir, tier, stamp, data, historyRevision)))
+  }
+  const loaded = tierCounts.get(cache)
+  const skipArchive = !archiveDirty && loaded?.archive !== undefined && archiveNew === 0 && archiveKept === loaded.archive && fs.existsSync(archiveCacheFile(dir))
+  const skipCold = !coldDirty && loaded?.cold !== undefined && coldNew === 0 && coldKept === loaded.cold && fs.existsSync(coldCacheFile(dir))
+  const okArchive = !withArchive || skipArchive || writeTier(archiveCacheFile(dir), 'archive', archive)
+  const okCold = skipCold || writeTier(coldCacheFile(dir), 'cold', cold)
+  const nextCounts = loaded ?? {}
+  if (withArchive && !skipArchive && okArchive) {
+    let n = 0
+    for (const k in archive) { fromArchive.add(archive[k]); fromCold.delete(archive[k]); n++ }
+    nextCounts.archive = n
+    tierCounts.set(cache, nextCounts)
+  }
+  if (!skipCold && okCold) {
+    let n = 0
+    for (const k in cold) { fromCold.add(cold[k]); fromArchive.delete(cold[k]); n++ }
+    nextCounts.cold = n
+    tierCounts.set(cache, nextCounts)
+  }
+  return writeHot() && okCold && okArchive
 }
 
 /**
@@ -385,7 +632,8 @@ function sweepTmp(dir, nowMs) {
       for (const name of fs.readdirSync(folder)) {
         if (!name.endsWith('.tmp') || !isOurs(name)) continue
         const file = path.join(folder, name)
-        if (nowMs - fs.statSync(file).mtimeMs > 3600e3) fs.unlinkSync(file)
+        const st = fs.lstatSync(file, { throwIfNoEntry: false })
+        if (st && !st.isDirectory() && nowMs - st.mtimeMs > 3600e3) fs.unlinkSync(file)
       }
     } catch {}
   }
@@ -419,23 +667,58 @@ export function pruneCache(cache, nowMs, listedDirs = new Set(), seen = new Set(
 
 // ---------------------------------------------------------------- byte-level line reading
 
+function readBuffer(size, scratch) {
+  if (!scratch) return Buffer.allocUnsafe(size)
+  if (!scratch.buf || (scratch.buf.length < size && scratch.buf.length < (1 << 20))) {
+    const want = size >= (256 << 10) ? (1 << 20) : Math.max(CHUNK, size)
+    scratch.buf = Buffer.allocUnsafe(want)
+  }
+  return scratch.buf
+}
+
+// Some multi-megabyte rows only need a short header or one timestamp. A
+// fragment reader returns the number of trailing bytes to carry over into
+// the next chunk. It must wait for a newline before booking the event.
+function fragmentReader(onLine, buf) {
+  if (onLine.fragment) return onLine.fragment(buf)
+  const n = onLine.headerBytes
+  if (n && n <= buf.length && onLine.headerOnly?.(buf.subarray(0, n))) {
+    const head = Buffer.from(buf.subarray(0, n))
+    return (_, end, complete) => {
+      if (complete) onLine(head, 0, head.length)
+      return 0
+    }
+  }
+}
+
 /**
  * Read `[start, end)` of an open file with a readSync byte loop and call `onLine(buf, s, e)` for every
  * complete line (`buf[s..e)`, newline excluded). Returns the offset just past the last newline, so an
  * unfinished last line is not consumed and gets re-read next time. Never builds one string for the file;
- * the 64 KB buffer only grows when a single line is bigger than it.
+ * share one 1 MiB read buffer across a bulk scan. A larger line that really
+ * needs to be assembled may grow a private buffer for this file only.
  */
-export function readLines(fd, start, end, onLine) {
-  let buf = Buffer.allocUnsafe(CHUNK)
+export function readLines(fd, start, end, onLine, scratch) {
+  const size = end - start
+  if (size <= 0) return start
+  let buf = readBuffer(scratch ? size : Math.min(CHUNK, size), scratch)
   let len = 0
   let pos = start
   let base = start
   let scan = 0
+  let fragment
   while (pos < end) {
     if (len === buf.length) {
-      const nb = Buffer.allocUnsafe(buf.length * 2)
-      buf.copy(nb, 0, 0, len)
-      buf = nb
+      fragment ??= fragmentReader(onLine, buf)
+      if (fragment) {
+        len = fragment(buf, len, false)
+        if (len) buf.copy(buf, 0, buf.length - len)
+        scan = len
+      } else {
+        const nb = Buffer.allocUnsafe(Math.min(buf.length * 2, size))
+        buf.copy(nb, 0, 0, len)
+        buf = nb
+      }
     }
     const n = fs.readSync(fd, buf, len, Math.min(buf.length - len, end - pos), pos)
     if (n <= 0) break
@@ -445,14 +728,17 @@ export function readLines(fd, start, end, onLine) {
     let ls = 0
     let nl = view.indexOf(10, scan)
     while (nl !== -1) {
-      if (nl > ls) onLine(buf, ls, nl)
+      if (fragment) {
+        fragment(buf, nl, true)
+        fragment = null
+      } else if (nl > ls) onLine(buf, ls, nl)
       ls = nl + 1
       nl = view.indexOf(10, ls)
     }
     if (ls > 0) {
-      buf.copy(buf, 0, ls, len)
+      if (ls < len) buf.copy(buf, 0, ls, len)
       len -= ls
-      base += ls
+      base = pos - len
     }
     scan = len
   }
@@ -464,12 +750,17 @@ export function readLines(fd, start, end, onLine) {
  * `endOff` is the offset just past the last newline (where an incremental read would resume).
  */
 export function readTail(file, size, bytes = CHUNK) {
+  return tailText(file, size, bytes, 'utf8')
+}
+
+function tailText(file, size, bytes, encoding, scratch) {
   const start = Math.max(0, size - bytes)
+  const opened = typeof file === 'number'
   let fd
   try {
-    fd = fs.openSync(file, 'r')
-    const buf = Buffer.allocUnsafe(size - start)
-    const n = fs.readSync(fd, buf, 0, buf.length, start)
+    fd = opened ? file : fs.openSync(file, 'r')
+    const buf = readBuffer(size - start, scratch)
+    const n = fs.readSync(fd, buf, 0, size - start, start)
     const view = buf.subarray(0, n)
     let from = 0
     if (start > 0) {
@@ -478,23 +769,36 @@ export function readTail(file, size, bytes = CHUNK) {
       from = i + 1
     }
     const last = view.lastIndexOf(10)
-    return { text: view.toString('utf8', from), start: start + from, endOff: last === -1 ? start : start + last + 1, truncated: start > 0 }
+    return { text: view.toString(encoding, from), start: start + from, endOff: last === -1 ? start : start + last + 1, truncated: start > 0 }
   } catch {
     return { text: '', start: size, endOff: 0, truncated: false }
   } finally {
-    if (fd !== undefined) try { fs.closeSync(fd) } catch {}
+    if (!opened && fd !== undefined) try { fs.closeSync(fd) } catch {}
   }
 }
 
-const TS_RE = /"timestamp":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)"/g
+const TS_PREFIX = '"timestamp":"'
 
-/** Newest `"timestamp"` found in the tail (null when the tail has none) + where complete lines end. */
-export function tailTimestamp(file, size) {
-  const t = readTail(file, size)
+/** Newest timestamp of an old tail and its complete-line offset. Once a
+ * timestamp reaches fromMs, callers will parse the file anyway. */
+export function tailTimestamp(file, size, scratch, fromMs = Infinity) {
+  // Scan ASCII timestamp prefixes directly to avoid regex iterator allocations on large tails.
+  const t = tailText(file, size, CHUNK, 'latin1', scratch)
+  const text = t.text
   let max = null
-  for (const m of t.text.matchAll(TS_RE)) {
-    const ms = Date.parse(m[1])
-    if (ms > (max ?? 0)) max = ms
+  let pos = text.indexOf(TS_PREFIX)
+  while (pos !== -1) {
+    const start = pos + TS_PREFIX.length
+    const end = text.indexOf('"', start)
+    const len = end - start
+    if (len >= 20 && len <= 30 && text.charCodeAt(end - 1) === 90 && text.charCodeAt(start + 10) === 84) {
+      const ms = Date.parse(text.slice(start, end))
+      if (ms > (max ?? 0)) {
+        max = ms
+        if (ms >= fromMs) break
+      }
+    }
+    pos = text.indexOf(TS_PREFIX, start)
   }
   return { lastTs: max, endOff: t.endOff }
 }
@@ -521,8 +825,14 @@ export function bytesLeft(cache, key, st) {
   return e && e.ino === st.ino && st.size >= e.off ? st.size - e.off : st.size
 }
 
-export function syncFile(cache, key, abs, st, { init, handler, fromMs, stale }) {
+export function syncFile(cache, key, abs, st, { init, handler, fromMs, stale, scratch }) {
   let e = cache.files[key]
+  if (e && revisions.has(e)) {
+    if (!stale && (e.partial == null || fromMs > e.partial) &&
+      e.ino === st.ino && e.size === st.size && e.mtime === st.mtimeMs) return { entry: e, cached: true, bytes: 0 }
+    // Parsers can append to an older day as well as the most recent one.
+    hydrate(e)
+  }
   if (e && (!validEntry(e) || (e.partial != null && fromMs <= e.partial) || stale?.(e))) e = null
   if (e && e.ino === st.ino && e.size === st.size && e.mtime === st.mtimeMs) return { entry: e, cached: true, bytes: 0 }
   const fresh = () => {
@@ -531,27 +841,30 @@ export function syncFile(cache, key, abs, st, { init, handler, fromMs, stale }) 
     n.off = 0
     return n
   }
-  if (!e || e.ino !== st.ino || st.size < e.off) {
-    e = fresh()
-    const tail = tailTimestamp(abs, st.size)
-    if (tail.lastTs != null && tail.lastTs < fromMs) {
-      e.partial = tail.lastTs
-      e.prev = tail.lastTs
-      e.off = tail.endOff
-    }
-  }
-  const from = e.off
+  const reset = !e || e.ino !== st.ino || st.size < e.off
+  if (reset) e = fresh()
+  let from = e.off
   if (st.size > e.off) {
     let fd
     try {
       fd = fs.openSync(abs, 'r')
-      const ctl = { incremental: e.off > 0, rescan: false }
-      let off = readLines(fd, e.off, st.size, handler(e, ctl))
-      if (ctl.rescan) {
-        e = fresh()
-        off = readLines(fd, 0, st.size, handler(e, { incremental: false, rescan: false }))
+      if (reset) {
+        const tail = tailTimestamp(fd, st.size, scratch, fromMs)
+        if (tail.lastTs != null && tail.lastTs < fromMs) {
+          e.partial = tail.lastTs
+          e.prev = tail.lastTs
+          from = e.off = tail.endOff
+        }
       }
-      e.off = off
+      if (st.size > e.off) {
+        const ctl = { incremental: e.off > 0, rescan: false }
+        let off = readLines(fd, e.off, st.size, handler(e, ctl), scratch)
+        if (ctl.rescan) {
+          e = fresh()
+          off = readLines(fd, 0, st.size, handler(e, { incremental: false, rescan: false }), scratch)
+        }
+        e.off = off
+      }
     } catch {
       delete cache.files[key]   // half-applied delta: rebuild this file from scratch next run
       return { entry: e, cached: false, bytes: 0 }

@@ -47,13 +47,18 @@ function blipTrack(times, duration, file) {
 
 /** A board's sound by name: promo/audio/<name>.wav, else <name>.mp3. */
 function soundFile(name) {
+  if (typeof name !== 'string' || !/^[\w-]+$/.test(name)) throw new Error('invalid sound name')
+  const realAudio = fs.realpathSync(AUDIO)
   for (const ext of ['wav', 'mp3']) {
-    const f = path.join(AUDIO, `${name}.${ext}`)
-    if (fs.existsSync(f)) return f
+    const candidate = path.join(realAudio, `${name}.${ext}`)
+    if (!fs.existsSync(candidate)) continue
+    const f = fs.realpathSync(candidate)
+    if (f.startsWith(`${realAudio}${path.sep}`)) return f
   }
   throw new Error(`no sound "${name}" in promo/audio/`)
 }
 const seconds = (file) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]))
+const finiteNum = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
 
 /**
  * The video's sound as one WAV `duration` seconds long in `dir`, at −14 LUFS with its peaks under −1.5 dBTP (the
@@ -63,24 +68,31 @@ const seconds = (file) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_
  * measured and set in one linear step, so nothing pumps.
  */
 function mixTrack(cues, duration, dir) {
+  const durTotal = Math.max(0.05, finiteNum(duration, 1))
   const raw = path.join(dir, 'mix.wav'), out = path.join(dir, 'mix-14.wav')
   const inputs = [], parts = [], buses = { voice: [], music: [], sfx: [] }
   cues.forEach((c, i) => {
-    const file = c.file ?? soundFile(c.name), from = c.from ?? 0
-    const len = Math.max(0.01, Math.min(c.dur ?? Infinity, seconds(file) - from, duration - c.t))
+    const file = c.trustedFile ?? soundFile(c.name), from = Math.max(0, finiteNum(c.from, 0))
+    const cueT = Math.max(0, finiteNum(c.t, 0))
+    const cueDur = c.dur == null ? Infinity : Math.max(0.01, finiteNum(c.dur, Infinity))
+    const len = Math.max(0.01, Math.min(cueDur, seconds(file) - from, durTotal - cueT))
+    const fadeIn = Math.max(0, finiteNum(c.fadeIn, 0))
+    const fadeOut = Math.max(0, finiteNum(c.fadeOut, 0))
+    const gain = finiteNum(c.gain, 0)
+    const bus = c.bus === 'voice' || c.bus === 'music' ? c.bus : 'sfx'
     inputs.push('-i', file)
     let f = `[${i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=start=${from}:duration=${len.toFixed(3)},asetpts=PTS-STARTPTS`
-    if (c.fadeIn) f += `,afade=t=in:d=${c.fadeIn}`
-    if (c.fadeOut) f += `,afade=t=out:st=${Math.max(0, len - c.fadeOut).toFixed(3)}:d=${c.fadeOut}`
-    parts.push(`${f},volume=${c.gain ?? 0}dB,adelay=${Math.round(c.t * 1000)}:all=1[s${i}]`)
-    buses[c.bus ?? 'sfx'].push(`[s${i}]`)
+    if (fadeIn > 0) f += `,afade=t=in:d=${fadeIn}`
+    if (fadeOut > 0) f += `,afade=t=out:st=${Math.max(0, len - fadeOut).toFixed(3)}:d=${fadeOut}`
+    parts.push(`${f},volume=${gain}dB,adelay=${Math.round(cueT * 1000)}:all=1[s${i}]`)
+    buses[bus].push(`[s${i}]`)
   })
   const join = (list, label) => (list.length > 1 ? `${list.join('')}amix=inputs=${list.length}:normalize=0:duration=longest[${label}]` : `${list[0]}anull[${label}]`)
   for (const [bus, list] of Object.entries(buses)) if (list.length) parts.push(join(list, bus))
   const mix = []
   if (buses.voice.length && buses.music.length) {
     // both run the video's length: the compressor stops when either input does, and the voice ends before the score
-    parts.push('[voice]asplit=2[v1][v2]', `[v1]apad=whole_dur=${duration}[side]`, `[music]apad=whole_dur=${duration}[bed]`,
+    parts.push('[voice]asplit=2[v1][v2]', `[v1]apad=whole_dur=${durTotal}[side]`, `[music]apad=whole_dur=${durTotal}[bed]`,
       '[bed][side]sidechaincompress=threshold=0.04:ratio=6:attack=15:release=350[ducked]')
     mix.push('[ducked]', '[v2]')
   } else {
@@ -90,13 +102,13 @@ function mixTrack(cues, duration, dir) {
   if (buses.sfx.length) mix.push('[sfx]')
   // trimmed to the video's length before it is padded to it, and the file capped at it besides: a pad with no end ahead
   // of the trim once ran on for hours of silence and filled the disk
-  parts.push(join(mix, 'all'), `[all]atrim=duration=${duration},apad=whole_dur=${duration}[out]`)
-  execFileSync('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[out]', '-t', String(duration), '-ar', '48000', raw])
+  parts.push(join(mix, 'all'), `[all]atrim=duration=${durTotal},apad=whole_dur=${durTotal}[out]`)
+  execFileSync('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[out]', '-t', String(durTotal), '-ar', '48000', raw])
   const LN = 'loudnorm=I=-14:TP=-1.5:LRA=11'
   const probe = spawnSync('ffmpeg', ['-hide_banner', '-i', raw, '-af', `${LN}:print_format=json`, '-f', 'null', '-'], { encoding: 'utf8' }).stderr
   const m = JSON.parse(probe.slice(probe.lastIndexOf('{'), probe.lastIndexOf('}') + 1))
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-af', `${LN}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:` +
-    `measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`, '-t', String(duration), '-ar', '48000', out])
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-af', `${LN}:measured_I=${finiteNum(m.input_i)}:measured_TP=${finiteNum(m.input_tp)}:measured_LRA=${finiteNum(m.input_lra)}:` +
+    `measured_thresh=${finiteNum(m.input_thresh)}:offset=${finiteNum(m.target_offset)}:linear=true`, '-t', String(durTotal), '-ar', '48000', out])
   return out
 }
 
@@ -106,38 +118,45 @@ function mixTrack(cues, duration, dir) {
  * length); `blips` false leaves the text boxes silent.
  */
 export async function exportVideo({ base, key, out = path.join(VIDEO, `${key}.mp4`), audio, blips = true, onProgress = () => {} }) {
+  if (!/^[a-z]+$/.test(String(key ?? ''))) throw new Error('Invalid board key')
+  const parsedBase = new URL(base)
+  if (parsedBase.protocol !== 'http:' || parsedBase.hostname !== '127.0.0.1') throw new Error('Export server must be loopback')
   fs.mkdirSync(path.dirname(out), { recursive: true })
-  const b = await browser()
+  const b = await browser({ allowFileAccess: false })
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'office-sound-'))
   try {
-    await b.open(`${base}/render.html#${key}`, { width: 1080, height: 1920 })
+    await b.open(`${parsedBase.origin}/render.html#${key}`, { width: 1080, height: 1920 })
     const info = await b.evaluate('window.whenReady')
-    const [W, H] = info.frame
+    const W = Math.max(64, Math.min(4096, Math.round(finiteNum(info?.frame?.[0], 1080))))
+    const H = Math.max(64, Math.min(4096, Math.round(finiteNum(info?.frame?.[1], 1920))))
+    const fps = Math.max(1, Math.min(120, Math.round(finiteNum(info?.fps, 30))))
+    const duration = Math.max(0.05, Math.min(600, finiteNum(info?.duration, 1)))
     await b.resize(W, H)
-    const n = Math.max(1, Math.round(info.duration * info.fps))
-    const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(info.fps), '-c:v', 'png', '-i', '-']
-    const cues = [...(info.sounds ?? [])]
-    if (blips && info.letters?.length) {
+    const n = Math.max(1, Math.round(duration * fps))
+    const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', '-']
+    // Never accept raw filesystem `file` properties from browser-evaluated `info.sounds`.
+    const cues = (Array.isArray(info?.sounds) ? info.sounds : []).map(({ file: _untrusted, ...cue }) => cue)
+    if (blips && Array.isArray(info?.letters) && info.letters.length) {
       const file = path.join(tmp, 'blips.wav')
-      blipTrack(info.letters, info.duration, file)
-      cues.push({ file, t: 0 })
+      blipTrack(info.letters.map((t) => finiteNum(t, 0)), duration, file)
+      cues.push({ trustedFile: file, t: 0 })
     }
-    if (audio) cues.push({ file: audio, t: 0, bus: 'music' })
-    if (cues.length) args.push('-i', mixTrack(cues, info.duration, tmp), '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-shortest')
-    args.push('-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-tune', 'animation', '-pix_fmt', 'yuv420p', '-r', String(info.fps), '-movflags', '+faststart', out)
+    if (audio) cues.push({ trustedFile: audio, t: 0, bus: 'music' })
+    if (cues.length) args.push('-i', mixTrack(cues, duration, tmp), '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-shortest')
+    args.push('-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-tune', 'animation', '-pix_fmt', 'yuv420p', '-r', String(fps), '-movflags', '+faststart', out)
     const ff = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] })
     let log = ''
     ff.stderr.on('data', (d) => { log += d })
     const exited = once(ff, 'exit')
     for (let f = 0; f < n; f++) {
-      await b.evaluate(`frameAt(${f / info.fps})`)
+      await b.evaluate(`frameAt(${f / fps})`)
       if (!ff.stdin.write(await b.capture())) await once(ff.stdin, 'drain')
       onProgress(f + 1, n)
     }
     ff.stdin.end()
     const [code] = await exited
     if (code !== 0) throw new Error(`ffmpeg failed (${code}): ${log.trim()}`)
-    return { out, frames: n, duration: info.duration, frame: info.frame }
+    return { out, frames: n, duration, frame: [W, H] }
   } finally {
     await b.close()
     fs.rmSync(tmp, { recursive: true, force: true })

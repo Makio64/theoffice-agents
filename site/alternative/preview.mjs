@@ -2,21 +2,28 @@
 // Local comparison preview, including video seeking and correct caption/media types.
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webp': 'image/webp', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8' };
+const secHeaders = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin' };
+let port = 4280;
 const server = createServer(async (req, res) => {
   try {
-    if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405).end(); return; }
-    const name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    const file = path.resolve(root, `.${name.endsWith('/') ? `${name}index.html` : name}`);
-    if (!file.startsWith(root)) { res.writeHead(403).end(); return; }
+    const host = String(req.headers.host ?? '').toLowerCase();
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) { res.writeHead(403, secHeaders).end(); return; }
+    if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, secHeaders).end(); return; }
+    const name = decodeURIComponent(new URL(req.url, `http://127.0.0.1:${port}`).pathname);
+    if (name.includes('\0') || name.includes('\\')) { res.writeHead(403, secHeaders).end(); return; }
+    const candidate = path.resolve(root, `.${name.endsWith('/') ? `${name}index.html` : name}`);
+    if (candidate !== root && !candidate.startsWith(`${root}${path.sep}`)) { res.writeHead(403, secHeaders).end(); return; }
+    const file = await realpath(candidate);
+    if (!file.startsWith(`${root}${path.sep}`)) { res.writeHead(403, secHeaders).end(); return; }
     const info = await stat(file);
-    if (!info.isFile()) { res.writeHead(404).end(); return; }
-    const headers = { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
+    if (!info.isFile()) { res.writeHead(404, secHeaders).end(); return; }
+    const headers = { ...secHeaders, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
     const range = req.headers.range;
     let start = 0, end = info.size - 1, status = 200;
     if (range) {
@@ -32,9 +39,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, headers);
     if (req.method === 'HEAD' || !info.size) res.end();
     else createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
-  } catch { res.writeHead(404).end('Not found'); }
+  } catch { res.writeHead(404, secHeaders).end('Not found'); }
 });
-let port = 4280;
 server.on('error', (error) => {
   if (error.code !== 'EADDRINUSE' || ++port > 4290) throw error;
   server.listen(port, '127.0.0.1');

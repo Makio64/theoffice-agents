@@ -29,11 +29,14 @@ html { scroll-behavior: smooth; }
 .floor-title [data-floor-icon] { display: inline-flex; flex: none; }
 .floor-title svg { width: 18px; height: 18px; }
 .floor-note { display: inline-flex; align-items: center; gap: 8px; color: #e2d0b3; font-size: 10px; line-height: 18px; }
-.demo-dot { width: 5px; height: 5px; background: #b4cc8e; box-shadow: 0 0 0 2px #36422c; }
-html[data-playing="true"] .demo-dot { animation: demo-pulse 3s steps(1) infinite; }
-@keyframes demo-pulse { 50% { background: #e5f0c3; } }
+.demo-dot { position: relative; width: 5px; height: 5px; background: #b4cc8e; box-shadow: 0 0 0 2px #36422c; }
+.demo-dot::after { content: ''; position: absolute; inset: 0; background: #e5f0c3; opacity: 0; }
+html[data-playing="true"] .demo-dot::after { animation: demo-pulse 3s steps(1) infinite; }
+@keyframes demo-pulse { 50% { opacity: 1; } }
 .simple-view { position: relative; z-index: 3; background: #201b17; overflow: hidden; }
 .simple-view img { width: 100%; height: auto; }
+.floor-canvas-host { position: absolute; inset: 0; line-height: 0; pointer-events: none; }
+.floor-canvas-host canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 /* The floor you are reading has its lights on (spotlight.js), switched on at once as you reach it; the others dim, the
    one you leave fading down softly. Without the script, or before it mounts, every floor stays lit. */
 .simple-view::before {
@@ -50,7 +53,11 @@ html[data-lights] .building-floor:not([data-lit]) .simple-view::before { opacity
 .simple-skip:focus { top: 12px; }
 .no-script { position: relative; padding: 24px; background: #16120f; color: #f4efe4; }
 html[data-sky="day"] .site-logo { color: #fff5dd; text-shadow: 1px 1px #263653; }
-html[data-playing="false"] .simple-office *, html[data-playing="false"] .simple-office *::before, html[data-playing="false"] .simple-office *::after { animation-play-state: paused !important; }
+html[data-playing="false"] .simple-office *, html[data-playing="false"] .simple-office *::before, html[data-playing="false"] .simple-office *::after,
+html[data-hidden="true"] .simple-office *, html[data-hidden="true"] .simple-office *::before, html[data-hidden="true"] .simple-office *::after,
+html[data-hero-visible="false"] .simple-office .scenery *, html[data-hero-visible="false"] .simple-office .roof *, html[data-hero-visible="false"] .simple-office .roof *::before,
+html[data-hero-visible="false"] .simple-office .city *, html[data-hero-visible="false"] .simple-office .nbrs *,
+html[data-street-visible="false"] .simple-office #street *, html[data-street-visible="false"] .simple-office #street *::before, html[data-street-visible="false"] .simple-office #street *::after { animation-play-state: paused !important; }
 #install { scroll-margin-block: 24px; }
 #install:focus { outline: 2px solid #ffcf2e; outline-offset: 5px; }
 @media (max-width: 759px) {

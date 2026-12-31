@@ -15,6 +15,11 @@ export { handsUp, plural }
 /** The cast (cast.mjs) for the scenes, which import the kit and the facts helpers only. */
 export { AGENT_IDS, CAST, agentId }
 
+const PAINT_BY = new Map()
+const PAINT_KEYS = []
+let mrOpen = new Map()
+let mrNext = new Map()
+
 // ---------------------------------------------------------------- palette
 
 /**
@@ -167,6 +172,8 @@ export const FONT = {
 // ---------------------------------------------------------------- svg primitives
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+const ANSI_RX = /\x1b\[[0-?]*[ -/]*[@-~]/g
+const ESC_NEED_RX = /[\x1b&<>'"\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]/
 // Code points XML forbids (C0 controls, lone surrogates, U+FFFE/FFFF), plus C1 controls and bidi overrides
 // (a title must not reorder the text around it). One forbidden char would make the whole document unparseable.
 function isBad(c) {
@@ -180,20 +187,29 @@ function isBad(c) {
  * (ANSI CSI sequences go whole, so no stray `[31m` is left behind).
  */
 export function esc(s) {
+  const str = String(s ?? '')
+  if (!ESC_NEED_RX.test(str)) return str
   let out = ''
-  for (const ch of String(s ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')) {
+  for (const ch of str.replace(ANSI_RX, '')) {
     if (isBad(ch.codePointAt(0))) continue
     out += ESC[ch] ?? ch
   }
   return out
 }
 
+const FILL_ATTR_CACHE = new Map()
 /** Fill spec → attribute: '#hex', '#hex/.5' (with fill-opacity), 'cur' (currentColor), 'inh' (inherit, no attribute). */
 export function fillAttr(f) {
-  if (f === 'inh') return ''
-  if (f === 'cur') return ' fill="currentColor"'
-  const [hex, op] = f.split('/')
-  return ` fill="${hex}"${op ? ` fill-opacity="${op}"` : ''}`
+  let cached = FILL_ATTR_CACHE.get(f)
+  if (cached !== undefined) return cached
+  if (f === 'inh') cached = ''
+  else if (f === 'cur') cached = ' fill="currentColor"'
+  else {
+    const slash = f.indexOf('/')
+    cached = slash < 0 ? ` fill="${f}"` : ` fill="${f.slice(0, slash)}" fill-opacity="${f.slice(slash + 1)}"`
+  }
+  if (FILL_ATTR_CACHE.size < 512) FILL_ATTR_CACHE.set(f, cached)
+  return cached
 }
 
 /**
@@ -201,13 +217,33 @@ export function fillAttr(f) {
  * way to draw many pixels: `paint([[0, 0, 4, 2, K.wood], [1, 1, 1, 1, '#000/.3']])`.
  */
 export function paint(rects) {
-  const by = new Map()
-  for (const [x, y, w, h, f] of rects) {
+  const len = rects.length
+  if (!len) return ''
+  if (len === 1) {
+    const r = rects[0]
+    return r[2] > 0 && r[3] > 0 ? `<path${fillAttr(r[4])} d="M${r[0]} ${r[1]}h${r[2]}v${r[3]}h${-r[2]}z"/>` : ''
+  }
+  PAINT_BY.clear()
+  PAINT_KEYS.length = 0
+  for (let i = 0; i < len; i++) {
+    const r = rects[i]
+    const w = r[2]
+    const h = r[3]
     if (!(w > 0 && h > 0)) continue
-    by.set(f, (by.get(f) ?? '') + `M${x} ${y}h${w}v${h}h${-w}z`)
+    const f = r[4]
+    const prev = PAINT_BY.get(f)
+    if (prev === undefined) {
+      PAINT_KEYS.push(f)
+      PAINT_BY.set(f, `M${r[0]} ${r[1]}h${w}v${h}h${-w}z`)
+    } else {
+      PAINT_BY.set(f, `${prev}M${r[0]} ${r[1]}h${w}v${h}h${-w}z`)
+    }
   }
   let s = ''
-  for (const [f, d] of by) s += `<path${fillAttr(f)} d="${d}"/>`
+  for (let i = 0; i < PAINT_KEYS.length; i++) {
+    const f = PAINT_KEYS[i]
+    s += `<path${fillAttr(f)} d="${PAINT_BY.get(f)}"/>`
+  }
   return s
 }
 
@@ -217,26 +253,61 @@ export function paint(rects) {
  */
 export function mapRects(rows, legend, ox = 0, oy = 0) {
   const out = []
-  let open = new Map()
-  rows.forEach((row, y) => {
-    const next = new Map()
-    for (let x = 0; x < row.length;) {
-      const ch = row[x]
+  let open = mrOpen
+  let next = mrNext
+  open.clear()
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y]
+    const rlen = row.length
+    next.clear()
+    for (let x = 0; x < rlen;) {
+      const code = row.charCodeAt(x)
       let n = 1
-      while (row[x + n] === ch) n++
+      while (x + n < rlen && row.charCodeAt(x + n) === code) n++
+      const ch = row[x]
       if (legend[ch] != null) {
-        const key = `${ch}:${x}:${n}`
+        const key = code < 1024 && x < 1024 && n < 1024 ? (code << 20) | (x << 10) | n : `${ch}:${x}:${n}`
         const r = open.get(key)
-        if (r) r[3]++
-        else out.push(next.set(key, [x + ox, y + oy, n, 1, ch]).get(key))
-        if (r) next.set(key, r)
+        if (r) {
+          r[3]++
+          next.set(key, r)
+        } else {
+          const entry = [x + ox, y + oy, n, 1, ch]
+          out.push(entry)
+          next.set(key, entry)
+        }
       }
       x += n
     }
+    const tmp = open
     open = next
-  })
-  const rects = []
-  for (const [x, y, w, h, ch] of out) for (const f of [].concat(legend[ch])) rects.push([x, y, w, h, f])
+    next = tmp
+  }
+  mrOpen = open
+  mrNext = next
+  let multiAt = -1
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i]
+    const val = legend[r[4]]
+    if (typeof val === 'string') {
+      r[4] = val
+    } else {
+      multiAt = i
+      break
+    }
+  }
+  if (multiAt < 0) return out
+  const rects = out.slice(0, multiAt)
+  for (let i = multiAt; i < out.length; i++) {
+    const r = out[i]
+    const val = legend[r[4]]
+    if (typeof val === 'string') {
+      r[4] = val
+      rects.push(r)
+    } else {
+      for (let j = 0; j < val.length; j++) rects.push([r[0], r[1], r[2], r[3], val[j]])
+    }
+  }
   return rects
 }
 
@@ -450,11 +521,12 @@ const HOVER = Object.freeze({ size: 5, pitch: 7, first: 6.5, foot: 3, pad: 3, ma
  * A card the drawing shows while the pointer rests on `box` ([x, y, w, h]): `rows`, each a list of groups as spans takes
  * them ([text, color], joined by ' · '), on a dark plate over the box (under it near the top). The desktop pane draws no
  * system tooltip for a drawing's `<title>`, but its frame runs CSS `:hover`, so this is how a word left off the floors is
- * still read there. Kept in ctx.cards; cardsSvg draws them all, last.
+ * still read there. Kept in ctx.cards; cardsSvg draws them all, last. A local dashboard button uses this same
+ * hit box, with an optional native tooltip instead of rows when the desk already has visible labels.
  */
-export function hoverCard(ctx, box, rows) {
+export function hoverCard(ctx, box, rows, button = null) {
   const kept = rows.filter((r) => r.length)
-  if (kept.length) (ctx.cards ??= []).push({ box, rows: kept })
+  if (kept.length || button) (ctx.cards ??= []).push({ box, rows: kept, button })
 }
 
 /**
@@ -470,7 +542,11 @@ export function cardsSvg(ctx) {
   const cls = `${ctx.id}hc`
   const { size, pad, pitch } = HOVER
   const max = Math.min(HOVER.max, ctx.W - 12) - 2 * pad
-  const items = cards.map(({ box: [x, y, w, h], rows }) => {
+  const items = cards.map(({ box: [x, y, w, h], rows, button }) => {
+    const attrs = button ? ` data-conversation="${esc(button.key)}" tabindex="0" role="button" aria-label="${esc(button.label)}"` : ''
+    const path = `<path fill-opacity="0" d="M${r1(x)} ${r1(y)}h${r1(w)}v${r1(h)}h${r1(-w)}z"${attrs}` +
+      (button?.tip ? `><title>${esc(button.tip)}</title></path>` : '/>')
+    if (!rows.length) return path
     // each row fitted to the card: its first group clipped, the others kept while they fit
     const fitted = rows.map(([first, ...rest]) => {
       const lead = [fit(first[0], max, size), first[1]]
@@ -484,9 +560,10 @@ export function cardsSvg(ctx) {
     // a row of one color is one text in it; a row of several, a span each (the ' · ' in the color of what it leads)
     const text = fitted.map((r, i) => `<text x="${cx + pad}" y="${r1(cy + HOVER.first + i * pitch)}"` +
       (r.length === 1 ? ` fill="${r[0][1]}">${esc(r[0][0])}` : `>${r.map(([t, f], k) => `<tspan fill="${f}">${k ? ' · ' : ''}${esc(t)}</tspan>`).join('')}`) + '</text>').join('')
-    return `<g><path fill-opacity="0" d="M${r1(x)} ${r1(y)}h${r1(w)}v${r1(h)}h${r1(-w)}z"/>` +
+    return `<g>${path}` +
       `<g display="none"><rect x="${cx}" y="${cy}" width="${cw}" height="${ch}"/>${text}</g></g>`
   })
+  if (!cards.some((card) => card.rows.length)) return items.join('')
   return `<style>.${cls} g:hover g{display:inline}.${cls} rect{fill:${K.plate};stroke:#fff;stroke-opacity:.25;stroke-width:.5px}` +
     `.${cls} text{font-size:${size}px}</style><g class="${cls}">${items.join('')}</g>`
 }
@@ -697,24 +774,25 @@ export function figureWord(ctx) {
  * cat vac, sky (sun moon cl-puff cl-streak cl-puffS, the lean sky's sun-s moon-s cloud cloud-dawn cloud-dusk), building (ac tower
  * board crate wn wd). Scenes add their own with defineSprites().
  */
+const once = (fn) => { let v; return () => (v === undefined ? (v = fn()) : v) }
 export const SPRITES = {
-  robot: () => sprite(ROBOT, ROBOT_LEG),
+  robot: once(() => sprite(ROBOT, ROBOT_LEG)),
   fl0: (c) => rect(0, 0, 16, 10, '#ffffff/0', aA(c, 'fill-opacity', '0;0;.08;0;0;0;.05;0', 3.2)),
   fl1: (c) => rect(0, 0, 16, 10, '#ffffff/0', aA(c, 'fill-opacity', '0;.06;0;0;0;0;0;.04', 4.1, -1.3)),
   fl2: (c) => rect(0, 0, 16, 10, '#ffffff/0', aA(c, 'fill-opacity', '0;0;0;0;.07;0;0;0', 2.7, -0.6)),
   // the desk chair seen under the desk (Clawd hides the rest): seat, stem, wheels
-  chair: () => paint([[29, 30, 12, 1, K.chairHi], [29, 31, 12, 1, K.chair], [34, 32, 2, 2, K.chair], [31, 34, 8, 1, K.chair],
-    [30, 35, 2, 1, K.chair], [34, 35, 2, 1, K.chair], [38, 35, 2, 1, K.chair]]),
+  chair: once(() => paint([[29, 30, 12, 1, K.chairHi], [29, 31, 12, 1, K.chair], [34, 32, 2, 2, K.chair], [31, 34, 8, 1, K.chair],
+    [30, 35, 2, 1, K.chair], [34, 35, 2, 1, K.chair], [38, 35, 2, 1, K.chair]])),
   // a name plaque on the desk front, in the project's color
-  plaque: () => paint([[29, 26, 10, 3, 'cur']]) + paint([[29, 28, 10, 1, '#000/.3'], [31, 27, 6, 1, '#000/.2']]),
+  plaque: once(() => paint([[29, 26, 10, 3, 'cur']]) + paint([[29, 28, 10, 1, '#000/.3'], [31, 27, 6, 1, '#000/.2']])),
   // desk: top at y 24, drawer pedestal left, leg right, floor at y 36
-  desk: () => paint([
+  desk: once(() => paint([
     [0, 24, 48, 1, '#c9a26b'], [0, 25, 48, 1, '#8f6d43'], [1, 26, 46, 4, '#6e5233'], [1, 26, 12, 10, '#6e5233'], [45, 26, 2, 10, '#6e5233'],
     [2, 27, 10, 3, '#7d5f3c'], [2, 31, 10, 3, '#7d5f3c'], [13, 29, 32, 1, '#5a4129'], [1, 35, 12, 1, '#4a3520'],
-  ]) + paint([[6, 28, 2, 1, '#c9a26b'], [6, 32, 2, 1, '#c9a26b']]),
-  kb: () => paint([[28, 23, 13, 1, '#d6d0c4'], ...[29, 31, 33, 35, 37, 39].map((x) => [x, 23, 1, 1, '#a49d90'])]),
-  mon: () => paint([[0, 0, 18, 12, '#2b2f36'], [1, 0, 16, 1, '#454c57'], [7, 12, 4, 2, '#2b2f36'], [5, 14, 8, 1, '#3a3f48'],
-    [15, 11, 1, 1, '#6a8a4a']]),
+  ]) + paint([[6, 28, 2, 1, '#c9a26b'], [6, 32, 2, 1, '#c9a26b']])),
+  kb: once(() => paint([[28, 23, 13, 1, '#d6d0c4'], ...[29, 31, 33, 35, 37, 39].map((x) => [x, 23, 1, 1, '#a49d90'])])),
+  mon: once(() => paint([[0, 0, 18, 12, '#2b2f36'], [1, 0, 16, 1, '#454c57'], [7, 12, 4, 2, '#2b2f36'], [5, 14, 8, 1, '#3a3f48'],
+    [15, 11, 1, 1, '#6a8a4a']])),
   // a mug in the project's color (currentColor), a dark rim, steam
   mug: (c) => paint([[0, 1, 3, 3, 'cur'], [3, 2, 1, 1, 'cur']]) + paint([[0, 1, 3, 1, '#000/.3']]) + use(c, 'steam', 1, -1),
   steam: (c) => `<g fill="#d8d2c4" opacity=".7">${rect(0, 0, 1, 1, 'inh')}${rect(1, -2, 1, 1, 'inh')}${rect(0, -4, 1, 1, 'inh')}` +
@@ -730,47 +808,47 @@ export const SPRITES = {
   bt: (c) => [[0, 7, 1], [2, 4, 2], [5, 0, 3]]
     .map(([x, y, s], i) => `<g>${paint([[x, y, s, s, '#d8d2c4']])}${aO(c, ['1;1;1;0', '0;1;1;0', '0;0;1;0'][i], 2)}</g>`).join(''),
   bw: (c) => [0, 2, 4].map((x, i) => `<g>${rect(x, 0, 1, 1, ROLE.wait)}${aO(c, ['1;1;1;0', '0;1;1;0', '0;0;1;0'][i], 1.6)}</g>`).join(''),
-  plant: () => sprite(PLANT, PLANT_LEG),
+  plant: once(() => sprite(PLANT, PLANT_LEG)),
   cooler: (c) => sprite(COOLER, COOLER_LEG) + [0, 1]
     .map((i) => `<g opacity="0">${rect(4, 5, 1, 1, '#d8efff')}${aT(c, '0 0;1 -1;0 -2;1 -3', 1.6, -i * 0.8)}${aO(c, '1;1;1;0', 1.6, -i * 0.8)}</g>`).join(''),
   coffee: (c) => paint([[0, 8, 24, 2, '#c9a26b'], [1, 10, 22, 8, '#6e5233'], [2, 11, 9, 6, '#7d5f3c'], [13, 11, 9, 6, '#7d5f3c'],
     [9, 13, 1, 2, '#c9a26b'], [14, 13, 1, 2, '#c9a26b'],
     [3, 0, 8, 8, '#2b2b33'], [4, 1, 6, 2, '#454552'], [9, 4, 1, 1, '#e07a61'], [5, 5, 3, 3, '#f4efe4'], [16, 5, 3, 3, '#f4efe4'],
       [19, 6, 1, 1, '#f4efe4']]) + use(c, 'steam', 17, 3),
-  rack: () => paint([[5, 2, 2, 27, '#7a5a3a'], [4, 0, 4, 2, '#9a7b4f'], [1, 3, 10, 1, '#7a5a3a'], [1, 2, 1, 1, '#7a5a3a'],
-    [10, 2, 1, 1, '#7a5a3a'], [2, 29, 8, 2, '#5d4630']]),
-  coat: () => paint([[0, 0, 4, 11, 'cur'], [0, 0, 4, 2, '#000/.25'], [1, 2, 1, 7, '#000/.15']]),
+  rack: once(() => paint([[5, 2, 2, 27, '#7a5a3a'], [4, 0, 4, 2, '#9a7b4f'], [1, 3, 10, 1, '#7a5a3a'], [1, 2, 1, 1, '#7a5a3a'],
+    [10, 2, 1, 1, '#7a5a3a'], [2, 29, 8, 2, '#5d4630']])),
+  coat: once(() => paint([[0, 0, 4, 11, 'cur'], [0, 0, 4, 2, '#000/.25'], [1, 2, 1, 7, '#000/.15']])),
   cat: (c) => sprite(CAT.slice(0, 5), CAT_LEG) +
     `<g>${paint(mapRects(['t'], CAT_LEG, 0, 4))}${paint(mapRects(['tt'], CAT_LEG, 0, 5))}${aO(c, '1;0', 1.4)}</g>` +
     `<g opacity="0">${paint(mapRects(['t', 't'], CAT_LEG, 0, 2))}${aO(c, '0;1', 1.4)}</g>`,
-  vac: () => sprite(VAC, { d: '#3a3d44', D: '#4a4e57', L: ROLE.idle, k: '#1a1b1f' }),
+  vac: once(() => sprite(VAC, { d: '#3a3d44', D: '#4a4e57', L: ROLE.idle, k: '#1a1b1f' })),
   // the sky's bodies, their middle at (0, 0), the sun in the colors of the <use> that places it, and its clouds, in a
   // light's tint (cloudTint)
-  moon: () => moonSprite(),
-  sun: () => sunSprite(),
+  moon: once(() => moonSprite()),
+  sun: once(() => sunSprite()),
   // the lean sky's (a drawing near its size budget): the small sun, rays and all, and the small moon, their middle at
   // (0, 0) too, and its one cloud
-  'sun-s': () => paint([[-1, -3, 3, 7, K.sun], [-3, -1, 7, 3, K.sun], [-2, -2, 5, 5, K.sun], [0, -5, 1, 1, K.sun], [0, 5, 1, 1, K.sun],
-    [-5, 0, 1, 1, K.sun], [5, 0, 1, 1, K.sun]]),
-  'moon-s': () => sprite(MOON, { m: K.moon, M: '#d9cfae' }, -4, -4),
-  cloud: () => sprite(CLOUD, { c: K.cloud, s: K.cloudSh }),
-  'cloud-dawn': () => sprite(CLOUD, { c: '#fff0ec', s: '#e0b4c8' }),
-  'cloud-dusk': () => sprite(CLOUD, { c: '#ffd2b4', s: '#c97c95' }),
-  'cl-puff': () => cloudSprite('puff'),
-  'cl-streak': () => cloudSprite('streak'),
-  'cl-puffS': () => cloudSprite('puffS'),
-  board: () => paint([[0, 0, 46, 21, '#cfc8b8'], [1, 1, 44, 19, '#f4f1e8'], [4, 21, 38, 1, '#8a8478'], [8, 21, 2, 1, '#e07a61'],
-    [11, 21, 2, 1, '#6f91dc']]),
-  crate: () => paint([[0, 0, 10, 8, '#8a6a40'], [0, 0, 10, 1, '#a8854f'], [1, 3, 8, 1, '#6e5233'], [4, 1, 2, 7, '#6e5233']]),
+  'sun-s': once(() => paint([[-1, -3, 3, 7, K.sun], [-3, -1, 7, 3, K.sun], [-2, -2, 5, 5, K.sun], [0, -5, 1, 1, K.sun], [0, 5, 1, 1, K.sun],
+    [-5, 0, 1, 1, K.sun], [5, 0, 1, 1, K.sun]])),
+  'moon-s': once(() => sprite(MOON, { m: K.moon, M: '#d9cfae' }, -4, -4)),
+  cloud: once(() => sprite(CLOUD, { c: K.cloud, s: K.cloudSh })),
+  'cloud-dawn': once(() => sprite(CLOUD, { c: '#fff0ec', s: '#e0b4c8' })),
+  'cloud-dusk': once(() => sprite(CLOUD, { c: '#ffd2b4', s: '#c97c95' })),
+  'cl-puff': once(() => cloudSprite('puff')),
+  'cl-streak': once(() => cloudSprite('streak')),
+  'cl-puffS': once(() => cloudSprite('puffS')),
+  board: once(() => paint([[0, 0, 46, 21, '#cfc8b8'], [1, 1, 44, 19, '#f4f1e8'], [4, 21, 38, 1, '#8a8478'], [8, 21, 2, 1, '#e07a61'],
+    [11, 21, 2, 1, '#6f91dc']])),
+  crate: once(() => paint([[0, 0, 10, 8, '#8a6a40'], [0, 0, 10, 1, '#a8854f'], [1, 3, 8, 1, '#6e5233'], [4, 1, 2, 7, '#6e5233']])),
 }
-SPRITES.wn = () => winSprite(true)
-SPRITES.wd = () => winSprite(false)
+SPRITES.wn = once(() => winSprite(true))
+SPRITES.wd = once(() => winSprite(false))
 // the cast: every pose of every character, its mini figure hopping on an intern bench and its micro one (Mw hops: working)
 for (const a of AGENT_IDS) {
   const { tag, mini, micro } = CAST[a]
   const leg = miniLegend(a)
   for (const [p, o] of Object.entries(POSES)) SPRITES[`${tag}${p}`] = (c) => figure(c, a, o)
-  SPRITES[`${tag}M`] = () => sprite(micro, leg)
+  SPRITES[`${tag}M`] = once(() => sprite(micro, leg))
   SPRITES[`${tag}Mw`] = (c) => `<g>${sprite(micro, leg)}${aT(c, '0 0;0 -1;0 0;0 0', 1.2)}</g>`
   SPRITES[`${tag}I0`] = (c) => sprite(mini, leg) + aT(c, '0 0;0 0;0 -1;0 0', 1.2)
   SPRITES[`${tag}I1`] = (c) => sprite(mini, leg) + aT(c, '0 0;0 -1;0 0;0 0', 1.2, -0.5)
@@ -897,15 +975,27 @@ function armSprite(c, shape, side, loop, dark, plain) {
 }
 // Eye shapes: where a character's eyes sit and how far they reach (cast.mjs); most of the cast shares Clawd's.
 const EYE_SHAPES = []
+const EYE_SHAPE_SPECS = []
 const EYE_SHAPE = Object.fromEntries(AGENT_IDS.map((a) => {
-  const key = JSON.stringify({ eyes: PARTS[a].eyes.map(([x, y, w, h]) => [x, y, w, h]), reach: CAST[a].reach ?? 2 })
-  if (!EYE_SHAPES.includes(key)) EYE_SHAPES.push(key)
+  const spec = { eyes: PARTS[a].eyes.map(([x, y, w, h]) => [x, y, w, h]), reach: CAST[a].reach ?? 2 }
+  const key = JSON.stringify(spec)
+  if (!EYE_SHAPES.includes(key)) {
+    EYE_SHAPES.push(key)
+    EYE_SHAPE_SPECS.push(spec)
+  }
   return [a, EYE_SHAPES.indexOf(key)]
 }))
+const EYE_FRAME_CACHE = new Map()
 function eyeFrame(g, { look = [0, 0], sink = 0, shut = false }) {
-  const { eyes, reach } = JSON.parse(EYE_SHAPES[g])
-  const [lx, ly] = look.map((v) => Math.max(-reach, Math.min(reach, v)))
-  return paint(eyes.map(([x, y, w, h]) => (shut ? [x + lx, y + h - 1 + ly + sink, w, 1, 'cur'] : [x + lx, y + ly + sink, w, h, 'cur'])))
+  const cacheKey = `${g}:${look[0]}:${look[1]}:${sink}:${shut ? 1 : 0}`
+  const hit = EYE_FRAME_CACHE.get(cacheKey)
+  if (hit !== undefined) return hit
+  const { eyes, reach } = EYE_SHAPE_SPECS[g]
+  const lx = Math.max(-reach, Math.min(reach, look[0]))
+  const ly = Math.max(-reach, Math.min(reach, look[1]))
+  const out = paint(eyes.map(([x, y, w, h]) => (shut ? [x + lx, y + h - 1 + ly + sink, w, 1, 'cur'] : [x + lx, y + ly + sink, w, h, 'cur'])))
+  EYE_FRAME_CACHE.set(cacheKey, out)
+  return out
 }
 // a character's eyes in a frame: the shared eye sprite of its shape, in its eye color (`blinking`: the one that blinks by itself)
 const eyesOf = (c, ch, e, x = 0, y = 0, blinking = false) => use(c, `eye${EYE_SHAPE[ch.id]}-${e}${blinking ? '-b' : ''}`, x, y, ` color="${ch.eye}"`)
@@ -1099,33 +1189,42 @@ function withBlinks(r, segs) {
   const out = []
   let next = 0.8 + r() * 3
   let t = 0
-  for (const sg of segs) {
+  for (let i = 0; i < segs.length; i++) {
+    const sg = segs[i]
     let start = t
     let left = sg.d
-    while (SHUT[sg.e] && next > start + 0.05 && next < start + left - 0.2) {
+    let split = false
+    const shut = SHUT[sg.e]
+    while (shut && next > start + 0.05 && next < start + left - 0.2) {
+      split = true
       const pre = next - start
-      out.push({ ...sg, d: pre }, { ...sg, d: 0.13, e: SHUT[sg.e] })
+      if (pre > 0.01) out.push({ d: pre, b: sg.b, e: sg.e })
+      out.push({ d: 0.13, b: sg.b, e: shut })
       let used = pre + 0.13
       if (r() < 0.2 && left - used > 0.5) {
-        out.push({ ...sg, d: 0.12 }, { ...sg, d: 0.12, e: SHUT[sg.e] })
+        out.push({ d: 0.12, b: sg.b, e: sg.e }, { d: 0.12, b: sg.b, e: shut })
         used += 0.24
       }
       start += used
       left -= used
       next = start + 2 + r() * 5
     }
-    out.push({ ...sg, d: left })
+    if (left > 0.01) out.push(split ? { d: left, b: sg.b, e: sg.e } : sg)
     t = start + left
     if (next < t) next = t + 0.4 + r() * 1.5
   }
-  return out.filter((x) => x.d > 0.01)
+  return out
 }
 
 // A timeline moves a character's sheet (`${tag}-sheet`), whose frames sit FRAME_D apart: only the one moved to 0 is in
 // the figure's clip (and on the canvas at all, however wide the drawing). The sheet holds the (body, eyes) pairs the
 // drawing's figures show, in first-use order, and is rewritten into <defs> as figures add pairs.
 const FRAME_D = 2000
-const kt3 = (k) => (k === 0 ? '0' : String(Math.round(k * 1e3) / 1e3).replace(/^0\./, '.'))
+const kt3 = (k) => {
+  if (k === 0) return '0'
+  const s = String(Math.round(k * 1e3) / 1e3)
+  return s.charCodeAt(0) === 48 && s.charCodeAt(1) === 46 ? s.slice(1) : s
+}
 function frameOf(c, ch, b, e) {
   const list = ((c.sheets ??= {})[ch.tag] ??= [])
   const key = `${b}:${e}`
@@ -1133,38 +1232,53 @@ function frameOf(c, ch, b, e) {
   return k < 0 ? list.push(key) - 1 : k
 }
 function writeSheet(c, ch) {
-  c.defs.set(`${ch.tag}-sheet`, c.sheets[ch.tag].map((key, k) => {
-    const [b, e] = key.split(':')
-    return use(c, `${ch.tag}-f-${b}`, k * FRAME_D) + eyesOf(c, ch, e, k * FRAME_D)
-  }).join(''))
+  const list = c.sheets[ch.tag]
+  let s = ''
+  for (let k = 0; k < list.length; k++) {
+    const key = list[k]
+    const sep = key.indexOf(':')
+    s += use(c, `${ch.tag}-f-${key.slice(0, sep)}`, k * FRAME_D) + eyesOf(c, ch, key.slice(sep + 1), k * FRAME_D)
+  }
+  c.defs.set(`${ch.tag}-sheet`, s)
 }
 // one figure's script as a clipped <use> of its character's sheet, moved by one discrete translate; at (x, y) if given
 function onTimeline(c, ch, script, key, x, y) {
   use(c, 'fig-clip')
   const r = xorshift(fnv1a(`fig:${key}`))
   const segs = withBlinks(r, SCRIPTS[script](r))
-  const L = segs.reduce((a, sg) => a + sg.d, 0)
+  let L = 0
+  for (let i = 0; i < segs.length; i++) L += segs[i].d
   const begin = -r() * L
+  const prevLen = c.sheets?.[ch.tag]?.length ?? 0
   const vals = []
   const kts = []
   let t = 0
-  for (const sg of segs) {
+  for (let i = 0; i < segs.length; i++) {
+    const sg = segs[i]
     const v = -frameOf(c, ch, sg.b, sg.e) * FRAME_D
     const k = Math.round((t / L) * 1e3) / 1e3
     t += sg.d
-    if (vals.at(-1) === v) continue
-    if (kts.length && k <= kts.at(-1)) vals[vals.length - 1] = v
+    if (vals.length && vals[vals.length - 1] === v) continue
+    if (kts.length && k <= kts[kts.length - 1]) vals[vals.length - 1] = v
     else {
       vals.push(v)
       kts.push(k)
     }
   }
   kts[0] = 0
-  writeSheet(c, ch)
-  const anim = `<animateTransform attributeName="transform" type="translate" values="${vals.join(';')}" keyTimes="${kts.map(kt3).join(';')}" ` +
+  if (c.sheets[ch.tag].length > prevLen) writeSheet(c, ch)
+  let ktStr = '0'
+  for (let i = 1; i < kts.length; i++) ktStr += ';' + kt3(kts[i])
+  const anim = `<animateTransform attributeName="transform" type="translate" values="${vals.join(';')}" keyTimes="${ktStr}" ` +
     `dur="${r2(L)}s" begin="${r2(begin)}s" calcMode="discrete" repeatCount="indefinite"/>`
   const at = x == null ? '' : ` transform="translate(${x} ${y})"`
   return `<g${at} clip-path="url(#${c.id}fig-clip-p)">${use(c, `${ch.tag}-sheet`, 0, 0, '', anim)}</g>`
+}
+
+/** A short reaction using the same lit body and eye frames as the normal timeline. */
+export function castPose(ctx, agent, body, eyes, x, y) {
+  const ch = CAST[agentId(agent)]
+  return use(ctx, `${ch.tag}-f-${body}`, x, y) + eyesOf(ctx, ch, eyes, x, y)
 }
 
 /**
@@ -1199,7 +1313,7 @@ defineSprites({
     return [
       [`${ch.tag}-lit`, (c) => litBody(c, ch, false)],
       [`${ch.tag}-dim`, (c) => litBody(c, ch, true)],
-      [`${ch.tag}-legs`, () => paint(P.legs)],
+      [`${ch.tag}-legs`, once(() => paint(P.legs))],
       // its legs walking (the finer art's walkers and their plain twins step alike)
       [`${ch.tag}-walk`, (c) => walkLegs(c, P.legs, 15)],
       [`${ch.tag}-sheet`, () => ''],

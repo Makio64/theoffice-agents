@@ -23,15 +23,17 @@
 // A frame stays open for weeks, through updates of the plugin: every drawing it is sent names the page the server now
 // serves (FRAME_BUILD, the X-Office-Page header), and a page that is not that one loads itself again, once.
 // The script keeps to what an old frame's browser runs: no optional chaining, no modules.
+import { momentScript } from './live-moments.mjs'
+import { canvasRendererScript } from './svg-canvas.mjs'
 import { menuIconSvg } from './svg-menu.mjs'
+import { FRAME_VIEWS } from './frame-views.mjs'
 
-/** The tabs a frame shows, in the order a swipe turns them: the pane's, without the replay. */
-export const FRAME_VIEWS = ['live', 'today', 'week', 'month', 'work']
+export { FRAME_VIEWS }
 /** Each tab's key on the bar: its name, a shorter one for a narrow screen, as the pane's menu has them. */
 const KEYS = { live: ['Live', 'Live'], today: ['Today', 'Today'], week: ['Week', 'Week'], month: ['Month', 'Month'], work: ['What they did', 'Work'] }
 
 /** Which page this is: a short mark of its source, so a frame left open knows when the server serves another. */
-export const FRAME_BUILD = mark(framePage.toString())
+export const FRAME_BUILD = mark(framePage.toString() + momentScript + canvasRendererScript)
 
 function mark(text) {
   let h = 5381
@@ -40,7 +42,7 @@ function mark(text) {
 }
 
 export function framePage({ nonce, view = 'live', rotate = 0, smooth = false, loaders = {} }) {
-  const json = (value) => JSON.stringify(value).replaceAll('<', '\\u003c')
+  const json = (value) => JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' })[c])
   // the bar's keys: the pane's own icons, two screen pixels to an art pixel, beside their names
   const keys = FRAME_VIEWS.map((id) => `<button type="button" data-view="${id}" aria-pressed="${id === view}">${menuIconSvg(id)}<span class="long">${KEYS[id][0]}</span><span class="short">${KEYS[id][1]}</span></button>`).join('')
   // four corners pulled apart: full screen
@@ -55,6 +57,8 @@ body{font:13px/19px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#
 body.still{cursor:none}
 #stage{position:fixed;top:0;right:0;bottom:0;left:0;transition:filter .8s}
 #stage>svg{position:absolute;display:block}
+#stage>.cvwrap{position:absolute;line-height:0}
+#stage>.cvwrap canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
 #stage>img{position:absolute;top:4%;left:4%;width:92%;height:92%;object-fit:contain}
 .closed #stage{filter:brightness(.38) saturate(.5)}
 #stage{touch-action:none}
@@ -76,10 +80,13 @@ body.still{cursor:none}
 <nav id="bar" aria-label="Views">${keys}${full}</nav>
 <p id="note" role="status" aria-live="polite"></p>
 <script nonce="${nonce}">
+var moments = ${momentScript};
+var canvasRenderer = ${canvasRendererScript};
 var VIEWS=${json(FRAME_VIEWS)},NAMES={live:'Live',today:'Today',week:'Week',month:'Month',work:'What they did'},rotate=${json(rotate)},smooth=${json(smooth === true)},BUILD=${json(FRAME_BUILD)},LOADERS=${json(loaders)};
 // a drawing stands SWAP ms before the next of its tab replaces it; the next tab is asked for ahead when its kept drawing is older than AHEAD
 var SWAP=30000,AHEAD=300000;
 var view=${json(view)},busy=false,again=false,revision='',shown='',isFresh=false,swapAt=0,due=null,kept={},isAhead=false,aheadTimer=null,loadTimer=null,source=null,live=false,timer=null,fails=0,noteTimer=null,sized=null,still=null,drawnAt=0;
+var session=null,rotation=null;
 var stage=document.getElementById('stage'),note=document.getElementById('note'),bar=document.getElementById('bar'),barTimer=null,down=null;
 var token=new URL(location.href).searchParams.get('token');
 function ratio(){return Math.max(1,Math.min(4,window.devicePixelRatio||1))}
@@ -95,12 +102,14 @@ function say(words,ms){clearTimeout(noteTimer);note.textContent=words||'';note.c
 // would show as a line of the page along an edge (over the sky, on a tablet held upright), so a drawing within two art
 // pixels of the screen's shape is laid edge to edge, stretched by that fraction of a percent.
 function place(){
-  var svg=stage.querySelector('svg'),box=svg&&svg.viewBox&&svg.viewBox.baseVal;if(!box||!box.width||!box.height)return;
+  var svg=stage.querySelector('svg'),sz=!svg&&typeof canvasRenderer!=='undefined'?canvasRenderer.getSize():null,el=svg||stage.firstElementChild;
+  var box=sz?{width:sz.w,height:sz.h}:(svg&&svg.viewBox&&svg.viewBox.baseVal);if(!el||!box||!box.width||!box.height)return;
   var r=ratio(),wide=window.innerWidth*r,high=window.innerHeight*r,k=Math.min(wide/box.width,high/box.height);
   var whole=wide/k-box.width<2&&high/k-box.height<2;
-  svg.setAttribute('preserveAspectRatio',whole?'none':'xMidYMin meet');
-  svg.style.width=((whole?wide:box.width*k)/r)+'px';svg.style.height=((whole?high:box.height*k)/r)+'px';
-  svg.style.left=(whole?0:Math.max(0,Math.floor((wide-box.width*k)/2))/r)+'px';svg.style.top=(whole?0:Math.max(0,Math.floor((high-box.height*k)/2))/r)+'px';
+  if(svg)el.setAttribute('preserveAspectRatio',whole?'none':'xMidYMin meet');
+  else{el.className='cvwrap';el.style.position='absolute'}
+  el.style.width=((whole?wide:box.width*k)/r)+'px';el.style.height=((whole?high:box.height*k)/r)+'px';
+  el.style.left=(whole?0:Math.max(0,Math.floor((wide-box.width*k)/2))/r)+'px';el.style.top=(whole?0:Math.max(0,Math.floor((high-box.height*k)/2))/r)+'px';
 }
 // the server serves another page than this one (the plugin was updated): load it, once for each
 function renew(build){
@@ -116,31 +125,48 @@ function loader(){
   var kind=view==='today'||view==='month'?view:'week',room=(window.innerHeight>window.innerWidth&&LOADERS[kind+'-tall'])||LOADERS[kind];
   if(room){stage.innerHTML=room;place()}
   else{var img=document.createElement('img'),url=api('/waiting');url.searchParams.set('view',view);img.alt='The Office is reading';img.src=url.href;stage.innerHTML='';stage.appendChild(img)}
+  canvasRenderer.clear();
   shown='';revision='';isFresh=false;drawnAt=0;stage.setAttribute('aria-busy','true');
 }
 function waiting(){if(!stage.firstElementChild)loader()}
 // A drawing's clocks run by themselves from the moment it went on screen: one that stood still meanwhile (the frame
 // asleep, the office closed) is put back on time.
 function onTime(){
-  var svg=stage.querySelector('svg');if(!svg||!drawnAt)return;
-  try{svg.unpauseAnimations();var due=(Date.now()-drawnAt)/1000;if(Math.abs(due-svg.getCurrentTime())>2)svg.setCurrentTime(due)}catch(e){}
+  if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches){pause();return}
+  if(canvasRenderer.getSize()){canvasRenderer.resume();return}
+  var svg=stage.querySelector('svg');if(!svg)return;
+  try{svg.unpauseAnimations();if(!drawnAt)return;var due=(Date.now()-drawnAt)/1000;if(Math.abs(due-svg.getCurrentTime())>2)svg.setCurrentTime(due)}catch(e){}
 }
+function pause(){canvasRenderer.pause();var svg=stage.querySelector('svg');try{if(svg)svg.pauseAnimations()}catch(e){}}
 function opened(){fails=0;onTime();if(document.body.className.indexOf('closed')>=0){document.body.classList.remove('closed');say('')}}
 function failed(){
   fails++;if(fails<2||document.body.className.indexOf('closed')>=0)return;
-  document.body.classList.add('closed');var svg=stage.querySelector('svg');try{if(svg)svg.pauseAnimations()}catch(e){}
+  document.body.classList.add('closed');pause();
   say('Closed · The Office opens again when its computer wakes up');
 }
 // One tab's drawing for this screen, asked of the server and kept: done(key, drawing), the drawing null when it did not come.
 function ask(v,done){
   var k=keyOf(v),url=api('/snapshot');url.searchParams.set('view',v);url.searchParams.set('screen',screenSize());if(smooth)url.searchParams.set('smooth','1');
-  fetch(url.href,{cache:'no-store'}).then(function(response){if(!response.ok)throw new Error('refresh');renew(response.headers.get('X-Office-Page'));return response.json()}).then(function(data){
+  var run=session,retained=kept[k],options={cache:'no-store'};
+  if(run.controller)options.signal=run.controller.signal;
+  if(retained&&retained.revision)options.headers={'X-Office-Revision':retained.revision};
+  fetch(url.href,options).then(function(response){
+    if(run!==session)return;
+    if(!response.ok)throw new Error('refresh');
+    renew(response.headers.get('X-Office-Page'));
+    return response.status===204?retained:response.json();
+  }).then(function(data){
+    if(run!==session)return;
     data.at=Date.now();kept[k]=data;done(k,data);
-  }).catch(function(){done(k,null)});
+  }).catch(function(){if(run===session)done(k,null)});
 }
 // A drawing put on screen: fresh when the server just drew it, not when it is a kept one shown while the fresh one comes.
 function show(k,data,fresh){
-  revision=data.revision;stage.innerHTML=data.svg;drawnAt=swapAt=Date.now();isFresh=fresh;shown=k;place();
+  revision=data.revision;
+  if(!canvasRenderer.mount(stage,data.svg,{paused:!!document.hidden})){
+    canvasRenderer.clear();stage.innerHTML=data.svg;moments(stage);
+  }
+  drawnAt=swapAt=Date.now();isFresh=fresh;shown=k;place();
   stage.setAttribute('aria-label',data.alt||data.status||'The Office');stage.setAttribute('aria-busy','false');
   document.title=data.status?'The Office · '+String(data.status).replace(/^[^A-Za-z0-9]+/,''):'The Office';
 }
@@ -150,13 +176,15 @@ function stands(){return isFresh&&shown===key()?Math.max(0,swapAt+SWAP-Date.now(
 function nudge(){var wait=stands();if(!wait){refresh();return}if(!due)due=setTimeout(function(){due=null;refresh()},wait)}
 function schedule(){clearTimeout(timer);timer=setTimeout(function(){connect();refresh()},live?120000:5000)}
 function refresh(){
+  if(!session)return;
   if(busy){again=true;return}
   busy=true;again=false;var asked=key();
   ask(view,function(k,data){
     if(data){
       if(k===key()){
-        if(shown!==k||!isFresh||(data.revision!==revision&&!stands())){show(k,data,true);if(note.className&&!noteTimer)say('')}
-        else if(data.revision!==revision&&!due)due=setTimeout(function(){due=null;refresh()},stands());
+        if(shown===k&&data.revision===revision)isFresh=true;
+        else if(!stands()){show(k,data,true);if(note.className&&!noteTimer)say('')}
+        else if(!due)due=setTimeout(function(){due=null;refresh()},stands());
       }
       opened();
     }else failed();
@@ -178,14 +206,16 @@ function connect(){
   if(source){source.close();source=null}
   if(typeof EventSource!=='function')return;
   try{source=new EventSource(api('/events').href)}catch(e){source=null;return}
-  source.addEventListener('open',function(){live=true;refresh()});
-  source.addEventListener('error',function(){if(live){live=false;schedule()}});
-  source.addEventListener('change',nudge);
-  source.addEventListener('bye',function(){live=false;source.close();fails=1;failed();schedule()});
+  // The first snapshot is already on its way. A reconnect may have missed a change.
+  var stream=source,retry=false;
+  stream.addEventListener('open',function(){if(source!==stream)return;live=true;if(retry||(fails&&!busy)){clearTimeout(timer);refresh()}else schedule();retry=false});
+  stream.addEventListener('error',function(){if(source!==stream)return;retry=true;if(live){live=false;schedule()}});
+  stream.addEventListener('change',function(){if(source===stream)nudge()});
+  stream.addEventListener('bye',function(){if(source!==stream)return;live=false;stream.close();source=null;fails=1;failed();schedule()});
 }
 // A tab picked: its kept drawing at once when there is one, its name said until a drawing of it is on screen, the fresh one asked for
 function choose(next){
-  if(VIEWS.indexOf(next)<0||next===view)return;
+  if(!session||VIEWS.indexOf(next)<0||next===view)return;
   view=next;clearTimeout(due);due=null;light();var k=key();
   clearTimeout(loadTimer);
   if(kept[k]){show(k,kept[k],false);say(NAMES[view],1600)}
@@ -235,11 +265,29 @@ document.addEventListener('keydown',function(event){
   else if(k==='arrowleft'){event.preventDefault();turn(-1)}
 });
 document.addEventListener('pointermove',function(event){stir();if(event.pointerType==='mouse'&&!down)barUp()});
-document.addEventListener('visibilitychange',function(){if(!document.hidden){awake();connect();refresh()}});
-window.addEventListener('resize',function(){place();clearTimeout(sized);sized=setTimeout(function(){place();if(key()!==shown){kept={};refresh()}},250)});
-if(rotate>0)setInterval(function(){turn(1)},rotate*60000);
+// Let the server stop its watcher while this screen sleeps. Late answers from a prior session are ignored,
+// including on browsers without AbortController. A pageshow after a cached navigation resumes only once.
+function suspend(){
+  if(!session)return;
+  if(session.controller)session.controller.abort();
+  session=null;live=false;busy=false;again=false;isAhead=false;
+  if(source){source.close();source=null}
+  clearInterval(rotation);clearTimeout(timer);clearTimeout(aheadTimer);clearTimeout(loadTimer);clearTimeout(sized);clearTimeout(due);due=null;
+  pause();
+}
+function resume(){
+  if(session||document.hidden)return;
+  session={controller:typeof AbortController==='function'?new AbortController():null};
+  if(rotate>0)rotation=setInterval(function(){turn(1)},rotate*60000);
+  if(!stage.firstElementChild)loadTimer=setTimeout(waiting,400);
+  place();if(document.body.className.indexOf('closed')<0)onTime();
+  awake();connect();refresh();
+}
+document.addEventListener('visibilitychange',function(){if(document.hidden)suspend();else resume()});
+window.addEventListener('pagehide',suspend);window.addEventListener('pageshow',resume);
+window.addEventListener('resize',function(){if(!session)return;place();clearTimeout(sized);sized=setTimeout(function(){place();if(key()!==shown){kept={};refresh()}},250)});
 if(canFull()&&!isStandalone())document.getElementById('full').hidden=false;
 say('Tap for the views · swipe to turn them'+(!isStandalone()&&/iPad|iPhone|Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1?' · Share, then Add to Home Screen, hides the bars':''),8000);
-stir();awake();setTimeout(waiting,400);connect();refresh();
+stir();resume();
 </script></body></html>`
 }

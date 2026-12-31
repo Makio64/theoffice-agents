@@ -135,16 +135,16 @@ const topFade = (w, step = 50, ink = '10,9,14') =>
 // ---------------------------------------------------------------- the slides
 // the crew in the month's building (promo/scenes.mjs crewBox): the employee of the month and a line an AI under it
 const CREW = crewBox()
-// the console's lines, typed in turn: the two commands, then /theoffice once they're in, then the address
+// the console's lines, as the trailers' ends have them: /theoffice typed, then where to get it. No install commands:
+// the install is one /plugin command in a terminal but a prompt to paste in the desktop app (site/install.md), so the
+// site carries both, with copy buttons
 const CMDS = [
-  { kind: 'cmd', text: '/plugin marketplace add Makio64/theoffice-agents', show: 1.0, cps: 30 },
-  { kind: 'cmd', text: '/plugin install theoffice@makio64', show: 2.9, cps: 30 },
-  { kind: 'note', text: '# then, in a new session', show: 4.4 },
-  { kind: 'go', text: '/theoffice', show: 4.8, cps: 14, caret: '5.6,0.6' },
-  { kind: 'link', text: 'https://theoffice.makio.io', aside: 'by Makio64', show: 6.2 },
+  { kind: 'note', text: '# in Claude Code & Desktop:', show: 0.7 },
+  { kind: 'go', text: '/theoffice', show: 1.4, cps: 10, caret: '2.5,0.6' },
+  { kind: 'note', text: '# nothing leaves your machine · get it at', show: 3.4 },
+  { kind: 'link', text: 'theoffice.makio.io', aside: 'by Makio64', show: 4.0 },
 ]
-const INSTALL_SOUNDS = [sfx('pop', 0.3, { gain: -12 }), sfx('typing', 1.0, { gain: -4 }), sfx('typing', 2.36, { gain: -4, from: 0.6, dur: 0.3 }),
-  sfx('typing', 2.9, { gain: -4, dur: 1.2 }), sfx('typing', 4.8, { gain: -4, dur: 0.75 }), sfx('pop', 6.2, { gain: -14 }),
+const INSTALL_SOUNDS = [sfx('pop', 0.3, { gain: -12 }), sfx('typing', 1.4, { gain: -4, dur: 1.0 }), sfx('pop', 4.0, { gain: -14 }),
   sfx('office', 0, { gain: -14, fadeIn: 0.4, fadeOut: 0.8 })]
 
 export const SLIDES = [
@@ -204,11 +204,10 @@ export const SLIDES = [
   {
     name: 'install',
     last: true,
-    // dawn to Thursday noon at an hour a second: the office fills up as the commands are typed; the still at 11:00
+    // dawn to Thursday noon at an hour a second: the office fills up as /theoffice and the site come in; the still at 11:00
     igShot: ({ page }) => [shot('lapseEnd', [200, 0], [540, 14], 2.2, IG, { time: 2.5 }),
-      consoleBox({ kicker: 'Install · link in bio', title: 'Install in *two commands*.' },
-        [{ kind: 'note', text: '# in Claude Code · nothing leaves your machine', show: 0.7 }, ...CMDS], { page })],
-    x: { kicker: 'Install', title: 'Install in\n*two commands*.', body: 'In Claude Code.\nNothing leaves your machine.' },
+      consoleBox({ kicker: 'Install · link in bio', title: 'Move in for *free*.' }, CMDS, { page })],
+    x: { kicker: 'Install', title: 'Move in\nfor *free*.', body: 'A desk for every agent,\na floor for every project.' },
     xShot: () => [shot('lapseEnd', [200, 0], [540, 40], 2.7, X, { time: 2.5 })],
     xInner: `<div style="margin-top:40px">${consoleLines(CMDS, { size: 36, pad: 44 })}</div>`,
     rate: 0.05, dur: 9, video: true, still: 7, sounds: INSTALL_SOUNDS,

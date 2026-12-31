@@ -1,0 +1,12 @@
+[package]
+name = "office-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "office-daemon"
+path = "src/main.rs"
+
+[dependencies]
+office-core = { path = "../office-core", features = ["full"] }

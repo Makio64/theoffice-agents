@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import promises from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { claudeDirsOf, othersOf, signature, watchOffice } from '../plugin/lib/dashboard-watch.mjs'
@@ -50,9 +51,87 @@ test('a look reads the session records and stats their transcripts, never a tran
   assert.equal((await signature({ claudeDirs: [path.join(claude, 'missing')] })).state, `${path.join(claude, 'missing')}:none`)
 })
 
+test('hidden tray skips helper directories and idle transcripts, retaining hands and the next full look', async t => {
+  const { claude, session } = claudeHome(t)
+  const idle = session(101, 'idle')
+  const busy = session(202, 'busy')
+  const record = path.join(claude, 'sessions', '101.json')
+  const status = value => fs.writeFileSync(record, JSON.stringify({ pid: 101, sessionId: 'idle', cwd: '/work/app', status: value }))
+  status('idle')
+  const look = { claudeDirs: [claude], records: new Map() }
+  const tray = { ...look, alertsOnly: true }
+  const visible = await signature(look)
+  fs.mkdirSync(path.join(path.dirname(busy), 'busy', 'subagents'), { recursive: true })
+  fs.writeFileSync(idle, 'idle activity')
+  const stat = t.mock.method(promises, 'stat')
+  assert.deepEqual(await signature(tray), visible, 'hiding and changes unrelated to a hand are silent')
+  const checked = stat.mock.calls.map(call => call.arguments[0]).sort()
+  assert.deepEqual(checked, [record, path.join(claude, 'sessions', '202.json'), busy].sort())
+  stat.mock.restore()
+  fs.writeFileSync(busy, 'question')
+  assert.notEqual((await signature(tray)).noise, visible.noise, 'a question while busy can change the count')
+  assert.notEqual((await signature(look)).state, visible.state, 'restoring the dashboard checks helpers again')
+  const before = await signature(tray)
+  status('waiting')
+  assert.notEqual((await signature(tray)).state, before.state, 'a waiting record lifts a hand immediately')
+})
+
+test('ongoing desktop writes cannot postpone a pending Claude transcript update', { timeout: 5000 }, async t => {
+  let clock = 0
+  const told = [], modes = []
+  await new Promise(resolve => {
+    const watch = watchOffice({
+      lookMs: 1, activityGapMs: 30, othersGapMs: 1000, now: () => clock,
+      sources: () => ({ alertsOnly: true, others: ['active'] }),
+      look: async ({ alertsOnly }) => {
+        modes.push(alertsOnly)
+        clock += 10
+        return { state: 'busy', noise: clock === 10 ? 'start' : 'question', others: String(clock) }
+      },
+      onChange: why => {
+        told.push(why)
+        if (told.length === 2) { watch.stop();resolve() }
+      },
+    })
+    t.after(() => watch.stop())
+  })
+  assert.deepEqual(modes, [true, true, true])
+  assert.deepEqual(told, ['others', 'activity'])
+})
+
+test('visible activity includes simultaneous desktop changes only with stable sources', { timeout: 5000 }, async t => {
+  const { claude, session, root } = claudeHome(t)
+  const transcript = session(101, 'busy')
+  const desktop = path.join(root, 'desktop.jsonl')
+  let others = [desktop, path.join(root, 'other.jsonl')]
+  let alertsOnly = false
+  for (const file of [transcript, session(202, 'other'), ...others]) fs.writeFileSync(file, 'first')
+  const told = []
+  await new Promise(resolve => {
+    const watcher = watchOffice({
+      lookMs: 1, activityGapMs: 0,
+      sources: () => ({ claudeDirs: [claude], others, alertsOnly }),
+      look: async options => {
+        const result = await signature(options)
+        fs.appendFileSync(transcript, 'next')
+        fs.appendFileSync(desktop, 'next')
+        return result
+      },
+      onChange: (why, files) => {
+        told.push([why, files])
+        if (told.length === 1) others = [...others].reverse()
+        if (told.length === 2) alertsOnly = true
+        if (told.length === 3) { watcher.stop();resolve() }
+      },
+    })
+    t.after(() => watcher.stop())
+  })
+  assert.deepEqual(told, [['activity', [transcript, desktop]], ['activity', undefined], ['activity', undefined]])
+})
+
 test('the folders and files looked at come from the facts, under home only', () => {
   const home = '/Users/me'
-  assert.deepEqual(claudeDirsOf(null, home), ['/Users/me/.claude'])
+  assert.deepEqual(claudeDirsOf(null, home), [path.join(home, '.claude')])
   assert.deepEqual(claudeDirsOf({ sources: { homes: [{ agent: 'claude', dir: '/Users/me/.claude-work' }, { agent: 'codex', dir: '/Users/me/.codex' }, { agent: 'claude', dir: 'relative' }] } }, home), ['/Users/me/.claude-work'])
   assert.deepEqual(othersOf({ sources: { watch: ['/Users/me/.codex/sessions/a.jsonl', '/etc/passwd', '/Users/me/../x', 7, '/Users/meanwhile/a'] } }, home), ['/Users/me/.codex/sessions/a.jsonl'])
   assert.deepEqual(othersOf({}, home), [])

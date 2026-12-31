@@ -15,9 +15,11 @@
 import { deskClass } from './model.mjs'
 import { K, MAX_SVG, castPicker, clamp, clockFor, defsMarkup, esc, ms, palette, sane, skyOver, steadyFacts, tally } from './svg-kit.mjs'
 import { deskProps, frontage, sceneLive, streetFront } from './svg-live.mjs'
+import * as studio from './svg-cowork.mjs'
+import * as festive from './svg-festive.mjs'
 import { sceneLoading } from './svg-loading.mjs'
 import { directoryBoard, sceneMonth } from './svg-month.mjs'
-import { street, subway } from './svg-street.mjs'
+import { street, subway, SUBWAY_DEEP_H } from './svg-street.mjs'
 import { HOLD_SECONDS, LAPSE_LADDER, SLOT_SECONDS, lapseTimeline, sceneTimelapse } from './svg-timelapse.mjs'
 // the roof's props, registered with the kit for every scene's skyline
 import './svg-roof.mjs'
@@ -82,7 +84,7 @@ const DEEP = new Set(['live'])
  * `front`, the Office's street front (svg-live.mjs streetFront), the week tower's ground floor; `directory`, the
  * month's board of tenants (svg-month.mjs directoryBoard), the week's under its street.
  */
-const FLOORS = Object.freeze({ work: workFloor, front: streetFront, directory: directoryBoard })
+const FLOORS = Object.freeze({ studio, festive, work: workFloor, front: streetFront, directory: directoryBoard })
 
 /**
  * Views renderSvg draws, each the scene of its one building: `all` (the Office tab, and the skill's default) is the live
@@ -112,6 +114,33 @@ export function officeCounts(facts) {
     done: t.done, interns: t.interns,
     meetings: meetings.length, meetingAgents: meetings.reduce((a, m) => a + (m.agents_running || 0), 0),
   }
+}
+
+// A frame measures the same plan it draws, down to each desk's class and its place in the sort.
+function sceneFacts(facts, live, width, scale) {
+  // a live drawing shows its running totals in steps (svg-kit steadyFacts), so they hold while agents work; the exact
+  // counts stay at hand (ctx.exact) for what they did's shares, which floored counts would skew
+  const exact = sane(facts)
+  const f = live ? steadyFacts(exact) : exact
+  const px = clamp(Math.round(Number(width) || 640), 240, 2400)
+  const W = Math.max(200, Math.round(px / pixelOf(scale)))
+  const parsed = ms(f.now?.iso ?? f.generated_at)
+  // a live drawing reads durations and classes from the start of the 10-minute window, so it holds for the window
+  const now = Number.isFinite(parsed) ? (live ? Math.floor(parsed / WINDOW_MS) * WINDOW_MS : parsed) : Date.now()
+  const desks = f.live.desks.map((d) => ({ ...d, cls: classOf(d, now) }))
+    .sort((a, b) => String(a.started_at ?? '').localeCompare(String(b.started_at ?? '')) || String(a.id ?? '').localeCompare(String(b.id ?? '')))
+  return { exact, f, px, W, now, desks }
+}
+
+/**
+ * Natural height in art pixels of a Live frame, with the full desk and meeting caps and the commits line.
+ * This is a hint for fitScreen only. It checks the painted result, since the SVG budget can drop the line
+ * or tighten the caps. The line overlaps the basement's footing by one pixel, as in draw().
+ */
+export function liveFrameHeight(facts, { width, quiet = false }) {
+  const scene = sceneFacts(facts, true, width, 2)
+  const ctx = { ...scene, view: 'live', liveClock: true, quiet: quiet === true, color: palette(scene.f), floors: FLOORS, caps: CAPS[0] }
+  return sceneLive(ctx, 0, true).h + SUBWAY_DEEP_H - 1
 }
 
 /**
@@ -155,6 +184,7 @@ export function officeCounts(facts) {
  *   the same string. Off by default: the CLI, the page and the snapshots draw the facts' exact minute and totals.
  * - `rooms`: true writes the boxes of the rooms a scene names on the root, `data-rooms="calendar x y w h;…"` in art
  *   units (the month's wall calendar, building directory and crew), for an export to crop one (cropRoom).
+ * - `conversation`: the local dashboard's resolver for a live desk. Only its opaque action key goes into the drawing.
  * - `scale`: CSS px per art pixel, 2 (the default) to 4: the pane's Zoom key draws at 2.5. The same `width` holds fewer
  *   art pixels, each bigger (its words and figures with it), so fewer desks fit a row and the building grows taller;
  *   the root's box is still `width` wide. A drawing that would be narrower than its 200 art pixels keeps them and scales
@@ -165,23 +195,25 @@ export function officeCounts(facts) {
  *   whiteboards their words, the basement's tags their first line (the share and the calls); the other tags, the
  *   scoreboards and the basement's header words go, and the commits line keeps its name. Any other view ignores it.
  * Never emits script, event attributes, external references or foreignObject; every facts string is escaped;
- * output stays ≤ 120 000 chars (desks capped at 24, meetings at 3, facade floors at 12; tighter caps if ever needed).
+ * - `theme`: automatic by local date, classic, christmas or nye. `surface`: browser or voxel for local Live renderers.
+ * Portable output stays ≤ 120 000 chars (desks capped at 24, meetings at 3, facade floors at 12; tighter caps if ever needed).
  */
-export function renderSvg(facts, { width = 640, animate = true, view = 'live', idPrefix = 'to', minHeight = 0, skyFill = false, tall = false, transparent = false, card = false, liveClock = false, clockAt, rooms = false, quiet = false, scale = 2 } = {}) {
+export function renderSvg(facts, { width = 640, animate = true, view = 'live', idPrefix = 'to', minHeight = 0, skyFill = false, tall = false, transparent = false, card = false, liveClock = false, clockAt, rooms = false, quiet = false, scale = 2, conversation, theme = 'auto', surface } = {}) {
   const live = liveClock === true
-  // a live drawing shows its running totals in steps (svg-kit steadyFacts), so they hold while agents work; the exact
-  // counts stay at hand (ctx.exact) for what they did's shares, which floored counts would skew
-  const exact = sane(facts)
-  const f = live ? steadyFacts(exact) : exact
-  const px = clamp(Math.round(Number(width) || 640), 240, 2400)
-  const W = Math.max(200, Math.round(px / pixelOf(scale)))
-  const parsed = ms(f.now?.iso ?? f.generated_at)
-  // a live drawing reads durations and classes from the start of the 10-minute window, so it holds for the window
-  const now = Number.isFinite(parsed) ? (live ? Math.floor(parsed / WINDOW_MS) * WINDOW_MS : parsed) : Date.now()
-  const desks = f.live.desks.map((d) => ({ ...d, cls: classOf(d, now) }))
-    .sort((a, b) => String(a.started_at ?? '').localeCompare(String(b.started_at ?? '')) || String(a.id ?? '').localeCompare(String(b.id ?? '')))
+  const { exact, f, px, W, now, desks } = sceneFacts(facts, live, width, scale)
   // the scene the view draws: `all` is the live building, drawn as `live` in every respect (ctx.view included)
   const v = SVG_VIEWS[typeof view === 'string' && Object.hasOwn(SVG_VIEWS, view) ? view : 'live'][0]
+  // Embedded desktop SVGs must stay under the host's hard limit. Local web
+  // and voxel renderers have room for the extra poses, lights and decorations.
+  const roomSurface = v === 'live' && ['browser', 'voxel'].includes(surface) ? surface : null
+  const budget = roomSurface ? 260_000 : MAX_SVG
+  const season = festive.festiveTheme(theme, f.now?.local_date)
+  // Several art levels can draw the same desk. Resolve only visible desks, once per drawing.
+  const targets = v === 'live' && typeof conversation === 'function' ? new Map() : null
+  const targetOf = targets && (desk => {
+    if (!targets.has(desk)) targets.set(desk, conversation(desk))
+    return targets.get(desk)
+  })
   const id = `${String(idPrefix).replace(/[^A-Za-z0-9_-]/g, '') || 'to'}-`
   // tighter caps until it fits; the commits line goes before any detail, the live rooms' full art before either. At
   // each level of the rooms' art the sky's art (ctx.sky) and then the roof (ctx.roof: 0 full, 1 without its lesser
@@ -190,6 +222,7 @@ export function renderSvg(facts, { width = 640, animate = true, view = 'live', i
   // (the bulkhead, the chimney, the vents, the pigeons), never to the lean roof; then the level that keeps the basement
   // furnished wins
   const ladder = [...CAPS.map((caps) => [caps, animate !== false]), [CAPS.at(-1), false]]
+  const renderCache = { subway: new Map(), basement: new Map(), basementH: new Map(), liveBody: new Map() }
   let out = ''
   for (const [caps, anim, line] of ladder.flatMap((t) => [[...t, true], [...t, false]])) {
     let best = null
@@ -209,12 +242,13 @@ export function renderSvg(facts, { width = 640, animate = true, view = 'live', i
           // what the live clocks drawn are short of their longest moment (svg-kit clockSlack)
           clockSlack: { chars: 0 },
           rooms: rooms === true,
+          targetOf, budget, theme: season, surface: roomSurface, renderCache,
           // the live building with its names alone (renderSvg `quiet`): read by its scene, its basement and its line
           quiet: quiet === true && v === 'live',
         }
         out = draw(ctx, v, line)
         // measured at the clocks' longest, so a redraw of the same office phased from another moment keeps its rung
-        if (out.length + ctx.clockSlack.chars > MAX_SVG) continue
+        if (out.length + ctx.clockSlack.chars > budget) continue
         // ctx.b1: the detail the live basement had to come down to (0: furnished)
         if (!best || (ctx.b1 ?? 0) < best.b1) best = { svg: out, b1: ctx.b1 ?? 0 }
         // the full roof fits but leaves the basement short: one more try with a lean sky, one without the roof's lesser
@@ -274,6 +308,7 @@ export function renderTimelapse(facts, { width = 960, animate = true, idPrefix =
   const named = new Set(f.projects.map((p) => p.name))
   const extra = [...new Set((lapseTimeline(f)?.desks ?? []).map((d) => d.project))].filter((n) => !named.has(n)).map((name) => ({ name }))
   const color = palette({ ...f, projects: [...f.projects, ...extra] })
+  const lapseCache = { raw: undefined, tl: new Map(), model: new Map(), clock: new Map(), body: new Map(), rc: new Map() }
   let out = ''
   // each rung with the full roof under the full sky, then under the lean one, then the roof's lesser props left out,
   // then the lean roof, each in the finer art and then in the plain one (ROOFS): the sky's art and the roof's ornament
@@ -282,7 +317,7 @@ export function renderTimelapse(facts, { width = 960, animate = true, idPrefix =
     const ctx = {
       f, exact: f, W, px, animate: animate !== false, id, now: Number.isFinite(parsed) ? parsed : 0, night: Boolean(f.now?.is_night), color, desks: [],
       view: 'timelapse', caps: level, roof, sky, fine, defs: new Map(), brick: false, minHeight: 0, transparent: transparent === true, card: card === true,
-      liveClock: false, clock: { hm: '', live: false }, floors: LAPSE_FLOORS, pick: castPicker(f),
+      liveClock: false, clock: { hm: '', live: false }, floors: LAPSE_FLOORS, pick: castPicker(f), lapseCache,
     }
     const scene = sceneTimelapse(ctx, 0, level)
     const h = Math.round(scene.h * (px / W))
@@ -316,7 +351,20 @@ function draw(ctx, v, withLine) {
   // the commits line is drawn first, at y 0 (its sprites lead <defs>); it moves under the street once the scene's
   // height is known. Under a building that goes on underground (DEEP: the live building's basement) the street is up at
   // the lobby, so its line has no road of its own.
-  const line = withLine ? subway(ctx, 0, undefined, { road: !DEEP.has(v) }) : null
+  let line = null
+  if (withLine) {
+    const subKey = `${ctx.animate}:${!DEEP.has(v)}`
+    const subCache = ctx.renderCache?.subway
+    let cached = subCache?.get(subKey)
+    if (!cached) {
+      const subCtx = { ...ctx, defs: new Map() }
+      const built = subway(subCtx, 0, undefined, { road: !DEEP.has(v) })
+      cached = { line: built, defs: subCtx.defs }
+      subCache?.set(subKey, cached)
+    }
+    for (const [k, val] of cached.defs) if (!ctx.defs.has(k)) ctx.defs.set(k, val)
+    line = cached.line
+  }
   // a drawing that had to leave the line out does not get it back from the filler under it: bedrock only
   ctx.subway = true
   // what the line weighs, for a scene that sizes its own detail to the budget (the live basement)
@@ -408,7 +456,7 @@ const CARD = Object.freeze({ radius: 7, edge: 0.5, light: 0.2 })
  * of the box (xMidYMin), so a box a little taller than the drawing never pushes its header down. `data`: more root
  * attributes, each with its leading space.
  */
-function rootSvg(ctx, { px, h, H, alt, data = '' }, body) {
+export function rootSvg(ctx, { px, h, H, alt, data = '' }, body) {
   const { W } = ctx
   const bg = ctx.transparent || ctx.card ? '' : `style="background:${K.ground}" `
   let defs = defsMarkup(ctx)
@@ -421,6 +469,6 @@ function rootSvg(ctx, { px, h, H, alt, data = '' }, body) {
       `stroke-opacity="${CARD.light}" stroke-width="${e}" ${round}/>`
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${h}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMin meet" ` +
-    `shape-rendering="crispEdges" ${bg}font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" role="img" aria-label="${esc(alt)}"${data}>` +
+    `shape-rendering="crispEdges" ${bg}font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" role="${ctx.hasButtons ? 'group' : 'img'}" aria-label="${esc(alt)}"${data}>` +
     `<title>${esc(alt)}</title><defs>${defs}</defs>${body}</svg>`
 }

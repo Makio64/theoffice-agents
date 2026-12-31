@@ -629,7 +629,7 @@ describe('scene registry', () => {
 // ---------------------------------------------------------------- purity
 
 // the entry (svg.mjs picks a view's scene), the kit, and one file per scene (each its own artist's)
-const SCENE_FILES = ['svg-live.mjs', 'svg-week.mjs', 'svg-street.mjs', 'svg-work.mjs', 'svg-today.mjs', 'svg-month.mjs', 'svg-timelapse.mjs', 'svg-loading.mjs']
+const SCENE_FILES = ['svg-live.mjs', 'svg-festive.mjs', 'svg-cowork.mjs', 'svg-week.mjs', 'svg-street.mjs', 'svg-work.mjs', 'svg-today.mjs', 'svg-month.mjs', 'svg-timelapse.mjs', 'svg-loading.mjs']
 const SVG_FILES = ['svg.mjs', 'svg-beat.mjs', 'svg-kit.mjs', ...SCENE_FILES]
 
 test('svg*.mjs and html.mjs are PURE (no node:* imports, html does not import ascii.mjs)', () => {

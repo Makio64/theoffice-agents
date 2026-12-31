@@ -16,6 +16,7 @@ const isWin = process.platform === 'win32'
 
 // the long names (RUNNER~1 is runneradmin): Claude names its folders from the cwd as the shell spells it
 const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'office-home-')))
+process.on('exit', () => fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }))
 const cache = path.join(home, 'cache')
 const repo = path.join(home, 'code', 'demo')
 const claude = path.join(home, '.claude')
@@ -57,7 +58,7 @@ delete env.THEOFFICE_CLAUDE_DIR
 
 function office(...args) {
   const t = performance.now()
-  const r = spawnSync(process.execPath, [OFFICE, ...args], { env, encoding: 'utf8', timeout: 60e3, windowsHide: true })
+  const r = spawnSync(process.execPath, [OFFICE, ...args], { cwd: home, env, encoding: 'utf8', timeout: 60e3, windowsHide: true })
   const ms = Math.round(performance.now() - t)
   assert.ok(!r.error, `office ${args.join(' ')}: ${r.error?.code === 'ETIMEDOUT' ? 'still running after 60 s (a hang)' : r.error}`)
   assert.equal(r.status, 0, `office ${args.join(' ')} exited ${r.status}:\n${r.stderr}`)

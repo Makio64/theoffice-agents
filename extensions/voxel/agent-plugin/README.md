@@ -1,16 +1,16 @@
 # The Office / Voxel — agent plugin
 
-A complete alternative 3D office for your local coding agents. The packaged plugin contains the prebuilt Three.js 0.187.0 WebGPU website and the same local activity collector as the original Office. Node.js 24 or newer is required. The renderer can use its WebGL 2 backend when WebGPU is unavailable.
+See your agents at their desks in **Live** and replay yesterday, the week or the month in **Timelapse**. The plugin includes the 3D dashboard and the same activity collector as the original Office. It requires Node.js 24 or newer and a browser with WebGPU or WebGL 2.
+
+From the repository root, run `npm install`, `npm run build:voxel` and `npm run package:voxel`. If you already have `theoffice-voxel-plugin-2.0.0.zip`, extract it into `dist/` and skip the build.
 
 ## Claude Code
-
-After building and packaging from the repository root:
 
 ```sh
 claude --plugin-dir ./dist/theoffice-voxel-plugin
 ```
 
-Then run `/theoffice-voxel:office-voxel`, or ask to open the voxel office. Claude Code also accepts the generated ZIP directly with `--plugin-dir ./dist/theoffice-voxel-plugin-1.0.0.zip`.
+Then run `/theoffice-voxel:office-voxel`, or ask to open the voxel office.
 
 ## Codex
 
@@ -33,4 +33,4 @@ node ./dist/theoffice-voxel-plugin/scripts/voxel.mjs --open
 
 Use `--demo` for illustrative sample data. The normal launch reads real local activity through a capability-protected loopback API. Close the retained terminal or send SIGTERM to stop it. This dashboard observes agents; it does not control or approve their work.
 
-The independent VSCode/Cursor extension is available as `theoffice-voxel-1.0.0.vsix` and has the command **The Office / Voxel: Open Live Office**.
+The separate VS Code and Cursor extension is available as `theoffice-voxel-2.0.0.vsix` and has the command **The Office / Voxel: Open Live Office**.

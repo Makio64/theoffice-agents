@@ -3,10 +3,15 @@ node_modules/
 *.log
 *.tmp
 coverage/
-dist/
+/dist/
 .cache/
 theoffice-*.html
 plugin/.claude-plugin/types/
+native/target/
+integrations/ultra/office-desktop/target/
+plugin/bin/office-history
+plugin/bin/office-mcp
+plugin/bin/office-daemon
 # the site's drawings: site/build.mjs writes them, here and on each publish
 site/img/
 site/data.js

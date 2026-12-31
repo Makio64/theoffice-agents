@@ -7,9 +7,10 @@ import path from 'node:path'
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
-export async function browser() {
+export async function browser({ allowFileAccess = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-promo-'))
-  const proc = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--mute-audio', '--allow-file-access-from-files', `--user-data-dir=${dir}`, '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const flags = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--mute-audio', ...(allowFileAccess ? ['--allow-file-access-from-files'] : []), `--user-data-dir=${dir}`, '--remote-debugging-port=0', 'about:blank']
+  const proc = spawn(CHROME, flags, { stdio: ['ignore', 'ignore', 'pipe'] })
   const url = await new Promise((resolve, reject) => {
     let log = ''
     proc.stderr.on('data', (d) => { log += d; const m = log.match(/DevTools listening on (ws:\/\/\S+)/); if (m) resolve(m[1]) })

@@ -10,7 +10,7 @@ export function voxelArgs(argv) {
     if (argv[i] === '--open') options.open = true
     else if (argv[i] === '--demo') options.demo = true
     else if (argv[i] === '--view') {
-      // open on one of the pixel office's tabs: live, today, week, month, work or timelapse
+      // Voxel has two views, Live and Timelapse.
       const view = argv[++i]
       if (!VOXEL_VIEWS.includes(view)) throw new Error(`--view must be one of ${VOXEL_VIEWS.join(', ')}`)
       options.view = view
@@ -19,7 +19,7 @@ export function voxelArgs(argv) {
       const raw = argv[++i]
       if (!/^\d{1,5}$/.test(raw ?? '') || Number(raw) > 65535) throw new Error('--port must be an integer from 0 to 65535')
       options.port = Number(raw)
-    } else throw new Error('Usage: node scripts/voxel.mjs [--port 0] [--open] [--demo] [--view live|today|week|month|work|timelapse]')
+    } else throw new Error('Usage: node scripts/voxel.mjs [--port 0] [--open] [--demo] [--view live|timelapse]')
   }
   return options
 }

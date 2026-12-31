@@ -6,7 +6,7 @@ The short version is the [README](../README.md). This is everything else: every 
 
 Pixel art is the main look: every view is an animated drawing, and the desktop app keeps one open beside the chat. The same office also comes as text, laid out like a timesheet in block characters: a row per room, a line per desk, columns that line up. That is the backup, and it works everywhere: in a chat reply, in a terminal, in a log.
 
-Everything is read from files the agents already write on your machine. Nothing leaves it.
+The Office reads files your agents already write on this computer. The dashboard stays on this computer by default. You can also [share a read-only display on your local network](#tablets-and-second-screens).
 
 ## The pixel art
 
@@ -159,55 +159,69 @@ Then, in a new session, type `/theoffice`.
 
 You need Node.js 24 or newer and Claude Code 2.1.308 or newer for the pane. There are no dependencies.
 
-To update to the latest version, from a shell, then restart Claude Code (in the desktop app, start a new session):
+### Checking for updates
+
+From a checkout, run `node plugin/scripts/office.mjs update --check`. From a plugin folder, run `node scripts/office.mjs update --check`. Add `--json` for machine-readable output. On macOS you can also choose **Check for Updates…** in the menu bar.
+
+These checks fetch release metadata over HTTPS and compare versions locally. They send no agent activity and install nothing. Automatic checks are off by default. You can turn them on or off with **Check for Updates Automatically** in the macOS menu.
+
+To update the Claude Code plugin, run both commands in a shell, then restart Claude Code or start a new desktop session.
 
 ```bash
 claude plugin marketplace update makio64
-```
-
-```bash
 claude plugin update theoffice@makio64
 ```
 
+For a plugin built from source, update your checkout, rebuild the package and install it again in your host. If you installed the menu bar app at login, quit it and rerun `npm run tray -- --install-login`.
+
 ### Cursor, Antigravity, and Codex
 
-The collector and drawings work in all these hosts. The `theoffice` skill is the short invocation (`/theoffice` or `$theoffice`); `office` also handles facts and chat views. The short skill ships in the portable plugin alone (from `integrations/skills/`): in Claude Code a skill of that name would be `/theoffice:theoffice` and take `/theoffice` from the pane's own command. Each integration uses the same live dashboard and renderers, with a native entry point where its host supports one. Claude's function-hooks pane remains its own adapter.
+The portable plugin gives Cursor, Antigravity and Codex the same local MCP tools. [Preview the dashboard in a narrow panel with sample activity](images/office-panel.png). Use the short `theoffice` skill to open the dashboard, or `office` for facts and chat views. Claude Code has its own `/theoffice` command and pane.
 
-| Host | Agent integration | Live view | Headcount |
-| --- | --- | --- | --- |
-| Claude Code | Existing Claude plugin and `/theoffice` command | Claude's native pane | Its status line |
-| Cursor | Native plugin, shared skills, and local MCP App | Office activity-bar/sidebar and editor tab; MCP App in agent chats | Status bar item (editor extension); `cursor-agent` status line |
-| Antigravity App | Native plugin, shared skills, and opt-in managed sidecar | Its own side pane beside chat (App 2.22+), opened from a pill in chat | `agy` status line |
-| Codex desktop / CLI | Portable plugin, repo marketplace, and local MCP App | A page in the sidebar and a tab in any thread; in-app browser fallback; text in the CLI | In the page |
-| VS Code, Windsurf | Editor extension | Office activity-bar/sidebar and editor tab | Status bar item |
+| Host | Where to open The Office | Quick headcount |
+| --- | --- | --- |
+| Claude Code | Native pane with `/theoffice` | Claude Code status line |
+| Cursor | MCP App in chat, or sidebar and editor tab with the [editor extension](#editor-pane-for-cursor-and-antigravity) | `office_status`, editor status bar or `cursor-agent` status line |
+| Antigravity App | Side panel beside chat or full page under Plugins | `office_status` or the `agy` status line |
+| Codex desktop | Thread tab, sidebar page or in-app browser | `office_status` |
+| Codex CLI and Antigravity CLI | Local browser link or text in the terminal | `office_status` |
+| VS Code, Windsurf | Sidebar or editor tab with the editor extension | Editor status bar |
 
-Build the portable plugin from this checkout:
+Build the portable plugin from the repository root with Node.js 24 or newer.
 
 ```bash
 npm run package:plugin
 ```
 
-This writes `dist/theoffice-plugin/`, containing the skill, scripts, and renderers. Keep that folder together. It excludes the Claude UI modules, marketing site, and development files.
+Keep `dist/theoffice-plugin/` together. It includes the shared skills, renderers, launcher and two configuration files, `mcp.json` and `mcp_config.json`, for hosts that discover the server in different ways. Both files point to the same launcher.
+
+The standard build runs with Node alone. On macOS, you can first run `npm run build:history-reader` to include [optional native helpers](../native/README.md) built for that Mac. This step requires Rust, Cargo and a static Zstandard library. The helpers can serve the dashboard, respond to MCP requests and read history.
+
+- **`open_office`** opens the interactive dashboard. Ask for “Show me last month in The Office” or call the tool with `{"view":"month","back":1}`. If the host cannot display the app, open the returned private link on the same computer. Each host maintains its own lightweight MCP connection. All connections share the same local dashboard. Closing a chat leaves it available for other clients.
+- **`office_status`** takes no arguments. Ask “How many agents need my input?” to get the current counts without opening a page or scanning history. The response includes totals and counts by agent type. Antigravity and Gemini share the `gemini` group. A desk asking you for input counts separately from one waiting on other agents. The response omits project names and session titles.
 
 For **Cursor**, copy the built folder's contents into `~/.cursor/plugins/local/theoffice/`, then reload Cursor. Use a real directory: Cursor skips external symlinks in that local plugin directory. Its native manifest uses `${CURSOR_PLUGIN_ROOT}` for the local MCP server; the portable `${PLUGIN_ROOT}` form is for other hosts. Ask for `/theoffice`, or use the editor extension's Office button. See [Cursor plugins](https://cursor.com/docs/plugins) and [Cursor MCP Apps](https://cursor.com/docs/mcp).
 
-For **Antigravity**, install the built folder, then start a new session:
+For **Antigravity**, install the default package and start a new session.
 
 ```bash
 agy plugin install ./dist/theoffice-plugin
-node "$HOME/.gemini/config/plugins/theoffice/integrations/antigravity/configure.mjs" enable
 ```
 
-The `.antigravity-plugin/plugin.json` manifest selects its native integration. The second command enables only The Office's managed sidecar and preserves other settings. Reopen Antigravity App to start it, then use `/theoffice`: its **The Office** pill opens the office in the App's own side pane, beside chat, as Google's plugins open theirs (App 2.22 and newer; an older App gets an **Open The Office** link for its browser beside chat). See [the integration's setup and disable instructions](../integrations/antigravity/README.md), [Antigravity plugins](https://antigravity.google/docs/plugins), and [managed sidecars](https://antigravity.google/docs/sidecars).
+Ask for `/theoffice` to open the side panel, or pick **The Office** under **Plugins** in the left sidebar for a full page. The plugin declares both views through [Antigravity MCP Apps](https://antigravity.google/docs/mcp-apps/). The CLI can show the text response and local link. The default package needs no sidecar settings.
 
-For **Codex**, add the built folder as a marketplace and install its plugin:
+**Switching from the 1.x sidecar.** Both packages use the same plugin name, so installing one replaces the other. If you used `configure.mjs enable` and want to undo that setting, run `node integrations/antigravity/configure.mjs restore` from the checkout before installing the default package. This restores the previous Office sidecar setting from its backup. Reopen Antigravity after switching packages.
+
+For an older Antigravity App that requires a managed sidecar, run `npm run package:sidecar`. This builds a separate package in `dist/theoffice-sidecar/`. Follow the [Antigravity setup instructions](../integrations/antigravity/README.md) for that version.
+
+For **Codex**, add the built folder as a local marketplace and install the plugin.
 
 ```bash
 codex plugin marketplace add ./dist/theoffice-plugin
 codex plugin add theoffice@makio64
 ```
 
-Then start a new chat and ask for `$theoffice` or `$office`. The local `open_office` tool provides the live MCP App, fullscreen by default. Codex desktop also lists **The Office** in its sidebar, as a page of its own, and offers it as a tab in any thread; a link such as `codex://plugins/theoffice@makio64/app/open_office?path=%2F%3Fview%3Dmonth` opens that page on a view. The skill uses Codex's in-app browser panel when that is the available UI surface. Codex desktop can also install from the local marketplace in its plugin browser. Codex's IDE extension does not currently load plugins; the editor extension remains available there. See [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins), [conversation panels](https://developers.openai.com/plugins/build/extensions), and [supported plugin surfaces](https://learn.chatgpt.com/docs/plugins).
+Start a new chat and ask for `$theoffice` or `$office`. The plugin registers a thread tab and a global page with Codex desktop, and requests fullscreen when supported. A link such as `codex://plugins/theoffice@makio64/app/open_office?path=%2F%3Fview%3Dmonth` selects the Month tab. If the app view is unavailable, use the local link in the in-app browser. See [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins) and [conversation panels](https://developers.openai.com/plugins/build/extensions).
 
 ### A status line in any CLI
 
@@ -233,7 +247,11 @@ Use the folder the plugin was installed to (for Antigravity, `~/.gemini/config/p
 npm run dashboard
 ```
 
-This opens the Claude desktop pane in a browser page: the same pixel-art console on top (the six tabs, Quiet and Zoom, the ◀ ▶ strip that pages through the past, the Timelapse's ranges and the Month's export row, drawn by the pane's own modules), the same card drawing under it, and the same keys. The server pushes a nudge to the page when your agents' files move (a hand going up shows within two seconds), and the page redraws only when the drawing changed; with no stream it falls back to asking every five seconds while visible. The Timelapse's Export opens the replay's player (scrubber, speed, GIF/video/SVG); Month exports its calendar, directory, whole picture, or statistics. The server listens only on `127.0.0.1` and its URL contains a random access token. Nothing is uploaded. Use **Stop server** to end the standalone server, or Ctrl+C in its foreground terminal.
+This opens the Claude desktop pane in a browser page: the same pixel-art console on top (the six tabs, Quiet and Zoom, the ◀ ▶ strip that pages through the past, the Timelapse's ranges and the Month's export row, drawn by the pane's own modules), the same card drawing under it, and the same keys. The server pushes a nudge to the page when your agents' files move (a hand going up shows within two seconds), and the page redraws only when the drawing changed; with no stream it falls back to asking every five seconds while visible. The Timelapse's Export opens the replay's player (scrubber, speed, GIF/video/SVG); Month exports its calendar, directory, whole picture, or statistics. The server listens only on `127.0.0.1` and its URL contains a random access token. Nothing is uploaded.
+
+The menu bar, browser, Codex and Antigravity share one local dashboard for your account. **Pause view** disconnects just that browser tab. Other views and menu bar alerts keep working. **Resume view** reconnects the tab. The Live floor responds to file changes while the current period charts can reuse up to 30 seconds of data.
+
+For a separate dashboard, specify an explicit port (`--port 0` chooses a free port). In that window, **Stop server** stops activity tracking in every tab and clears the dashboard’s cached drawings. **Restart server** brings the same view back and reconnects the other tabs. The local server keeps the restart button available for up to 30 minutes after you stop, or less if you set a shorter idle timeout. Once that window expires, open The Office again. Ctrl+C in the foreground terminal shuts it down immediately.
 
 In Claude Code in a terminal, `/theoffice` opens The Office this way instead of a pane (optionally on a tab: `/theoffice month`), as does **🏢 Open The Office** above the prompt; there is no text pane to fall back to. `/theoffice browser` opens it from the desktop app too.
 
@@ -243,7 +261,83 @@ An agent can launch it without holding a terminal open:
 node plugin/scripts/dashboard.mjs --open --detach --reuse
 ```
 
-`--reuse` keeps one server for the computer: a second launch opens the running one on the tab asked for instead of starting another, and a server started with it stops by itself 30 minutes after its last page closes (`--idle <minutes>` sets another wait, `0` never). Open a requested view directly with `--view month --back 1`, `--view timelapse --range yesterday`, `--view live --quiet`, or `--zoom`. Inside the page, keys **1–6** select views, **p/n/c** page through the past, **q** toggles Quiet labels, **z** Zoom, **y/w/m** pick the replay's range, **e** opens Export and **b** goes back. The last selection is remembered locally; explicit launch flags take precedence.
+Local launches share a server by default. The first launch sets its idle timeout. It shuts down after 30 minutes without a client unless you specify `--idle <minutes>` (`0` keeps it running). The menu bar counts as a client even with its window closed. The tablet Frame keeps its own listener. Open a requested view directly with `--view month --back 1`, `--view timelapse --range yesterday`, `--view live --quiet`, or `--zoom`. Inside the page, keys **1–6** select views, **p/n/c** page through the past, **q** toggles Quiet labels, **z** Zoom, **y/w/m** pick the replay's range, **e** opens Export and **b** goes back. The last selection is remembered locally; explicit launch flags take precedence.
+
+### At the shared desks
+
+The **Live** floor groups each project's desks around a continuous oak worktop. The view outside follows the local hour. When a helper joins, its parent tosses down an envelope. A completed step in a running workflow earns a green card, a marker pass and a round of hops at the whiteboard. Two agents on overlapping breaks slide their mugs together and send up a little heart of steam. The cat visits a working desk, draws the neighbors' eyes and curls up on the monitor.
+
+The dashboard plays current activity on first open, then remembers which interactions it has shown. Changing width, Zoom, Quiet or the decorations keeps that history. A busy screen gives the cat a reason to visit again. The dashboard and frame respect the system's reduced motion setting.
+
+**Office style** on the local Live dashboard remembers your choice. **Auto season** puts up Christmas lights from December 1 through 26 and brings out New Year's fireworks from December 27 through January 1, using local dates. The tree lights twinkle, the snowman waves and presents pile up under the tree in both styles. Look for them beside the desks or in the empty kitchen. When the office is full, they move to the lobby windows. A spare window gets a fireplace, a wreath and stockings. Pick **Classic**, **Christmas** or **New Year’s Eve** to override the calendar.
+
+### Your Agent Recap
+
+Open **Your Agent Recap** above the Live floor in the local dashboard. While your history is read, the cast carries the year into the building and its windows light up. The camera then climbs to the roof for the first card, and a lift takes you from floor to floor. The arrows at the top change calendar years. Swipe, use the left and right arrow keys, or press a numbered floor to turn cards. **Home** and **End** go to the first and last.
+
+Two cards ask you to guess first, and the credits keep your score. Three others drop in as a poster, which leaves by itself or when you tap it. Every picture answers a tap or a drag: throw a party on a project's floor, wind the longest prompt back up, play the months like a piano. The hand key and the space bar do the same without a pointer. **Stats & notes** gives the figures behind each card. **Save PNG** saves a 1200 × 1500 image on this device. Check for project names before sharing one.
+
+- **Agents and projects** rank by active agent time. Each agent's percentage uses the year's total agent time, including helpers. Two agents working for an hour together add two agent-hours.
+- **Your top genres** turns each kind of work into a kind of game: coding is a platformer, delegating a strategy game. The percentage is that work's share of all tool calls, and the score on the machine is its number of calls. Pick a genre to put its game on.
+- **Teams** are projects with at least two agent types or a helper. A shared day means multiple sessions worked on that project on the same local date. They may have worked at different times.
+- **The extended cut** measures the longest recorded user prompt in characters. It gives the date, agent and number of prompts measured. The recap omits prompt text. **The long solo** ranks main sessions by active time within the year, with idle gaps capped.
+- **Your busiest day** is the local date with the most agent time. Everyone who worked it is in the room: main sessions at the front desks, helpers in the rows behind. Slide over the hours to see who was in at each one. Agents working side by side add up, so a day can hold more than 24 hours. A room this size seats about 800, and a sign counts anyone who doesn't fit.
+- **The lights stayed on** has a window for every day of the year. A day with more agent time glows brighter, and your longest run of days is strung with lights. **Your office type** is one of twelve, picked by the strongest trait of the year, such as work after dark, long sessions, helpers or tests. The badge lists the three strongest with their figures.
+- **Rhythm and credits** cover monthly activity, streaks, busiest day and hour, sessions, helpers, edits and commits where available. The cards adapt to the records available on this computer.
+
+The pictures are the charts. A tower is as tall as its agent's share or its month's hours, a project's floor is lit as far as its hours reach, and a genre's bar shows its tool calls. Each is drawn to scale against the largest on its card. What the cast says beside them is worked out from the same totals.
+
+Opening the recap starts a local history scan. A large archive can show **Partial** while older files are counted, with a strip above the cards saying how many are left. You can keep turning cards. If the scan pauses, **Continue** resumes it. Partial exports are marked as such. A year with no activity finds the office closed for the night. If a read fails, the power goes out until you press **Retry**. With reduced motion on, every card opens as a still picture. The local cache keeps a separate index of numeric summaries with hashed keys for later reads. The read-only network frame cannot open the recap.
+
+### Find a conversation on the Live floor
+
+Expand **Conversations** above the floor in the local dashboard, MCP panel or macOS window. Each project lists its parent conversations. Expand or fold the helpers beside a parent to follow a single branch. The list uses the project's resolved folder, so two repositories with the same name stay separate. It also includes live conversations that don't fit on the floor.
+
+Projects and conversations that need your input come first. A raised hand on a folded row includes requests from its helpers. The list follows Codex parent threads and Antigravity's local helper records when both conversations are present. If a link is missing, an active Antigravity conversation keeps its own row. The list updates with the floor and makes no extra network requests.
+
+### Open a conversation from Live on macOS
+
+Click the character or label on a Codex or Antigravity App desk in the local dashboard, menu bar window or MCP panel. Tab and Return or Space work too, including in Quiet and Zoom. A hover hint identifies the destination. Tablet links, exported drawings, the Gemini CLI and Antigravity CLI or IDE sessions have no desktop actions.
+
+Codex opens the thread by ID. For Antigravity, keep the conversation visible in the sidebar. The Office brings the app forward and uses macOS Accessibility to select the sidebar link with that conversation ID. If prompted by the dashboard, allow the app running The Office under **System Settings → Privacy & Security → Accessibility**. If the project is collapsed, expand it and retry. The Office never selects a chat by title or types into it.
+
+The dashboard sends a random handle for each supported desk. Only the local server maps that handle to an app and conversation. It accepts a click through a same-origin request with the dashboard token. A network display cannot use these actions or subscribe to alerts.
+
+### macOS menu bar and desktop window
+
+Run `npm run tray` from this checkout with Node.js 24+ and the Xcode Command Line Tools. You can close the terminal after launch. The pixel robot shows the number of agents waiting for you, raises a hand while anyone needs input and waves briefly when the count changes. Choose **Show Conversations** in its menu to go straight to the expanded list. Hiding, minimizing or closing the window releases its page. The app leaves any running tablet server alone.
+
+Use `npm run tray -- --menu-only` to start the counter without loading the dashboard. Select **Notify When Agents Need Me** in that menu and allow macOS notifications. The Office quietly records existing hands, then sends one banner when a desk starts asking for input. It clears the banner when the hand comes down. A completed task, an error or an agent waiting on a helper stays quiet. Alerts depend on the agent recording the request in its local activity files. Click a banner to open its supported conversation or return to the grouped list.
+
+To keep the counter in your menu bar across logins, quit The Office and run `npm run tray -- --install-login`. This builds and locally signs a copy in `~/Applications`. Add `--enable-notifications` to request notification permission during setup. The login item starts just the counter. You can disable alerts from its menu or run `npm run tray -- --remove-login` to disable automatic startup.
+
+Alerts are off by default. The counter works without notification permission. Both use one local event stream and the existing file watcher while the window is hidden. Most Codex and Antigravity changes need only a short read from the changed transcript. The hidden tray never renders a dashboard or asks Git for history. See the [macOS viewer guide](../integrations/macos/README.md).
+
+### Tablets and second screens
+
+On the computer running the agents, run `npm run frame` to start a background server. Scan the QR code on a tablet connected to the same trusted Wi-Fi. Anyone who has the link and can reach the computer can see project names, session titles and activity. HTTP sends the token and drawing unencrypted. Keep the link and QR code private.
+
+- **iPad** — In Safari choose **Share → View More → Add to Home Screen**, enable **Open as Web App** if offered, then tap **Add**. See [Apple’s iPad instructions](https://support.apple.com/en-ca/guide/ipad/ipad8f1f7a29/ipados).
+- **Android tablet** — In Chrome choose **More → Install and create shortcut → Create shortcut**, then **Add**. See [Chrome’s shortcut instructions](https://support.google.com/chrome/answer/15085120?co=GENIE.Platform%3DAndroid&hl=en).
+
+The shortcut loads a live page from the computer, which must stay awake and reachable. A plain HTTP address on another device lacks the [secure origin required for standard PWA installation](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable#https_localhost_or_loopback_are_required).
+
+Tap for controls or swipe between Live, Today, Week, Month and What they did. The tablet animates the drawing locally. The computer sends a signal when activity changes and the page fetches an updated drawing. In Live, automatic drawing changes are spaced at least 30 seconds apart. The frame link excludes past pages, replay, exports and server controls.
+
+| From the repository root | Result |
+| --- | --- |
+| `npm run frame -- --view week --rotate 5` | Start on Week and cycle through views every five minutes |
+| `node plugin/scripts/dashboard.mjs --frame --status` | Check the server and show its current addresses |
+| `node plugin/scripts/dashboard.mjs --frame --stop` | Stop sharing and keep the link for next time |
+| `npm run frame -- --new-link` | Replace the link and invalidate existing shortcuts |
+
+### Arduino and e-paper
+
+Run `npm run canvas` for a local browser preview. Open the printed URL and reload it to refresh the image. For an M5Stack CoreInk on trusted Wi-Fi, stop the preview with Ctrl+C and run `npm run canvas -- --lan`. Keep this command running. The [CoreInk guide](../integrations/coreink/README.md) covers the Arduino sketch, Wi-Fi setup and how to replace the device link.
+
+The computer draws a 200 × 200 monochrome image of 5,000 bytes. The board receives agent types, states and counts only. It shows up to twelve desks and counts everyone. **ASK** means an agent needs your input. **WAIT** means it is waiting for helpers. The board checks again after one minute when the image changes, or five minutes when it stays the same. Brief changes can be missed. The device has its own unencrypted HTTP link, separate from the tablet and dashboard.
+
+![Sample CoreInk screen showing five busy desks, one asking for input, one waiting and three idle](images/coreink.png)
 
 ### Editor pane for Cursor and Antigravity
 
@@ -335,7 +429,8 @@ The plugin also ships a desktop **mod**, `plugin/hooks/register.tsx`, built on C
 - A press of a tab, of a range of the Timelapse or of a page of the past turns a page: a soft paper flip, always, and the pane's only sound. It was made with ElevenLabs ([sounds/README.md](../plugin/sounds/README.md)); on macOS it plays through Claude Code, and a terminal on Linux or Windows has no player.
 - In a terminal, which cannot draw an SVG, each tab is always the colored block-glyph office of the same view. The Live tab shows the live office alone, as the drawing does (this week's tower is the Week tab), and a list of desks under 60 columns.
 - Today and Month need facts of their own range, so the pane asks the collector for them only while that tab is on screen.
-- A tab whose facts are still being read shows a waiting room: Clawd reading at the archive desk, the calendar's days lighting up one by one, and under it what is read and how far it is (`Step 1 of 3, Claude's sessions: 8.2 GB of 21.1 GB · 0:42` with a bar), written by the collector as it goes. The first month on a machine reads every session of the last 30 days once: here 22 GB, about 45 s; after that the Month tab opens in about a second.
+- **Month** opens on the calendar for last month and this month so far. The pane can show the week's counts immediately. With an empty cache, the collector reads a few short sessions while it looks for the rest. The pane checks for the first counts after 150 ms, then every half second. Days fill in as the collector reads sessions, and commits appear as Git reports back. A dash means the count is pending. The full report replaces these partial totals when the scan finishes. Exports use the completed report.
+- The collector reads large batches of uncached sessions in parallel on machines with enough cores. It saves summaries locally for later visits. Reopening the pane can reuse a completed Month report from the last 30 seconds on the same calendar day. An older report from today can supply the first counts while the scan starts.
 - **Today**, **Week**, **Month** and **What they did** page through the past, with no end to it, from one strip under the tabs: Today by days, Week and What they did by Monday-to-Sunday weeks (they share their page), Month by calendar months, so January 2026 is a page of its own. The Month as it runs now is last month and this one so far, so a month that just began still shows the whole one before it rather than a page of empty squares. In the desktop app the strip is pixel art: **◀** an older page, **▶** a newer one, an amber LED that names the page, a row of windows (the days of its week, the weeks of its month, the months of its year: click one to go there, the page on screen lit, the ones to come shuttered), **«** and **»** at its ends to leap a week of days, four weeks or a year of months, and **Now** back to the range as it runs now. Each click turns a page, however quick; the keys stay where they are from page to page, and as the pane narrows the windows go first, then the leaps. In a terminal, VS Code and on mobile the strip is three buttons around the page's name: **◀** (`p`), **▶** (`n`) and **Now** (`c`), the same hotkeys as in the desktop app. A page is read when you turn to it, one at a time, the newest press winning; while it is read the drawing on screen stays and the LED blinks, and a month far back can take a while the first time. Its days are over, so it is never read again by itself: the last few you read are drawn at once when you come back to them, and a page any session read in the last hour is taken as it is. A new session opens on now.
 - A page from before your transcripts still says what was done. Claude Code deletes a session's transcript 30 days after it was last written (`cleanupPeriodDays` in `~/.claude/settings.json`, or in its managed settings, which win; sessions started in the desktop app are kept at any age, unless `desktopSessionCleanupPeriodDays` or the managed settings say how long). What the office read of a session before Claude Code's cleanup deleted it stays in its cache and counts on its pages as it did, with its agent-time, subagents, workflow runs and account: a session whose transcript went once it was older than Claude Code keeps the transcripts of where it ran, whatever the settings say later. A session deleted in the desktop app or by hand, younger than that or one the office never learnt the source of, goes for good, and so does a project folder removed by hand, but for what in it had aged as the cleanup takes it; while a settings file does not read, nothing is decided. A month the office never read has no agent-time to show: it counts the sessions Claude Code's former index (`sessions-index.json`, written until early 2026) still names, with no agent-time, and the commits written in it in every repo Claude Code was opened in (the projects of `~/.claude.json`); its calendar tints the days that had sessions or commits but no agent-time.
 - The **Month** tab's strip ends in **⤓ Export** (`e`), past Now. It opens a row under the strip that asks what to export: **Calendar** (`a`, the wall calendar), **Directory** (`d`, the building directory), **Whole month** (`m`) or **Stats** (`s`); then how: **PNG** (`i`), **SVG** (`s`), **GIF** (`g`) or **Video** (`v`), or for the stats **Page** (`h`), **CSV** (`t`) or **JSON** (`j`), with **‹ Back** (`b`) to pick again and Export again to close it. It saves the page on screen, a month of the past or the last 30 days, from the very facts the tab draws, in the cache folder (`month --export`, above): a page opens in your browser (which makes a PNG, a GIF or a video and saves it to its downloads), any other file shows in its folder, and a toast says where it went; the file stays named under the strip while you stay on that page. One export at a time: while one runs the key blinks. In the desktop app the row is a deck of the same console, an amber LED asking the question; in a terminal, VS Code and on mobile the key and the row are buttons.
@@ -388,11 +483,17 @@ If you use [novibenolife](https://novibenolife.com), the office asks it for the 
 
 ## Privacy
 
-- **Read-only on your sessions.** The plugin never touches your sessions, transcripts or settings, Claude's or any other agent's. It reads only the session folders listed in [How it works](#how-it-works), and never a credential file (`auth.json`, OAuth tokens, `.key` files) or a database. Its only writes are its cache, and the `--pixel` drawings and the timelapse and month exports (`--export`, the pane's Export buttons) in that cache's `pixel/` folder: in `$THEOFFICE_CACHE_DIR` if you set it, else in the plugin data folder Claude Code gives it (`$CLAUDE_PLUGIN_DATA`, under `~/.claude/plugins/data/`), else in `~/.cache/theoffice/`. The cache holds titles, edited file paths and commit subjects, and the drawings show project names and titles, so its files are owner-only.
-- **Stays on your machine.** Nothing is sent anywhere. `--html` writes a file only when you ask for one: a new `.html` file, or one of its own earlier pages. The timelapse page and the month's export pages load nothing from the network (their own rules forbid it), and their PNG, GIF, video and SVG are made in your browser and saved where you say.
-- **What gets shown.** Session titles, project names, tool names and counts. Titles pass through secret redaction first. Prompt text, file contents and account ids are never shown.
+- **Read-only on your sessions.** The collector leaves your agents’ sessions, transcripts and settings unchanged. It reads the session files listed in [How it works](#how-it-works) and skips agent databases and credential files such as `auth.json`, OAuth tokens and `.key` files.
+- **Local cache.** The Office keeps private activity summaries, which can include titles, edited file paths and commit subjects, even after transcripts are removed. The dashboard can index these summaries in its own SQLite file, `history-v1.sqlite`. Drawings and exports from `--pixel` and `--export` go in the cache’s `pixel/` folder. The collector uses `$THEOFFICE_CACHE_DIR` if set, then `$CLAUDE_PLUGIN_DATA` if supplied by Claude Code, otherwise `~/.cache/theoffice/`. The shared dashboard and Frame keep their connection details in `~/.cache/theoffice/` unless you set `$THEOFFICE_CACHE_DIR`.
+- **Local by default.** The dashboard binds to loopback. The MCP host receives the local link and selected view from `open_office`, or aggregate counts from `office_status`. Chat exports share the requested content with your host. Only enable [Frame or Canvas sharing](#tablets-and-second-screens) on a trusted network. Each uses its own link and sends data over unencrypted HTTP. [Update checks](#checking-for-updates) are opt-in.
+- **Exports.** When you request an HTML export, `--html` creates a new file or updates one of its own earlier pages. The timelapse page and the month's export pages load nothing from the network (their own rules forbid it), and their PNG, GIF, video and SVG are made in your browser and saved where you say.
+- **What gets shown.** The Office measures prompts without displaying their text. Pictures and exports can include session titles, project names, tool labels and commit subjects. The Office filters common secrets from titles. Review the result before sharing.
 
 ## Development
+
+Run `npm ci` to install the locked development dependencies. Use `npm run build:release` to build both websites, two editor extensions and three portable plugin ZIPs. This command leaves the website in `dist/site/` and writes the five download filenames and SHA-256 checksums to `dist/releases.json`. The release ZIPs always use JavaScript so a local Mac build cannot put machine-specific executables in them.
+
+The [2.0.0 release notes](releases/2.0.0.md) cover upgrading from 1.x. GitHub Pages sets the update feed to the latest published release. A local build previews the checkout version.
 
 ```bash
 npm test

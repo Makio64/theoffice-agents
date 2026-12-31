@@ -26,7 +26,54 @@ function until(promise, signal) {
 export function createProgressivePictures({ images, layouts, createRenderer, onCommit = () => {}, baseURL = document.baseURI, initialPicture }) {
   const records = new Map(NAMES.filter(name => images[name]).map(name => [name, {
     name, element: images[name], readyKey: undefined, ownedURL: undefined,
+    host: undefined, canvas: undefined, visible: true,
   }]));
+  const canCanvas = (() => {
+    try {
+      if (typeof DOMParser !== 'function' || typeof Path2D !== 'function' || typeof document === 'undefined') return false;
+      if (typeof location !== 'undefined' && (location.hash === '#svg' || new URLSearchParams(location.search).get('renderer') === 'svg')) return false;
+      const probe = document.createElement?.('canvas');
+      return Boolean(probe?.getContext?.('2d'));
+    } catch { return false; }
+  })();
+  let canvasKitPromise;
+  const loadCanvasKit = () => {
+    if (!canCanvas) return Promise.resolve(null);
+    canvasKitPromise ??= Promise.all([
+      import('./lib/svg-beat.mjs'),
+      import('./lib/svg-canvas.mjs'),
+      import('./lib/live-moments.mjs'),
+    ]).then(([beat, cv, lm]) => (
+      typeof beat.onBeat === 'function' && typeof cv.createCanvasRenderer === 'function' && typeof lm.momentSchedule === 'function'
+        ? { onBeat: beat.onBeat, createCanvasRenderer: cv.createCanvasRenderer, schedule: lm.momentSchedule() }
+        : null
+    )).catch(() => null);
+    return canvasKitPromise;
+  };
+  let canvasObserver;
+  if (canCanvas && typeof IntersectionObserver === 'function') {
+    canvasObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const record = [...records.values()].find(r => r.element === entry.target);
+        if (!record) continue;
+        record.visible = entry.isIntersecting;
+        if (!record.canvas) continue;
+        if (record.visible && !document.hidden) record.canvas.resume();
+        else record.canvas.pause();
+      }
+    }, { rootMargin: '80px 0px' });
+    for (const record of records.values()) canvasObserver.observe(record.element);
+  }
+  const onCanvasVis = () => {
+    for (const record of records.values()) {
+      if (!record.canvas) continue;
+      if (!document.hidden && record.visible) record.canvas.resume();
+      else record.canvas.pause();
+    }
+  };
+  if (canCanvas && typeof document?.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onCanvasVis);
+  }
   const parents = new Map([...records.values()].map(({ element }) => [element.parentElement, {
     pending: element.parentElement?.classList.contains('is-pending'),
     picture: element.parentElement?.classList.contains('has-picture'),
@@ -125,15 +172,59 @@ export function createProgressivePictures({ images, layouts, createRenderer, onC
     return decode(objectURL, request, true);
   }
 
+  async function mountCanvasFor(record, blob, request) {
+    const kit = await loadCanvasKit();
+    if (!kit || destroyed || request.generation !== generation || request.signal.aborted) return false;
+    const raw = await until(blob.text(), request.signal);
+    if (destroyed || request.generation !== generation || request.signal.aborted) return false;
+    const svgText = request.options.animate ? kit.onBeat(raw, `sb-${record.name}-`, 440_000) : raw;
+    if (!record.host) {
+      const parent = record.element.parentElement;
+      if (!parent || typeof document.createElement !== 'function') return false;
+      const host = document.createElement('div');
+      host.className = 'floor-canvas-host';
+      host.setAttribute('role', 'img');
+      if (record.element.alt) host.setAttribute('aria-label', record.element.alt);
+      parent.appendChild(host);
+      record.host = host;
+    }
+    record.canvas ??= kit.createCanvasRenderer(kit.schedule);
+    const paused = !record.visible || (typeof document !== 'undefined' && document.hidden) || !request.options.animate;
+    if (!record.canvas.mount(record.host, svgText, { paused })) return false;
+    if (record.name === 'front' && record.element.dataset) record.element.dataset.svgText = raw;
+    if (record.element.style) record.element.style.visibility = 'hidden';
+    record.element.removeAttribute?.('src');
+    if (record.ownedURL) { release(record.ownedURL); record.ownedURL = undefined; }
+    return true;
+  }
+
   async function sourceFor(name, request) {
+    const wantCanvas = canCanvas;
     if (request.options.sky === 'night' && PREBUILT.has(name)) {
       try {
         const { width, animate } = request.options;
-        return await fetchPicture(new URL(assetPath(`img/initial-${name}-${width}${animate ? '' : '-still'}.svg`), baseURL).href, request);
+        const url = new URL(assetPath(`img/initial-${name}-${width}${animate ? '' : '-still'}.svg`), baseURL).href;
+        if (wantCanvas) {
+          const blob = url === initialURL ? await until(initialPicture.promise, request.signal) : await (async () => {
+            const response = await until(fetch(url, { signal: request.signal, priority: request.priority }), request.signal);
+            if (!response.ok) throw new Error(`Picture unavailable (${response.status}): ${url}`);
+            return until(response.blob(), request.signal);
+          })();
+          return { blob, owned: false };
+        }
+        return await fetchPicture(url, request);
       } catch (error) { if (request.signal.aborted) throw error; }
     }
-    try { return await runtimePicture(name, request); }
-    catch (error) { if (request.signal.aborted) throw error; }
+    try {
+      if (wantCanvas) {
+        const view = FLOORS.has(name) ? name : 'week';
+        const result = await render(view, request);
+        const source = FLOORS.has(name) ? result.drawings?.[name] : result.street?.[name];
+        if (!source) throw new Error(`The responsive ${name} picture is unavailable`);
+        return { blob: new Blob([source], { type: 'image/svg+xml' }), owned: false };
+      }
+      return await runtimePicture(name, request);
+    } catch (error) { if (request.signal.aborted) throw error; }
     // The older, wide drawing remains usable if a native asset or worker fails.
     // Its intrinsic dimensions never replace the reserved responsive geometry.
     return fetchPicture(new URL(assetPath(`img/${name}-${request.options.sky}.svg`), baseURL).href, request);
@@ -149,14 +240,31 @@ export function createProgressivePictures({ images, layouts, createRenderer, onC
         if (picture.owned) release(picture.url);
         throw request.signal.reason ?? aborted('Picture options changed');
       }
-      const previous = record.ownedURL;
-      record.element.src = picture.url;
-      record.ownedURL = picture.owned ? picture.url : undefined;
-      // Readiness follows the actual mounted image. Clearing its old key also
-      // prevents A→B→A from mistaking B's pending swap for the earlier A image.
-      record.readyKey = undefined;
-      try { await until(record.element.decode(), request.signal); }
-      finally { if (previous) release(previous); }
+      if (picture.blob) {
+        const mounted = await mountCanvasFor(record, picture.blob, request);
+        if (!mounted) {
+          const objectURL = URL.createObjectURL(picture.blob);
+          ownedURLs.add(objectURL);
+          const decoded = await decode(objectURL, request, true);
+          const previous = record.ownedURL;
+          if (record.element.style) record.element.style.visibility = '';
+          record.element.src = decoded.url;
+          record.ownedURL = decoded.owned ? decoded.url : undefined;
+          record.readyKey = undefined;
+          try { await until(record.element.decode(), request.signal); }
+          finally { if (previous) release(previous); }
+        }
+      } else {
+        const previous = record.ownedURL;
+        if (record.element.style) record.element.style.visibility = '';
+        record.element.src = picture.url;
+        record.ownedURL = picture.owned ? picture.url : undefined;
+        // Readiness follows the actual mounted image. Clearing its old key also
+        // prevents A→B→A from mistaking B's pending swap for the earlier A image.
+        record.readyKey = undefined;
+        try { await until(record.element.decode(), request.signal); }
+        finally { if (previous) release(previous); }
+      }
       if (destroyed || request.generation !== generation || request.signal.aborted) {
         throw request.signal.reason ?? aborted('Picture options changed');
       }
@@ -213,6 +321,14 @@ export function createProgressivePictures({ images, layouts, createRenderer, onC
       if (destroyed) return;
       destroyed = true;
       cancellation.abort(aborted('Picture loading disposed'));
+      canvasObserver?.disconnect();
+      if (canCanvas && typeof document?.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onCanvasVis);
+      }
+      for (const record of records.values()) {
+        record.canvas?.clear?.();
+        record.host?.remove?.();
+      }
       renderer?.dispose?.();
       for (const url of [...ownedURLs]) release(url);
       for (const [parent, state] of parents) {

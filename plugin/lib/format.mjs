@@ -112,11 +112,15 @@ export function safeText(s) {
 }
 
 const SECRET_RES = [
-  [/\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}/g, 'sk-…'],
+  [/\bsk-(?:ant-|live_|test_)?[A-Za-z0-9_-]{16,}/g, 'sk-…'],
+  [/\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/g, 'sk_live_…'],
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, 'gh_…'],
   [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, 'github_pat_…'],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, 'glpat-…'],
+  [/\b(?:hf|npm)_[A-Za-z0-9]{20,}/g, 'tok_…'],
+  [/\bpypi-[A-Za-z0-9_-]{20,}/g, 'pypi-…'],
   [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, 'xox-…'],
-  [/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA…'],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, 'AKIA…'],
   [/\bAIza[0-9A-Za-z_-]{30,}/g, 'AIza…'],
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g, '[jwt]'],
   [/(:\/\/)[^\s/@:]+:[^\s/@]+@/g, '$1[redacted]@'],

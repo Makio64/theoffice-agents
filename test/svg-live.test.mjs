@@ -4,7 +4,7 @@
 // they did fills the basement (B1), and all of it stays inside the size budget.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderSvg } from '../plugin/lib/svg.mjs'
+import { onBeat, renderSvg } from '../plugin/lib/svg.mjs'
 import { BAR_SPAN, DECK, deskAccessories, deskTime } from '../plugin/lib/svg-live.mjs'
 import { CLASS_COLOR, HEAD, K, MAX_SVG, PLATE_FONT, ROLE, SKY, SPRITES, SPRITE_CLASHES, esc, litPlate, textW } from '../plugin/lib/svg-kit.mjs'
 import { DEPARTMENTS, departmentRows, deskClass, pct } from '../plugin/lib/model.mjs'
@@ -109,6 +109,39 @@ const cardsOf = (svg) => [...svg.matchAll(/<g><path fill-opacity="0" d="M([\d.]+
 const withoutCards = (svg) => svg.replace(/<style>\.[\w-]+hc [^<]*<\/style><g class="[\w-]+hc">(?:<g><path[^>]*\/><g display="none">(?:(?!<\/g>).)*<\/g><\/g>)*<\/g>/, '')
 
 // ---------------------------------------------------------------- tests
+
+test('local conversation buttons follow the desk through Quiet, Zoom and breaks, including after onBeat', () => {
+  const f = emptyFacts()
+  const target = Symbol('conversation')
+  const desk = (id, state, agent, host) => ({
+    id, title: `Desk "${id}" <&>`, project: 'project', state, agent, idle_reason: state === 'idle' ? 'break' : null,
+    [target]: { key: id.repeat(22), agent: host, id: 'hidden-session-identifier' },
+  })
+  f.live.desks = [desk('a', 'working', 'codex', 'codex'), desk('b', 'asking', 'gemini', 'antigravity'), desk('c', 'idle', 'codex', 'codex'), desk('d', 'working', 'gemini', 'gemini')]
+  f.live.desks[0].interns = [{ type: 'Explore', description: 'Review modules' }]
+  const conversation = d => d[target]
+  for (const quiet of [false, true]) {
+    const options = { width: quiet ? 340 : 920, scale: quiet ? 2.5 : 2, view: 'all', liveClock: true, quiet, card: true }
+    const plain = renderSvg(f, options)
+    assert.doesNotMatch(plain, /data-conversation/)
+    const svg = renderSvg(f, { ...options, conversation })
+    assert.ok(svg.length <= MAX_SVG)
+    const drawing = onBeat(svg)
+    assert.match(drawing, /^<svg [^>]+role="group"/)
+    const buttons = [...drawing.matchAll(/data-conversation="([\w-]+)" tabindex="0" role="button" aria-label="([^"]+)"/g)]
+    assert.equal(buttons.length, 3)
+    for (const [letter, host] of [['a', 'Codex'], ['b', 'Antigravity'], ['c', 'Codex']]) {
+      const label = buttons.find(b => b[1] === letter.repeat(22))?.[2]
+      assert.equal(label, `Open in ${host} · ${esc(`Desk "${letter}" <&>`)}`)
+    }
+    if (quiet) assert.match(drawing, /<text [^>]*>Open in Codex<\/text>/)
+    else assert.match(drawing, /<title>Open in Codex [^<]*Review modules<\/title>/)
+    assert.match(drawing, /<title>Open in Antigravity · project/)
+    assert.doesNotMatch(drawing, /hidden-session-identifier|codex:\/\/|antigravity:\/\//)
+    assert.equal(renderSvg(f, { ...options, conversation: () => ({ key: 'bad" onclick="oops', agent: 'codex' }) }), plain)
+  }
+  assert.doesNotMatch(renderSvg(f, { view: 'week', conversation }), /data-conversation/)
+})
 
 describe('live floor plan', () => {
   test('the brick shell runs unbroken from the parapet down to the street: no floor slab or label band crosses it', () => {
@@ -951,10 +984,10 @@ describe('the building\'s bar, the sign and a raised hand', () => {
     const svg = renderSvg(SAMPLE, { view: 'live', width: 960 })
     assert.equal([...svg.matchAll(/<use href="#to-bq" x="30" y="-7"\/>/g)].length, 1, 'over the one raised hand')
     assert.match(svg, /<g id="to-bq"><g>(?:<path [^>]*\/>)+<animateTransform [^>]*values="0 0;0 -2;0 -2;0 0;0 0"/)
-    // every row of desks has 8 of wall over it besides the row: the top band's desks HEAD + 8 under its top
+    // every row of desks has 18 of wall over it besides the row: the top band's desks HEAD + 18 under its top
     const still = renderSvg(SAMPLE, { view: 'live', width: 960, animate: false })
     const top = floorNumbers(still).at(-1)[1] - 2 - 6.5
-    assert.equal(Math.min(...desksAt(still).map((d) => d.y)) - top, HEAD + 8)
+    assert.equal(Math.min(...desksAt(still).map((d) => d.y)) - top, HEAD + 18)
   })
 
   test('a desk at work tells its time to ten minutes on a live drawing, never more than it has been at it; exactly off it', () => {

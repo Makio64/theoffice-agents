@@ -67,7 +67,7 @@ function scheduleSave() {
 }
 async function save() {
   clearTimeout(S.saveTimer)
-  const res = await fetch(`/api/board/${S.key}`, { method: 'POST', body: JSON.stringify(S.edit) })
+  const res = await fetch(`/api/board/${S.key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.edit) })
   S.isSaved = res.ok
   status(res.ok ? `Saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Save failed', res.ok)
 }
@@ -205,7 +205,7 @@ async function exportVideo() {
   if (S.export?.state === 'running') return
   setPlaying(false)
   await save()
-  const res = await fetch(`/api/export/${S.key}`, { method: 'POST' })
+  const res = await fetch(`/api/export/${S.key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
   const r = await res.json()
   if (!res.ok) return toast(r.error)
   S.export = r.job
@@ -234,7 +234,7 @@ function showExport() {
   b.style.setProperty('--p', `${pct}%`)
   const done = j?.state === 'done' ? j : S.lastVideo
   $('#exported').innerHTML = j?.state === 'error' ? `<span class="err" title="${esc(j.error)}">export failed: ${esc(j.error)}</span>`
-    : done && !running ? `<a href="${done.file}" target="_blank" title="${esc(done.path)}">▶ ${esc(done.path.split('/').at(-1))}</a>` : ''
+    : done && !running ? `<a href="${esc(done.file)}" target="_blank" rel="noopener noreferrer" title="${esc(done.path)}">▶ ${esc(String(done.path ?? '').split('/').at(-1))}</a>` : ''
 }
 async function exportState() {
   const key = S.key
@@ -477,18 +477,18 @@ function inspect() {
       <button class="ed-wide" data-act="addKey">◆ Keyframe at the playhead</button>`
     : '<div class="ed-hint">A layout shot (crops, a terminal, type): no camera to move. Time it on the timeline.</div>'
   const caps = c.captions.map((q, ci) => q.clock ? '' : `<div class="ed-caprow"><textarea data-cap="${ci}" data-cf="text">${esc(q.text)}</textarea><button data-capdel="${ci}" title="Delete">✕</button>
-      <div class="ed-capnums">y <input type="number" step="10" data-cap="${ci}" data-cf="y" value="${q.y}"> size <input type="number" step="2" data-cap="${ci}" data-cf="size" value="${q.size ?? (q.band ? 74 : 56)}"></div></div>`).join('')
+      <div class="ed-capnums">y <input type="number" step="10" data-cap="${ci}" data-cf="y" value="${Number(q.y) || 0}"> size <input type="number" step="2" data-cap="${ci}" data-cf="size" value="${Number(q.size ?? (q.band ? 74 : 56)) || 56}"></div></div>`).join('')
   $('#inspector').innerHTML = `
     <div class="ed-sec"><h3>Clip ${i + 1}<span>${esc(p.label)}</span></h3>
       <div class="ed-row"><label>Starts at</label><span>${tc(st[i])}</span></div>
-      <div class="ed-row"><label>Duration</label><input type="number" step="0.05" min="0.034" data-f="dur" value="${c.dur}"><span class="ed-unit">s</span></div>
-      <div class="ed-row"><label>Drawing clock</label><input type="number" step="0.05" min="0" data-f="sceneStart" value="${c.sceneStart}"><span class="ed-unit">s at start</span></div>
-      <div class="ed-row"><label>Its speed</label><input type="number" step="0.1" min="0" data-f="rate" value="${c.rate}"><span class="ed-unit">× (0 holds a still)</span></div>
+      <div class="ed-row"><label>Duration</label><input type="number" step="0.05" min="0.034" data-f="dur" value="${Number(c.dur) || 1}"><span class="ed-unit">s</span></div>
+      <div class="ed-row"><label>Drawing clock</label><input type="number" step="0.05" min="0" data-f="sceneStart" value="${Number(c.sceneStart) || 0}"><span class="ed-unit">s at start</span></div>
+      <div class="ed-row"><label>Its speed</label><input type="number" step="0.1" min="0" data-f="rate" value="${Number(c.rate) || 0}"><span class="ed-unit">× (0 holds a still)</span></div>
     </div>
     <div class="ed-sec"><h3>Transitions</h3>
       <div class="ed-row"><label>In</label><select data-cut="in">${CUTS.map((k) => `<option${k === (c.fx?.in ?? 'none') ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
       <div class="ed-row"><label>Out</label><select data-cut="out">${CUTS.map((k) => `<option${k === (c.fx?.out ?? 'none') ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
-      <div class="ed-row"><label>Length</label><input type="number" step="0.05" min="0.05" data-cut="dur" value="${c.fx?.dur ?? 0.2}"><span class="ed-unit">s each</span></div>
+      <div class="ed-row"><label>Length</label><input type="number" step="0.05" min="0.05" data-cut="dur" value="${Number(c.fx?.dur ?? 0.2) || 0.2}"><span class="ed-unit">s each</span></div>
       <div class="ed-hint">Pixel cuts through the sky: blocks, iris, dither, blinds.</div></div>
     <div class="ed-sec"><h3>Camera</h3>${cam}</div>
     <div class="ed-sec"><h3>Text</h3>${caps || '<div class="ed-hint">No text on this clip.</div>'}<button class="ed-wide" data-act="addCap">+ Text</button>

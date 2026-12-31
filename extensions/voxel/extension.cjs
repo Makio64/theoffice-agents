@@ -4,6 +4,18 @@ const { launchDashboard, escapeHtml, paneHtml } = require('./server.cjs')
 let panel
 let processHandle
 
+function page(body) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head><body style="font:14px system-ui;color:#334337;background:#f4f3ed">${body}</body></html>`
+}
+function trustedNodePath(config) {
+  if (typeof config?.inspect === 'function') {
+    const info = config.inspect('nodePath')
+    const val = info?.globalRemoteValue ?? info?.globalLocalValue ?? info?.globalValue ?? info?.defaultValue
+    if (typeof val === 'string' && val.trim()) return val
+  }
+  return config.get('nodePath', 'node')
+}
+
 function activate(context) {
   const vscode = require('vscode')
   context.subscriptions.push(vscode.commands.registerCommand('theofficeVoxel.open', async () => {
@@ -12,7 +24,7 @@ function activate(context) {
       enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [],
     })
     panel = current
-    current.webview.html = '<!doctype html><body style="font:14px system-ui;color:#334337;background:#f4f3ed">Opening your voxel office…</body>'
+    current.webview.html = page('Opening your voxel office…')
     const packed = path.join(context.extensionPath, 'runtime')
     const root = fs.existsSync(path.join(packed, 'scripts', 'voxel.mjs')) ? packed : path.resolve(context.extensionPath, '../../plugin')
     let handle
@@ -23,9 +35,9 @@ function activate(context) {
     }, null, context.subscriptions)
     try {
       handle = launchDashboard({
-        nodePath: vscode.workspace.getConfiguration('theofficeVoxel').get('nodePath', 'node'),
+        nodePath: trustedNodePath(vscode.workspace.getConfiguration('theofficeVoxel')),
         script: path.join(root, 'scripts', 'voxel.mjs'), root,
-        onExit: () => { if (panel === current) current.webview.html = '<!doctype html><body>The voxel office stopped. Close and reopen this pane to restart it.</body>' },
+        onExit: () => { if (panel === current) current.webview.html = page('The voxel office stopped. Close and reopen this pane to restart it.') },
       })
       processHandle = handle
       const url = await handle.ready
@@ -33,7 +45,7 @@ function activate(context) {
     } catch (error) {
       handle?.dispose()
       if (panel === current) {
-        current.webview.html = `<!doctype html><body style="font:14px system-ui"><h2>The voxel office could not open</h2><p>${escapeHtml(error.message)}</p></body>`
+        current.webview.html = page(`<h2>The voxel office could not open</h2><p>${escapeHtml(error.message)}</p>`)
         void vscode.window.showErrorMessage(error.message)
       }
     }

@@ -8,6 +8,7 @@ const ROOT = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const DEFAULT_OUTPUT = path.join(ROOT, 'dist/theoffice-plugin')
 const MARKER = '.theoffice-package'
 const OWNERSHIP = 'theoffice-portable-plugin/1\n'
+const SIDECAR_OWNERSHIP = 'theoffice-antigravity-sidecar/1\n'
 // The skills only the other hosts load, laid beside skills/ in the bundle. Claude Code makes every folder of the
 // plugin's own skills/ a command /theoffice:<folder>, and a `theoffice` one takes /theoffice from the desktop pane's
 // command (hooks/register.tsx): the short `theoffice` skill lives here instead.
@@ -19,7 +20,7 @@ function inside(parent, child) {
 }
 
 function checkLocation(output) {
-  if (inside(output, ROOT) || ['plugin', 'scripts', 'integrations', '.agents', '.antigravity-plugin', '.cursor-plugin', '.claude-plugin', '.git'].some((dir) => inside(path.join(ROOT, dir), output))) {
+  if (inside(output, ROOT) || ['plugin', 'scripts', 'integrations', 'native', '.agents', '.antigravity-plugin', '.cursor-plugin', '.claude-plugin', '.git'].some((dir) => inside(path.join(ROOT, dir), output))) {
     throw new Error('Choose an output directory outside the source files')
   }
 }
@@ -29,11 +30,14 @@ function ownedOutput(output) {
   try { stat = fs.lstatSync(output) } catch (error) { if (error.code === 'ENOENT') return false;throw error }
   if (stat.isDirectory() && !stat.isSymbolicLink()) {
     try {
-      const marker = fs.lstatSync(path.join(output, MARKER))
-      const manifest = fs.lstatSync(path.join(output, 'plugin.json'))
-      if (marker.isFile() && manifest.isFile() &&
-          fs.readFileSync(path.join(output, MARKER), 'utf8') === OWNERSHIP &&
-          JSON.parse(fs.readFileSync(path.join(output, 'plugin.json'), 'utf8')).name === 'theoffice') return true
+      const marker = path.join(output, MARKER)
+      if (fs.lstatSync(marker).isFile()) {
+        const owner = fs.readFileSync(marker, 'utf8')
+        const dir = owner === SIDECAR_OWNERSHIP ? path.join(output, '.antigravity-plugin') : output
+        const manifest = path.join(dir, 'plugin.json')
+        if ((owner === OWNERSHIP || owner === SIDECAR_OWNERSHIP) && fs.lstatSync(dir).isDirectory() &&
+            fs.lstatSync(manifest).isFile() && JSON.parse(fs.readFileSync(manifest, 'utf8')).name === 'theoffice') return true
+      }
     } catch {}
   }
   throw new Error(`Refusing to replace an unrelated output: ${output}`)
@@ -44,6 +48,36 @@ function copyFile(source, target) {
   fs.mkdirSync(path.dirname(target), { recursive: true })
   fs.copyFileSync(source, target)
 }
+
+// Shared by the portable bundles and the login app. Only ship locally built
+// allowlisted executables and their licenses. Without builds, JS stands alone.
+const NATIVE_BINARIES = ['office-history', 'office-mcp', 'office-daemon']
+export function copyHistoryReader(stage, root = ROOT) {
+  const binSrcDir = path.join(root, 'plugin/bin')
+  const binDirStat = fs.lstatSync(binSrcDir, { throwIfNoEntry: false })
+  if (binDirStat && !binDirStat.isDirectory()) {
+    throw new Error(`Package source contains a symbolic link: ${binSrcDir}`)
+  }
+  const present = NATIVE_BINARIES
+    .map((name) => path.join(binSrcDir, name))
+    .filter((file) => fs.lstatSync(file, { throwIfNoEntry: false }))
+  if (!present.length) return
+  const sources = [...present]
+  if (present.some((file) => path.basename(file) === 'office-history')) {
+    sources.push(path.join(root, 'native/history-reader/ZSTD-LICENSE.txt'))
+  }
+  const bin = path.join(stage, 'bin')
+  // The build stage is private and new. Never reuse an existing bin directory.
+  fs.mkdirSync(bin)
+  fs.chmodSync(bin, 0o755)
+  for (const source of sources) {
+    if (fs.realpathSync(source) !== source) throw new Error(`Package source contains a symbolic link: ${source}`)
+    const target = path.join(bin, path.basename(source))
+    copyFile(source, target)
+    fs.chmodSync(target, source.endsWith('.txt') ? 0o644 : 0o755)
+  }
+}
+export const copyNativeBinaries = copyHistoryReader
 
 function copyTree(source, target, library = false) {
   if (!fs.lstatSync(source).isDirectory()) throw new Error(`Expected a regular package directory: ${source}`)
@@ -65,7 +99,7 @@ function writeJson(stage, file, value) {
   fs.writeFileSync(target, JSON.stringify(value, null, 2) + '\n')
 }
 
-export function packagePlugin(destination = DEFAULT_OUTPUT) {
+export function packagePlugin(destination = DEFAULT_OUTPUT, { sidecar = false, includeNative = true } = {}) {
   let output = path.resolve(destination)
   checkLocation(output)
   fs.mkdirSync(path.dirname(output), { recursive: true })
@@ -77,14 +111,22 @@ export function packagePlugin(destination = DEFAULT_OUTPUT) {
   let preserveBackup = false
   try {
     const { version } = json('package.json')
-    writeJson(stage, 'plugin.json', { ...json('plugin.json'), version })
-    writeJson(stage, '.antigravity-plugin/plugin.json', { ...json('.antigravity-plugin/plugin.json'), version })
-    writeJson(stage, '.agents/plugins/marketplace.json', json('.agents/plugins/marketplace.json'))
-    if (fs.existsSync(path.join(ROOT, '.cursor-plugin/plugin.json'))) writeJson(stage, '.cursor-plugin/plugin.json', { ...json('.cursor-plugin/plugin.json'), version })
-    copyFile(path.join(ROOT, 'mcp.json'), path.join(stage, 'mcp.json'))
-    copyTree(path.join(ROOT, 'integrations/antigravity'), path.join(stage, 'integrations/antigravity'))
-    copyFile(path.join(ROOT, 'integrations/antigravity/sidecar.json'), path.join(stage, 'sidecars/office/sidecar.json'))
-    if (fs.existsSync(path.join(ROOT, 'integrations/cursor'))) copyTree(path.join(ROOT, 'integrations/cursor'), path.join(stage, 'integrations/cursor'))
+    if (sidecar) {
+      // Older Antigravity builds use the managed sidecar instead of the MCP App.
+      writeJson(stage, '.antigravity-plugin/plugin.json', { ...json('.antigravity-plugin/plugin.json'), version })
+      copyTree(path.join(ROOT, 'integrations/antigravity'), path.join(stage, 'integrations/antigravity'))
+      copyFile(path.join(ROOT, 'integrations/antigravity/sidecar.json'), path.join(stage, 'sidecars/office/sidecar.json'))
+    } else {
+      writeJson(stage, 'plugin.json', { ...json('plugin.json'), version })
+      writeJson(stage, '.agents/plugins/marketplace.json', json('.agents/plugins/marketplace.json'))
+      if (fs.existsSync(path.join(ROOT, '.cursor-plugin/plugin.json'))) writeJson(stage, '.cursor-plugin/plugin.json', { ...json('.cursor-plugin/plugin.json'), version })
+      if (fs.existsSync(path.join(ROOT, 'integrations/cursor'))) copyTree(path.join(ROOT, 'integrations/cursor'), path.join(stage, 'integrations/cursor'))
+      // Antigravity reads one of these two files depending on Agent Plugins support.
+      // Generate both transports from the same source so their launch commands cannot drift.
+      copyFile(path.join(ROOT, 'mcp.json'), path.join(stage, 'mcp.json'))
+      const { command, args, cwd } = json('mcp.json').mcpServers.theoffice
+      writeJson(stage, 'mcp_config.json', { mcpServers: { theoffice: { command, args, cwd } } })
+    }
     copyTree(path.join(ROOT, 'plugin/skills'), path.join(stage, 'skills'))
     for (const entry of fs.readdirSync(path.join(ROOT, HOST_SKILLS), { withFileTypes: true })) {
       if (entry.name.startsWith('.')) continue
@@ -93,16 +135,18 @@ export function packagePlugin(destination = DEFAULT_OUTPUT) {
       copyTree(path.join(ROOT, HOST_SKILLS, entry.name), target)
     }
     copyTree(path.join(ROOT, 'plugin/lib'), path.join(stage, 'lib'), true)
+    if (includeNative) copyHistoryReader(stage)
     for (const script of ['office.mjs', 'dashboard.mjs', 'statusline.mjs']) {
       copyFile(path.join(ROOT, 'plugin/scripts', script), path.join(stage, 'scripts', script))
       fs.chmodSync(path.join(stage, 'scripts', script), 0o755)
     }
-    // the MCP server the other hosts run, kept out of the Claude Code plugin: its launcher and the server beside it
-    copyFile(path.join(ROOT, 'integrations/mcp/mcp.mjs'), path.join(stage, 'scripts/mcp.mjs'))
-    fs.chmodSync(path.join(stage, 'scripts/mcp.mjs'), 0o755)
-    copyFile(path.join(ROOT, 'integrations/mcp/mcp-server.mjs'), path.join(stage, 'scripts/mcp-server.mjs'))
+    if (!sidecar) {
+      copyFile(path.join(ROOT, 'integrations/mcp/mcp.mjs'), path.join(stage, 'scripts/mcp.mjs'))
+      fs.chmodSync(path.join(stage, 'scripts/mcp.mjs'), 0o755)
+      copyFile(path.join(ROOT, 'integrations/mcp/mcp-server.mjs'), path.join(stage, 'scripts/mcp-server.mjs'))
+    }
     for (const [from, to] of [['plugin/README.md', 'README.md'], ['LICENSE', 'LICENSE'], ['plugin/assets/icon.png', 'assets/icon.png']]) copyFile(path.join(ROOT, from), path.join(stage, to))
-    fs.writeFileSync(path.join(stage, MARKER), OWNERSHIP)
+    fs.writeFileSync(path.join(stage, MARKER), sidecar ? SIDECAR_OWNERSHIP : OWNERSHIP)
 
     if (ownedOutput(output)) {
       backup = fs.mkdtempSync(path.join(path.dirname(output), '.theoffice-plugin-backup-'))
@@ -127,11 +171,13 @@ export function packagePlugin(destination = DEFAULT_OUTPUT) {
 
 export function main(argv = process.argv.slice(2)) {
   if (argv.length === 1 && ['--help', '-h'].includes(argv[0])) {
-    process.stdout.write('Usage: node scripts/package-plugin.mjs [output-directory]\n')
+    process.stdout.write('Usage: node scripts/package-plugin.mjs [--sidecar] [output-directory]\n')
     return
   }
-  if (argv.length > 1 || argv[0]?.startsWith('-')) throw new Error('Usage: node scripts/package-plugin.mjs [output-directory]')
-  process.stdout.write(packagePlugin(argv[0]) + '\n')
+  const sidecar = argv[0] === '--sidecar'
+  const paths = sidecar ? argv.slice(1) : argv
+  if (paths.length > 1 || paths[0]?.startsWith('-')) throw new Error('Usage: node scripts/package-plugin.mjs [--sidecar] [output-directory]')
+  process.stdout.write(packagePlugin(paths[0], { sidecar }) + '\n')
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

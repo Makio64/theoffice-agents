@@ -579,7 +579,10 @@ export function normalizeFacts(facts) {
 }
 
 function addInto(dst, src) {
-  for (const [k, v] of Object.entries(obj(src))) dst[k] = (dst[k] ?? 0) + num(v)
+  for (const [k, v] of Object.entries(obj(src))) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+    dst[k] = (Object.hasOwn(dst, k) ? Number(dst[k]) || 0 : 0) + num(v)
+  }
 }
 
 /**

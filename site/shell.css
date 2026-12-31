@@ -74,7 +74,7 @@ html[data-sky="day"] { --shell-glow: 255 226 160; }
   box-shadow: 0 0 0 2px #0b0a09, 0 0 0 4px rgb(123 224 143 / .16), 0 0 0 6px rgb(123 224 143 / .08);
   animation: shell-led 3.2s steps(1) infinite;
 }
-@keyframes shell-led { 92% { background: #3f7a4c; } }
+@keyframes shell-led { 92% { opacity: .45; } }
 
 /* ---------------------------------------------------------------- the guide, docked in the case */
 .office-dialogue {
@@ -83,7 +83,7 @@ html[data-sky="day"] { --shell-glow: 255 226 160; }
   padding: 0 max(calc(var(--shell-m) + 16px), (100% - 1088px) / 2) calc(14px + env(safe-area-inset-bottom));
   animation: shell-dock-in .36s steps(4, end) both;
 }
-.office-dialogue-board, .office-dialogue-topics { filter: drop-shadow(4px 4px 0 rgb(0 0 0 / .55)); }
+.office-dialogue-board, .office-dialogue-topics { box-shadow: 4px 4px 0 rgb(0 0 0 / .55); }
 /* the text from the box's top-left, as a game's text box writes it */
 .office-dialogue-page { display: flex; flex-direction: column; justify-content: flex-start; }
 @keyframes shell-dock-in { from { translate: 0 48px; opacity: 0; } 50% { opacity: 1; } }
@@ -140,3 +140,4 @@ html[data-sky="day"] { --shell-glow: 255 226 160; }
 @media (prefers-reduced-motion: reduce) {
   .office-dialogue, .shell-led::before, .office-dialogue-topics button[aria-pressed="true"]::before { animation: none; }
 }
+html[data-hidden="true"] .shell-led::before { animation-play-state: paused; }

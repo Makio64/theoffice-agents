@@ -579,6 +579,13 @@ describe('progress', () => {
     assert.ok(p.total > 0 && p.done === p.total, `${p.done} of ${p.total} repos`)
     assert.ok(p.began <= p.at)
     assert.ok(facts.projects.length > 0)
+    const { agent_minutes, sessions, subagents, prompts, commits } = facts.totals
+    assert.deepEqual(p.preview, {
+      today: facts.now.local_date,
+      files: facts.sources.files_scanned,
+      sessions, subagents, prompts, minutes: agent_minutes, commits,
+      days: Object.fromEntries(Object.entries(facts.per_day).filter(([, d]) => d.sessions || d.subagents).map(([d, v]) => [d, v.minutes])),
+    })
     assert.deepEqual(fs.readdirSync(fx.root).filter((n) => /^month\.progress\.json\..*\.tmp$/.test(n)), [], 'no temp file left behind')
     // the same month again, from the cache: every file cached, so it says its steps and little else
     let writes = 0
@@ -591,6 +598,7 @@ describe('progress', () => {
     await run(fx, { view: 'month', cacheDir, progress })
     progress.stop()
     assert.ok(writes <= 8, `${writes} writes`)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).preview, p.preview)
   })
 })
 
@@ -816,9 +824,23 @@ describe('git store', () => {
   test('a repo no ref of which moved is not listed again, however old its list', async () => {
     await runG({ view: 'month' })
     const key = staleList('quiet')
+    hotEdit(h => { h.git[key].at = NOW - 8 * 864e5 })
     const f = await runG({ view: 'month' })
     assert.deepEqual([...new Set(subjects(f, 'quiet'))], ['as listed before'], 'the cached commits, no new list')
+    assert.ok(hot().git[key], 'a revalidated list survives cache pruning')
     assert.ok(Object.values(hot().git[key].wins).every((at) => Date.now() - at < 60e3), 'the list counts as fresh again')
+  })
+
+  test('Month carries over line counts already computed for a past page, even on its first listing', async () => {
+    const cacheDir = path.join(gx.root, 'page-first-cache')
+    const read = opts => run(gx, { cacheDir, view: 'month', series: true, ...opts })
+    // The month before November is the October that the current Month also includes.
+    const october = await read({ now: '2026-11-01T08:00:00Z', back: 1 })
+    const expected = byName(october, 'quiet')
+    assert.equal(expected.additions, 8)
+    const current = byName(await read({}), 'quiet')
+    assert.equal(current.commits, expected.commits)
+    assert.equal(current.additions, expected.additions)
   })
 
   test('a commit, on any branch, makes the next run list the repo again', async () => {
@@ -844,14 +866,15 @@ describe('git store', () => {
     assert.ok(q.commits > 0)
     assert.equal(q.additions, 0)
     assert.ok(!first.notes.includes('git line stats partial (slow repo)'), 'nothing is slow about it')
-    // a minute later, its list past the TTL
+    // A minute later, the list is still fresh but its deferred stats are due.
     const file = path.join(cacheDir, 'cache-v1.json')
     const c = JSON.parse(fs.readFileSync(file, 'utf8'))
     for (const g of Object.values(c.git)) {
-      for (const k of Object.keys(g.wins ?? {})) g.wins[k] -= 6 * 60e3
       if (g.failedAt) g.failedAt -= 61e3
     }
     fs.writeFileSync(file, JSON.stringify(c))
+    const week = await run(gx, { cacheDir, view: 'week', series: true })
+    assert.equal(byName(week, 'quiet').additions, byName(week, 'quiet').commits * 4)
     const later = await run(gx, { cacheDir, view: 'month', series: true })
     assert.equal(byName(later, 'quiet').additions, byName(later, 'quiet').commits * 4)
     // a one-shot run (the skill's) has no run after it: it reads them all at once
@@ -2157,7 +2180,7 @@ describe('windows', () => {
       c.families['relative/job'] = 1
       c.families[path.join(own, 'other')] = 'yes'
       assert.ok(saveCache(dir, c))
-      assert.deepEqual(loadCache(dir).families, { [path.join(own, 'job')]: 1 })
+      assert.deepEqual(Object.entries(loadCache(dir).families), [[path.join(own, 'job'), 1]])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

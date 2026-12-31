@@ -62,12 +62,13 @@ import type {
   TextProps, Timer, UiOpenResult, UiPane,
 } from 'claude-code'
 
-import type { OfficeBacks, OfficeFacts, OfficeFrameLink, OfficeMonthFormat, OfficeMonthPart, OfficeProgress, OfficeTab, OfficeTimeline, OfficeUnit } from '../types'
+import type { OfficeBacks, OfficeFacts, OfficeFrameLink, OfficeMonthFormat, OfficeMonthPart, OfficeMonthPreview, OfficeProgress, OfficeTab, OfficeTimeline, OfficeUnit } from '../types'
 import type { Line, View } from '../lib/ascii.mjs'
 import type { MenuArt, MenuKey } from '../lib/svg-menu.mjs'
 import { ROLE_TERM, renderOffice, renderStatus } from '../lib/ascii.mjs'
 import { renderTimelapseText, timelapseFrames } from '../lib/ascii-timelapse.mjs'
 import { pageDays, pageName } from '../lib/period.mjs'
+import { renderMonthPreview } from '../lib/month-preview.mjs'
 import { onBeat, renderLoading, renderSvg, renderTimelapse } from '../lib/svg.mjs'
 import { frameState, frameText, renderFrameCard } from '../lib/svg-frame.mjs'
 
@@ -167,6 +168,8 @@ const MENU_FRAME = 'frame-row' // and the Frame's row, under the tabs while its 
 const MAX_PAGES = 6 // pages of the past kept for a press back to them, the last read
 // A progress file older than this belongs to a run that stopped: it says nothing any more
 const PROGRESS_STALE_MS = 10_000
+const FIRST_PREVIEW_MS = 150
+const MONTH_PREVIEW_MS = 500
 // A page of the past another run read this recently is taken as it is (the collector's shared answer): its days are
 // over, only its sky, its clock and its lamps of who is at a desk now are that old. A pane opened again, or another
 // session, then turns to it at once; a month far back may take a minute to read again.
@@ -226,8 +229,6 @@ type Range = NowRange | 'past'
 type NowRange = 'today' | 'month'
 /** Where a tab's facts come from: the week's (`all`) or a range of its own. */
 type Source = 'all' | Range
-/** What the collector is asked for each range of now (then `--json`). */
-const RANGE_ARGS: Record<NowRange, readonly string[]> = { today: ['today'], month: ['month'] }
 
 /** How each tab pages through the past (Live and the Timelapse do not): Week and What they did share their page. */
 const UNIT_OF: Partial<Record<OfficeTab, OfficeUnit>> = { today: 'day', week: 'week', month: 'month', work: 'week' }
@@ -320,6 +321,7 @@ const FRAME_WORDS: ReadonlyMap<string, FrameAct> = new Map([['on', 'start'], ['o
 const snapshot = atom({ plugin: 'theoffice', key: 'snapshot' } as const, null)
 const todayFacts = atom({ plugin: 'theoffice', key: 'today' } as const, null)
 const monthFacts = atom({ plugin: 'theoffice', key: 'month' } as const, null)
+const savedPreview = atom({ plugin: 'theoffice', key: 'savedPreview' } as const, null)
 const pastFacts = atom({ plugin: 'theoffice', key: 'past' } as const, null)
 const pastReading = atom({ plugin: 'theoffice', key: 'pastReading' } as const, false)
 const backs = atom({ plugin: 'theoffice', key: 'backs' } as const, { day: 0, week: 0, month: 0 })
@@ -345,6 +347,7 @@ const progress = atom({ plugin: 'theoffice', key: 'progress' } as const, null)
 
 let beat: Timer | undefined
 let watcher: Timer | undefined
+let previewTimer: Timer | undefined
 let poke: Timer | undefined
 let anim: Timer | undefined
 let picked: OfficeTab = 'all' // the tab the timers follow; the drawing reads the `tab` state value
@@ -360,6 +363,7 @@ let lastStatus: string | undefined
 let strikes = 0 // failed runs in a row while there is no snapshot
 let skip = 0 // heartbeats left to sit out after those
 const isRefreshing = { all: false, today: false, month: false }
+let coldRead: { key: 'all' | 'month'; answer: Promise<OfficeFacts | string> } | undefined
 // a change the watcher saw landed while that run was in flight: one more run right after it
 const isDue = { all: false, today: false, month: false }
 const lastKey = { all: '', today: '', month: '' }
@@ -475,6 +479,23 @@ async function collectFacts($: EngineInterface, args: readonly string[], isFirst
   }
 }
 
+/**
+ * Before the first full week lands, Month and Week can both be building the same cache. Let the scan that
+ * started first publish its checkpoints. A Month picked during the live preview gets to go first. Shared
+ * answers bypass this queue, as do normal updates once we have the week.
+ */
+async function collectCurrent($: EngineInterface, key: 'all' | NowRange, since: number, isFirst: boolean) {
+  const run = () => collectFacts($, [key, '--json', '--since', String(since)], isFirst)
+  if (key === 'today' || (latest.all && !latest.all.first_light)) return run()
+  if (coldRead) {
+    await coldRead.answer
+    if (key === 'month' && (!isPaneOpen || rangeOf(picked) !== 'month')) return null
+  }
+  const answer = run()
+  coldRead = { key, answer }
+  try { return await answer } finally { coldRead = undefined }
+}
+
 /** Whether a drawing of the week's facts is on screen: the Live, Week and What they did tabs. Else only the status line reads them. */
 function isWeekShown(): boolean {
   return isPaneShown && picked !== 'timelapse' && rangeOf(picked) === null
@@ -503,6 +524,36 @@ async function sharedFacts($: EngineInterface, since: number): Promise<OfficeFac
     if (!isFacts(parsed)) return null
     factsAt = at
     return parsed
+  } catch {
+    return null
+  }
+}
+
+function localDate(now: number): string {
+  const date = new Date(now)
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
+}
+
+/** Another session's Month can fill the calendar immediately. Only a recent result can replace a refresh. */
+async function sharedMonth($: EngineInterface, now: number): Promise<OfficeFacts | null> {
+  const base = sharedPath ?? lightShared
+  if (!base) return null
+  const file = base.slice(0, -'all.json'.length) + 'month.json'
+  try {
+    const stat = await $.fs.stat(file)
+    const at = Math.round(stat.mtimeMs)
+    if (stat.kind !== 'file' || stat.isLink || !(at <= now) || localDate(at) !== localDate(now)) return null
+    const facts: unknown = JSON.parse(await $.fs.read(file))
+    // The collector sets mtime to the start of its run. Reject replacements between stat and read, and
+    // never bring yesterday's calendar back across midnight, even before the week's first answer arrives.
+    const today = localDate(now)
+    if (!isFacts(facts) || facts.spec !== 'theoffice/1' || 'error' in facts || facts.first_light || facts.timeline ||
+        facts.sources?.shared !== file || Date.parse(facts.generated_at) !== at || facts.now.iso !== facts.generated_at ||
+        facts.now.local_date !== today || facts.range?.kind !== 'month' || facts.range.back ||
+        !Array.isArray(facts.range.days) || !facts.totals || !Array.isArray(facts.projects)) return null
+    const days = pageDays('month', 0, today)
+    if (days.length !== facts.range.days.length || days.some((day, i) => facts.range.days[i] !== day)) return null
+    return facts
   } catch {
     return null
   }
@@ -543,9 +594,11 @@ async function refresh($: EngineInterface, isChange = false, age = allowedAge(is
     if (now - factsAt < age) return
     const since = now - age
     const shared = await sharedFacts($, since)
-    const isFirst = (await read($, snapshot)) === null
+    const held = await read($, snapshot)
+    const isFirst = held === null || held.first_light === true
     if (!shared && isFirst && !sharedPath && !isLit) await firstLight($)
-    const facts = shared ?? (await collectFacts($, ['all', '--json', '--since', String(since)], isFirst))
+    const facts = shared ?? (await collectCurrent($, 'all', since, isFirst))
+    if (facts === null) return
     if (!shared) factsAt = now
     if (typeof facts === 'string') return await fail($, facts)
     keepShared($, facts)
@@ -613,8 +666,66 @@ function waitedKey(): string | null {
     const page = pageOn()
     return page && pastRun === page.key ? `${UNIT_VIEW[page.unit]}-${page.key.split(':')[1]}` : null
   }
-  if (range) return isRefreshing[range] ? range : null
-  return isRefreshing.all ? 'all' : null
+  if (range === 'today') return isRefreshing.today ? 'today' : null
+  const key = range ?? 'all'
+  return isRefreshing[key] ? coldRead?.key ?? key : null
+}
+
+/** Copy only bounded calendar data and whole counts out of the progress file. */
+function checkedPreview(value: unknown, today: string): OfficeMonthPreview | undefined {
+  if (!value || typeof value !== 'object') return
+  const { today: day, files, sessions, subagents, prompts, minutes, commits, days } = value as Partial<OfficeMonthPreview>
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+  if (day !== today || !count(files) || !count(sessions) || !count(subagents) || !count(prompts) || !count(minutes) ||
+      (commits !== undefined && !count(commits)) || !days || typeof days !== 'object' || Array.isArray(days)) return
+  const allowed = new Set(pageDays('month', 0, today))
+  for (const d of Object.keys(days)) if (!allowed.has(d) || !count(days[d])) return
+  return { today, files, sessions, subagents, prompts, minutes, ...(commits === undefined ? {} : { commits }), days }
+}
+
+function previewOf(facts: OfficeFacts | null, today: string): OfficeMonthPreview | undefined {
+  if (!facts?.totals || facts.first_light || facts.now.local_date !== today || !Array.isArray(facts.range?.days)) return
+  const { sessions, subagents, prompts, agent_minutes, commits } = facts.totals
+  const days = Object.fromEntries(facts.range.days.map(d => [d, facts.per_day?.[d]?.minutes ?? 0]))
+  return checkedPreview({ today, files: Math.max(1, sessions), sessions, subagents, prompts, minutes: agent_minutes, commits, days }, today)
+}
+
+/** Both reads include this week. Keep the days we know without adding a session or a commit twice. */
+function previewWithWeek(p: OfficeMonthPreview, week: OfficeMonthPreview): OfficeMonthPreview {
+  const days = { ...week.days }
+  for (const [day, minutes] of Object.entries(p.days)) days[day] = Math.max(days[day] ?? 0, minutes)
+  return {
+    today: p.today, days, files: Math.max(p.files, week.files), sessions: Math.max(p.sessions, week.sessions),
+    subagents: Math.max(p.subagents, week.subagents), prompts: Math.max(p.prompts, week.prompts),
+    minutes: Math.max(p.minutes, week.minutes),
+    ...(p.commits === undefined && week.commits === undefined ? {} : { commits: Math.max(p.commits ?? 0, week.commits ?? 0) }),
+  }
+}
+
+/** The Month tab subscribes to these small, provisional numbers only until its own complete facts land. */
+async function monthInProgress($: EngineInterface, today: string, terminal: boolean) {
+  const [saved, week, progressNow, now] = await Promise.all([read($, savedPreview), read($, snapshot), read($, progress), $.clock.now()])
+  const p = progressNow && progressNow.key === waitedKey() && now - progressNow.at < PROGRESS_STALE_MS ? progressNow : null
+  const current = p?.preview?.today === today && p.preview.files > 0 ? p.preview : undefined
+  const previous = !current && saved?.today === today ? saved : undefined
+  const seed = previewOf(latest.all ?? week, today)
+  const data = current && seed ? previewWithWeek(current, seed) : current ?? previous ?? seed ?? {
+    today, files: 0, sessions: 0, subagents: 0, minutes: 0, prompts: 0, days: {},
+  }
+  const time = data.minutes < 60 ? `${data.minutes}m` : `${Math.floor(data.minutes / 60)}h ${data.minutes % 60}m`
+  const totals = data.files ? [
+    `${time} agent time`, `${data.sessions} sessions`, `${data.subagents} interns`, `${data.prompts} prompts`,
+    ...(data.commits === undefined ? [] : [`${data.commits} commits`]),
+  ].join(' · ') : 'Reading sessions…'
+  const label = previous ? 'Refreshing saved totals' : 'Month so far'
+  const step = p?.total ? waitLines('month', '', p).step : null
+  const title = step && !previous && !terminal ? step : label
+  const lines = { title, bar: null, step: title === step ? null : step, note: terminal ? totals : '' }
+  return { data, lines, alt: `${label} through ${today}. ${totals}` }
+}
+
+function elapsedSeconds(p: OfficeProgress): number {
+  return Math.max(0, Math.round((p.seen - p.began) / 1000))
 }
 
 /**
@@ -640,16 +751,25 @@ async function readProgress($: EngineInterface): Promise<void> {
       const began = time(p.began)
       const at = time(p.at)
       const seen = await $.clock.now()
-      if (step >= 1 && steps >= step && [done, total, began, at].every(Number.isFinite) && seen - at < PROGRESS_STALE_MS) {
+      if (step >= 1 && steps >= step && [done, total, began, at].every(Number.isFinite) && began <= at && at <= seen && seen - at < PROGRESS_STALE_MS) {
         next = { key, step, steps, done: Math.min(done, total), total, began, at, seen }
+        if (key === 'month' || key === 'all') {
+          const preview = checkedPreview(p.preview, dayNow ?? localDate(seen))
+          if (preview) next.preview = preview
+        }
       }
     } catch {
       // not there yet, or half written: the next look reads it
     }
   }
   try {
+    if (key !== waitedKey()) return
     const held = await read($, progress)
-    if (JSON.stringify(held) !== JSON.stringify(next)) await update($, progress, () => next)
+    // Half-second looks can see the same counts and the same second on the clock. No redraw for those.
+    if (!held && !next) return
+    if (held && next && elapsedSeconds(held) === elapsedSeconds(next) &&
+        JSON.stringify({ ...held, seen: next.seen }) === JSON.stringify(next)) return
+    await update($, progress, () => next)
   } catch (error) {
     $.ui.log(`theoffice: could not keep the progress (${errorText(error)})`, { to: 'debug' })
   }
@@ -673,7 +793,7 @@ function waitLines(wait: Wait, name: string, p: OfficeProgress | null): { title:
   const note = {
     week: isNewMachine ? 'Every session of the week is read once; after that The Office opens at once.' : '',
     today: '',
-    month: 'The first time, every session of the month is read once: a minute or two. After that the Month tab opens in about a second.',
+    month: 'The Office saves session summaries on this device so the Month tab opens faster next time.',
     past: 'A page far back is read from its sessions once; the last pages read, and any read in the last hour, open at once.',
   }[wait]
   if (!p) return { title, bar: null, step: null, note }
@@ -681,7 +801,7 @@ function waitLines(wait: Wait, name: string, p: OfficeProgress | null): { title:
   const whole = Math.max(0, Math.min(1, (p.step - 1 + share) / p.steps))
   const cells = Math.round(whole * 24)
   const bar = `${'█'.repeat(cells)}${'░'.repeat(24 - cells)} ${Math.round(whole * 100)}%`
-  const seconds = Math.max(0, Math.round((p.seen - p.began) / 1000))
+  const seconds = elapsedSeconds(p)
   const amount = p.step >= 3 ? `${p.done} of ${p.total} repos` : `${bytesWord(p.done)} of ${bytesWord(p.total)}`
   const step = `Step ${p.step} of ${p.steps}, ${STEP_WORDS[p.step - 1] ?? 'reading'}: ${amount} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   return { title, bar, step, note }
@@ -730,12 +850,37 @@ async function refreshRange($: EngineInterface, range: NowRange, isChange = fals
     return
   }
   isRefreshing[range] = true
+  let firstPreview: Timer | undefined
   try {
     const now = await $.clock.now()
     rangeRunAt[range] = now
     const held = await heldOf($, range)
-    const facts = await collectFacts($, [...RANGE_ARGS[range], '--json', '--since', String(now)], held === null)
-    if (!isPaneOpen) return
+    let shared: OfficeFacts | null = null
+    if (range === 'month' && held === null) {
+      dayNow ??= localDate(now)
+      if (!isChange && !rangeStrikes.month) shared = await sharedMonth($, now)
+      if (shared && now - Date.parse(shared.generated_at) >= RANGE_GAP_MS.month) {
+        const saved = previewOf(shared, dayNow)
+        if (saved && isPaneOpen) await update($, savedPreview, () => saved)
+        shared = null
+      }
+      if (!shared) {
+        // Poll just the small progress file. Keep the normal watcher and its directory scans at their usual pace.
+        let reading = false
+        const poll = () => {
+          if (reading || !isPaneShown || rangeOf(picked) !== 'month') return
+          reading = true
+          void readProgress($).finally(() => { reading = false })
+        }
+        previewTimer = $.clock.every(MONTH_PREVIEW_MS, poll)
+        if (coldRead?.key === 'all') poll() // Week may already have counts when Month is pressed.
+        else firstPreview = $.clock.after(FIRST_PREVIEW_MS, poll)
+      }
+    }
+    // A change is due from when the shared run began. Opening the pane must not restart that wait.
+    if (shared) rangeRunAt.month = Date.parse(shared.generated_at)
+    const facts = shared ? withFloor(shared, latest.all) : await collectCurrent($, range, now, held === null)
+    if (facts === null || !isPaneOpen) return
     if (typeof facts === 'string') {
       if ((await read($, rangeTrouble)) !== facts) {
         $.ui.log(`theoffice: ${range} refresh failed: ${facts}; keeping the last ${range} facts`, { to: 'debug' })
@@ -760,6 +905,12 @@ async function refreshRange($: EngineInterface, range: NowRange, isChange = fals
   } catch (error) {
     $.ui.log(`theoffice: ${range} refresh failed: ${errorText(error)}`, { to: 'debug' })
   } finally {
+    firstPreview?.cancel()
+    if (range === 'month' && previewTimer) {
+      previewTimer.cancel()
+      previewTimer = undefined
+      await update($, savedPreview, () => null).catch(() => undefined)
+    }
     isRefreshing[range] = false
     if (isDue[range]) {
       isDue[range] = false
@@ -1115,6 +1266,8 @@ async function homeDir($: EngineInterface): Promise<string | undefined> {
   } catch {
     // no environment: the watcher has nothing to look at, the heartbeat still runs
   }
+  // A closed pane may already have received the week before the first on-screen look learnt $HOME.
+  if (home && latest.all) agentFiles = watchList(latest.all)
   return home
 }
 
@@ -1166,7 +1319,8 @@ async function watch($: EngineInterface, isPoke = false): Promise<void> {
       if (skip === 0 && (isPoke || latest.all)) void refresh($, isPoke)
       return
     }
-    await readProgress($)
+    // Month looks for its own progress, including while the opening watcher checks the pane.
+    if (!isRefreshing.month || rangeOf(picked) !== 'month') await readProgress($)
     const look = await signature($)
     if (look.state !== seen?.state) {
       const isFirst = seen === undefined
@@ -1769,7 +1923,8 @@ async function openPane($: EngineInterface, row: UiPane | undefined, next?: Offi
   const opened = await $.ui.open({ id: PANE, title: TITLE, columns: DOCK_COLUMNS, ...(row ? { focus: true as const } : {}) })
   setPane($, true)
   setShown($, opened.isPlaced)
-  void refresh($, true)
+  // Opening is not a watcher change. Join a scan already in flight, or use recent facts if we have them.
+  void refresh($, false, latest.all && !latest.all.first_light ? allowedAge(false) : 0)
   void watch($)
   const range = rangeOf(picked)
   if (range) void runRange($, range)
@@ -2005,6 +2160,7 @@ async function forgetPane($: EngineInterface): Promise<void> {
   const gone = <T,>(held: T): T | null => (isPaneOpen ? held : null)
   await Promise.all([
     update($, todayFacts, gone), update($, monthFacts, gone), update($, pastFacts, gone), update($, lapseFacts, gone),
+    update($, savedPreview, gone), update($, progress, gone),
     update($, rangeTrouble, gone), update($, lapseTrouble, gone), update($, pastReading, reading => isPaneOpen && reading),
     // the Frame's panel too: the pane opens on its tab again (the frame itself runs on, whatever the pane does)
     update($, framePanel, shown => isPaneOpen && shown),
@@ -2353,7 +2509,7 @@ function waiting(why: string | null, range: Range | null, name = ''): string {
   if (why) return `The Office could not read ${what} yet: ${why}. Trying again shortly.`
   // a month, or a page far back, read for the first time reads every session of it once
   if (range === 'past') return `Opening The Office... reading ${what}. The first time, a page far back can take a minute.`
-  return range === 'month' ? `Opening The Office... counting ${what}. The first time they are all read once, which can take a minute or two.` : `Opening The Office... counting ${what}.`
+  return `Opening The Office... counting ${what}.`
 }
 
 /**
@@ -3134,7 +3290,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
   // a first light holds the floor alone: the Live tab draws it, a tab that is all counts waits for the week
   if (facts?.first_light === true && view !== 'all') facts = null
   // the strip under the tabs that page: the page's name on the calendar of today's facts
-  const today = dayNow ?? facts?.now.local_date
+  const today = dayNow ?? facts?.now.local_date ?? (range === 'month' ? localDate(await $.clock.now()) : undefined)
   const strip: StripProps | null = unit && today ? { unit, back, today, width: stripWidth(columns), busy: isReading } : null
   const name = strip ? safely(() => pageName(strip.unit, strip.back, strip.today), '') : ''
   const step = (s: StepSpec) => void stepPast($, s)
@@ -3175,7 +3331,9 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     if (facts === null) {
       drawings.delete(e.surface)
       const why = await problem()
-      return why ? pending(Box, Text, tabs, waiting(why, range, name), controls) : waitingRoom(Box, Text, tabs, await wait(), controls)
+      if (why) return pending(Box, Text, tabs, waiting(why, range, name), controls)
+      const lines = range === 'month' && today ? (await monthInProgress($, today, true)).lines : await wait()
+      return waitingRoom(Box, Text, tabs, lines, controls)
     }
     const text = textView(view)
     // only the floor plan moves, so only it follows the frame clock
@@ -3261,6 +3419,11 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     drawings.delete(e.surface)
     const why = await problem()
     if (why) return pending(Box, Text, tabs, waiting(why, range, name), controls)
+    if (range === 'month' && today) {
+      const { data, lines, alt } = await monthInProgress($, today, false)
+      const source = safely(() => renderMonthPreview(data, { width: svgWidth(columns), night: latest.all?.now.is_night === true }), '')
+      if (source) return waitingRoom(Box, Text, tabs, lines, controls, <Svg source={source} alt={alt} isInteractive {...svgBox(source)} />)
+    }
     // the room where the surface draws pixel art, the same drawing for the whole wait
     const room = roomSource(waitOf(range), svgWidth(columns))
     const what = { week: "this week's sessions", today: "today's sessions", month: 'last month and this one', past: name || 'a page of the past' }[waitOf(range)]

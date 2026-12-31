@@ -1,0 +1,12 @@
+[package]
+name = "office-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "office-mcp"
+path = "src/main.rs"
+
+[dependencies]
+office-core = { path = "../office-core", default-features = false }

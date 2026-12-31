@@ -53,8 +53,11 @@ export function paint(rects) {
   return s
 }
 
+// Keep the console standalone for the desktop pane, including XML escaping.
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-export const esc = (s) => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/[&<>"']/g, (c) => ESC[c])
+export const esc = (s) => String(s ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+  .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]/gu, '')
+  .replace(/[&<>"']/g, (c) => ESC[c])
 
 /** Rows of a bitmap → rects of its horizontal runs at (x, y): '#' in `fill`, '+' in `accent`. */
 export function bitmap(rows, x, y, fill, accent = fill) {

@@ -131,7 +131,7 @@ export const DECK = 22
 const THIN = 5
 // The wall a room has over each row of desks besides the row itself: air over the agents, and room for a raised hand's
 // big bubble (svg-kit 'bq'), which rises into it
-const LIFT = 8
+const LIFT = 18
 
 // The glance, the scene's lines on the sign, as the sign's groups (svg-kit infoLines). Who works and who needs you is
 // the building's bar (statusBar), so the sign keeps the fun of it: N desks and, in a mixed office, who sits at them
@@ -175,15 +175,21 @@ function glance(ctx) {
   return [[lead, ROLE.title], tick, ...groups.map((g, i) => (i ? g : [g[0], g[1], { join: ' ' }]))]
 }
 
+const onceS = (fn) => { let v; return () => (v === undefined ? (v = fn()) : v) }
+const byAnim = (fn) => { const v = [undefined, undefined]; return (c) => { const i = c.animate ? 1 : 0; return v[i] === undefined ? (v[i] = fn(c)) : v[i] } }
+const byNight = (fn) => { const v = [undefined, undefined]; return (c) => { const i = c.night ? 1 : 0; return v[i] === undefined ? (v[i] = fn(c)) : v[i] } }
+const byFine = (fn) => { const v = [undefined, undefined]; return (c) => { const i = fine(c) ? 1 : 0; return v[i] === undefined ? (v[i] = fn(c)) : v[i] } }
+const byNightAnim = (fn) => { const v = [undefined, undefined, undefined, undefined]; return (c) => { const i = (c.night ? 2 : 0) | (c.animate ? 1 : 0); return v[i] === undefined ? (v[i] = fn(c)) : v[i] } }
+
 // The icons of the building's bar and the sign, each 7 wide, sitting on the text's baseline: a screen at work, a gold
 // bubble with a '!', an hourglass, a mug with its steam, an intern (a mini Clawd), the longest shift's cup
 defineSprites({
-  'ic-work': () => sprite(['ggggggg', 'g.....g', 'g.ll..g', 'g.....g', 'ggggggg', '..ggg..'], { g: ROLE.busy, l: '#d6f0b0' }, 0, 1),
-  'ic-you': () => sprite(['.aaaaa.', 'aaa.aaa', 'aaa.aaa', 'aaaaaaa', 'aaa.aaa', '.aaaaa.', '.a.....'], { a: ROLE.accent }),
-  'ic-wait': () => sprite(['ppppppp', '.p...p.', '..ppp..', '..ppp..', '.p.p.p.', 'ppppppp'], { p: ROLE.wait }, 0, 1),
-  'ic-break': () => sprite(['.s.s...', '.......', 'ttttt..', 'tttttt.', 'ttttt.t', 'tttttt.', '.ttt...'], { t: ROLE.idle, s: '#9ad8cc' }),
-  'ic-intern': () => sprite(['.ooooo.', '.oeoeo.', 'ooooooo', '.ooooo.', '.o...o.'], { o: CAST.claude.hex.dark, e: '#141414' }, 0, 2),
-  'ic-cup': () => sprite(['yyyyyyy', 'y.yyy.y', '.yyyyy.', '..yyy..', '...y...', '..yyy..'], { y: ROLE.accent }, 0, 1),
+  'ic-work': onceS(() => sprite(['ggggggg', 'g.....g', 'g.ll..g', 'g.....g', 'ggggggg', '..ggg..'], { g: ROLE.busy, l: '#d6f0b0' }, 0, 1)),
+  'ic-you': onceS(() => sprite(['.aaaaa.', 'aaa.aaa', 'aaa.aaa', 'aaaaaaa', 'aaa.aaa', '.aaaaa.', '.a.....'], { a: ROLE.accent })),
+  'ic-wait': onceS(() => sprite(['ppppppp', '.p...p.', '..ppp..', '..ppp..', '.p.p.p.', 'ppppppp'], { p: ROLE.wait }, 0, 1)),
+  'ic-break': onceS(() => sprite(['.s.s...', '.......', 'ttttt..', 'tttttt.', 'ttttt.t', 'tttttt.', '.ttt...'], { t: ROLE.idle, s: '#9ad8cc' })),
+  'ic-intern': onceS(() => sprite(['.ooooo.', '.oeoeo.', 'ooooooo', '.ooooo.', '.o...o.'], { o: CAST.claude.hex.dark, e: '#141414' }, 0, 2)),
+  'ic-cup': onceS(() => sprite(['yyyyyyy', 'y.yyy.y', '.yyyyy.', '..yyy..', '...y...', '..yyy..'], { y: ROLE.accent }, 0, 1)),
 })
 
 // ---------------------------------------------------------------- live floor plan: layout
@@ -276,46 +282,46 @@ function pack(items, IW, IX0) {
 // never pairs two that touch; test/svg-live.test.mjs keeps every pixel off the screen, off Clawd and on the desk.
 const ACC = {
   // ---- on the monitor (its top edge is y 9)
-  'lv-cactus': { box: [15, 1, 20, 8], draw: () => sprite(['..f...', '..gG..', 'g.gG..', 'g.gG.g', 'gggG.g', '..gGgg', '.tttt.', '.tTTt.'],
-    { f: '#ff8fb1', g: '#4f8a3a', G: '#7fb85a', t: '#d98a5a', T: '#b0623c' }, 15, 1) },
-  'lv-duck': { box: [6, 4, 12, 8], draw: () => sprite(['....yy.', '....yeo', 'y..yyy.', 'yyyyyy.', '.YYYYY.'],
-    { y: '#f6d34a', Y: '#d9a92e', e: '#2a2a2a', o: '#f08a2c' }, 6, 4) },
-  'lv-dino': { box: [5, 3, 12, 8], draw: () => sprite(['.....dd.', '....dedd', 'd...dd..', '.ddddDd.', '..dddd..', '..d..d..'],
-    { d: '#7cc35a', D: '#5a9a3a', e: '#1a1a1a' }, 5, 3) },
-  'lv-globe': { box: [15, 3, 19, 8], draw: (c) => sprite(['.ccc.', 'csssc', 'csssc', 'csgsc', '.bbb.', 'bbbbb'],
+  'lv-cactus': { box: [15, 1, 20, 8], draw: onceS(() => sprite(['..f...', '..gG..', 'g.gG..', 'g.gG.g', 'gggG.g', '..gGgg', '.tttt.', '.tTTt.'],
+    { f: '#ff8fb1', g: '#4f8a3a', G: '#7fb85a', t: '#d98a5a', T: '#b0623c' }, 15, 1)) },
+  'lv-duck': { box: [6, 4, 12, 8], draw: onceS(() => sprite(['....yy.', '....yeo', 'y..yyy.', 'yyyyyy.', '.YYYYY.'],
+    { y: '#f6d34a', Y: '#d9a92e', e: '#2a2a2a', o: '#f08a2c' }, 6, 4)) },
+  'lv-dino': { box: [5, 3, 12, 8], draw: onceS(() => sprite(['.....dd.', '....dedd', 'd...dd..', '.ddddDd.', '..dddd..', '..d..d..'],
+    { d: '#7cc35a', D: '#5a9a3a', e: '#1a1a1a' }, 5, 3)) },
+  'lv-globe': { box: [15, 3, 19, 8], draw: byAnim((c) => sprite(['.ccc.', 'csssc', 'csssc', 'csgsc', '.bbb.', 'bbbbb'],
     { c: '#d8eef8', s: '#9fd0f2', g: '#4f8a3a', b: '#8a5a3a' }, 15, 3) +
-    `<g fill="#ffffff">${rect(16, 4, 1, 1, 'inh')}${rect(18, 5, 1, 1, 'inh')}${aT(c, '0 0;0 1;0 -1', 1.8)}</g>` },
-  'lv-neko': { box: [6, 3, 11, 8], draw: (c) => sprite(['w...w', 'wwwww', 'wewew', 'wwpww', 'rrYrr', 'wwwww'],
-    { w: '#f4efe4', e: '#2a2a2a', p: '#ff9fc0', r: '#d04a3a', Y: '#f6d34a' }, 6, 3) + `<g>${rect(11, 4, 1, 2, '#f4efe4')}${aT(c, '0 0;0 1', 0.9)}</g>` },
+    `<g fill="#ffffff">${rect(16, 4, 1, 1, 'inh')}${rect(18, 5, 1, 1, 'inh')}${aT(c, '0 0;0 1;0 -1', 1.8)}</g>`) },
+  'lv-neko': { box: [6, 3, 11, 8], draw: byAnim((c) => sprite(['w...w', 'wwwww', 'wewew', 'wwpww', 'rrYrr', 'wwwww'],
+    { w: '#f4efe4', e: '#2a2a2a', p: '#ff9fc0', r: '#d04a3a', Y: '#f6d34a' }, 6, 3) + `<g>${rect(11, 4, 1, 2, '#f4efe4')}${aT(c, '0 0;0 1', 0.9)}</g>`) },
   // the project's own pennant: currentColor, so the desk sets it (` color="${ctx.color(project)}"`)
-  'lv-flag': { box: [5, 0, 10, 8], tinted: true, draw: (c) => paint([[6, 0, 1, 1, '#f6d34a'], [6, 1, 1, 7, '#c9ced8'], [5, 8, 3, 1, '#5d6168']]) +
+  'lv-flag': { box: [5, 0, 10, 8], tinted: true, draw: byAnim((c) => paint([[6, 0, 1, 1, '#f6d34a'], [6, 1, 1, 7, '#c9ced8'], [5, 8, 3, 1, '#5d6168']]) +
     (c.animate
       ? `<g>${paint([[7, 1, 4, 3, 'cur']])}${aO(c, '1;0', 1.4)}</g><g opacity="0">${paint([[7, 1, 2, 3, 'cur'], [9, 2, 2, 3, 'cur']])}${aO(c, '0;1', 1.4)}</g>`
-      : paint([[7, 1, 4, 3, 'cur']])) },
-  'lv-ivy': { box: [2, 4, 9, 14], draw: () => sprite(['....l.l.', '...lLll.', '..ltttt.', '.l.tTTt.', '.l..tt..',
-    '.Ll.....', '..l.....', '.lL.....', '.l......', 'lL......', '.l......'], { l: '#4f8a3a', L: '#9ab86a', t: '#e0b040', T: '#b8902a' }, 2, 4) },
+      : paint([[7, 1, 4, 3, 'cur']]))) },
+  'lv-ivy': { box: [2, 4, 9, 14], draw: onceS(() => sprite(['....l.l.', '...lLll.', '..ltttt.', '.l.tTTt.', '.l..tt..',
+    '.Ll.....', '..l.....', '.lL.....', '.l......', 'lL......', '.l......'], { l: '#4f8a3a', L: '#9ab86a', t: '#e0b040', T: '#b8902a' }, 2, 4)) },
   // the longest shift on the floor wins it (never picked at random)
-  'lv-trophy': { box: [8, 3, 14, 8], draw: () => sprite(['yyyyyyy', 'y.ySy.y', '.yyyyy.', '..yyy..', '...y...', '..bbb..'],
-    { y: '#f6c945', S: '#fff2b0', b: '#8a5a3a' }, 8, 3) },
+  'lv-trophy': { box: [8, 3, 14, 8], draw: onceS(() => sprite(['yyyyyyy', 'y.ySy.y', '.yyyyy.', '..yyy..', '...y...', '..bbb..'],
+    { y: '#f6c945', S: '#fff2b0', b: '#8a5a3a' }, 8, 3)) },
   // ---- on the desk corner left of the monitor, or on its left bezel
-  'lv-lamp': { box: [-1, 12, 3, 23], draw: () => lamp(false) },
-  'lv-lampN': { box: [-1, 12, 3, 24], draw: () => lamp(true) },
-  'lv-photo': { box: [0, 19, 4, 23], draw: () => sprite(['FFFFF', 'FhbhF', 'FhhhF', 'FbhbF', 'FFFFF'],
-    { F: '#e8d9b5', b: '#9fd0f2', h: '#e85d75' }, 0, 19) },
-  'lv-catpic': { box: [0, 19, 4, 23], draw: () => sprite(['FFFFF', 'FabaF', 'FeaeF', 'FaaaF', 'FFFFF'],
-    { F: '#9a7b4f', b: '#cfe8f7', a: '#e0973a', e: '#2a2a2a' }, 0, 19) },
-  'lv-books': { box: [0, 18, 7, 23], draw: () => sprite(['...k....', '..rr....', '..rr....', 'RRRRRRw.', '.BBBBBBw', 'GGGGGGw.'],
-    { k: '#4f8a3a', r: '#d9473a', R: '#c0504a', B: '#3f7fb8', G: '#6f9a3a', w: '#f4efe4' }, 0, 18) },
-  'lv-pens': { box: [0, 16, 3, 23], draw: () => sprite(['k.r.', 'y.r.', 'ybr.', 'ybr.', 'eeee', 'cecc', 'cecc', 'cccc'],
-    { k: '#3a3a3a', y: '#f6d34a', r: '#d04a3a', b: '#3f7fb8', e: '#7fa3c8', c: '#5a7fa8' }, 0, 16) },
+  'lv-lamp': { box: [-1, 12, 3, 23], draw: onceS(() => lamp(false)) },
+  'lv-lampN': { box: [-1, 12, 3, 24], draw: onceS(() => lamp(true)) },
+  'lv-photo': { box: [0, 19, 4, 23], draw: onceS(() => sprite(['FFFFF', 'FhbhF', 'FhhhF', 'FbhbF', 'FFFFF'],
+    { F: '#e8d9b5', b: '#9fd0f2', h: '#e85d75' }, 0, 19)) },
+  'lv-catpic': { box: [0, 19, 4, 23], draw: onceS(() => sprite(['FFFFF', 'FabaF', 'FeaeF', 'FaaaF', 'FFFFF'],
+    { F: '#9a7b4f', b: '#cfe8f7', a: '#e0973a', e: '#2a2a2a' }, 0, 19)) },
+  'lv-books': { box: [0, 18, 7, 23], draw: onceS(() => sprite(['...k....', '..rr....', '..rr....', 'RRRRRRw.', '.BBBBBBw', 'GGGGGGw.'],
+    { k: '#4f8a3a', r: '#d9473a', R: '#c0504a', B: '#3f7fb8', G: '#6f9a3a', w: '#f4efe4' }, 0, 18)) },
+  'lv-pens': { box: [0, 16, 3, 23], draw: onceS(() => sprite(['k.r.', 'y.r.', 'ybr.', 'ybr.', 'eeee', 'cecc', 'cecc', 'cccc'],
+    { k: '#3a3a3a', y: '#f6d34a', r: '#d04a3a', b: '#3f7fb8', e: '#7fa3c8', c: '#5a7fa8' }, 0, 16)) },
   'lv-coffee': { box: [1, 12, 4, 23], draw: (c) => sprite(['www.', 'wpww', 'www.'], { w: '#f4efe4', p: '#e85d75' }, 1, 21) +
     paint([[1, 21, 3, 1, '#000/.15']]) + use(c, 'steam', 2, 19) },
-  'lv-succ': { box: [0, 17, 4, 23], draw: () => sprite(['..f..', 'g.G.g', '.gGg.', 'ggGgg', 'ttttt', '.TTT.', '.TTT.'],
-    { f: '#ff9fc0', g: '#6fae7a', G: '#a8dcb0', t: '#d98a5a', T: '#b0623c' }, 0, 17) },
-  'lv-notes': { box: [2, 11, 4, 17], draw: () => paint([[2, 11, 3, 3, '#f6e26a'], [2, 15, 3, 3, '#ff9fc0'],
-    [2, 12, 2, 1, '#c9b440'], [2, 16, 2, 1, '#d0708e']]) },
-  'lv-phones': { box: [1, 6, 7, 11], draw: () => sprite(['..bbbb.', '.b....b', '.b....b', 'cc.....', 'cC.....', 'cc.....'],
-    { b: '#3a3a44', c: '#e05a7a', C: '#f08aa0' }, 1, 6) },
+  'lv-succ': { box: [0, 17, 4, 23], draw: onceS(() => sprite(['..f..', 'g.G.g', '.gGg.', 'ggGgg', 'ttttt', '.TTT.', '.TTT.'],
+    { f: '#ff9fc0', g: '#6fae7a', G: '#a8dcb0', t: '#d98a5a', T: '#b0623c' }, 0, 17)) },
+  'lv-notes': { box: [2, 11, 4, 17], draw: onceS(() => paint([[2, 11, 3, 3, '#f6e26a'], [2, 15, 3, 3, '#ff9fc0'],
+    [2, 12, 2, 1, '#c9b440'], [2, 16, 2, 1, '#d0708e']])) },
+  'lv-phones': { box: [1, 6, 7, 11], draw: onceS(() => sprite(['..bbbb.', '.b....b', '.b....b', 'cc.....', 'cC.....', 'cc.....'],
+    { b: '#3a3a44', c: '#e05a7a', C: '#f08aa0' }, 1, 6)) },
 }
 
 // An anglepoise lamp leaning out over the desk's edge, clear of the monitor; on (at night) its bulb glows, a cone of warm
@@ -374,24 +380,24 @@ export const deskProps = (ctx, key, project, opts) => accessories(ctx, key, proj
 // the room under its header.
 const BUNT = ['#e85d75', '#f6d34a', '#7fbde8', '#9ab86a']
 defineSprites({
-  'lv-bunt': () => paint([[0, 0, 4, 1, '#d8d2c4'], [4, 1, 6, 1, '#d8d2c4'], [10, 2, 10, 1, '#d8d2c4'], [20, 1, 6, 1, '#d8d2c4'], [26, 0, 4, 1, '#d8d2c4'],
-    ...[[3, 2], [9, 3], [16, 3], [22, 2]].flatMap(([px, py], i) => [[px, py, 5, 1, BUNT[i]], [px + 1, py + 1, 3, 1, BUNT[i]], [px + 2, py + 2, 1, 1, BUNT[i]]])]),
+  'lv-bunt': onceS(() => paint([[0, 0, 4, 1, '#d8d2c4'], [4, 1, 6, 1, '#d8d2c4'], [10, 2, 10, 1, '#d8d2c4'], [20, 1, 6, 1, '#d8d2c4'], [26, 0, 4, 1, '#d8d2c4'],
+    ...[[3, 2], [9, 3], [16, 3], [22, 2]].flatMap(([px, py], i) => [[px, py, 5, 1, BUNT[i]], [px + 1, py + 1, 3, 1, BUNT[i]], [px + 2, py + 2, 1, 1, BUNT[i]]])])),
   // two party balloons tied to the meeting room's plant, bobbing
-  'lv-balloons': (c) => `<g>${sprite(['.rr...yy.', 'rRrr.yYyy', 'rrrr.yyyy', 'rrrr.yyyy', '.rr...yy.', '..s...s..', '...s.s...', '...s.s...', '....s....', '....s....'],
-    { r: '#e85d75', R: '#ff9fb1', y: '#f6d34a', Y: '#fff2b0', s: '#d8d2c4' })}${aT(c, '0 0;0 -1;0 -1;0 0', 2.4)}</g>`,
+  'lv-balloons': byAnim((c) => `<g>${sprite(['.rr...yy.', 'rRrr.yYyy', 'rrrr.yyyy', 'rrrr.yyyy', '.rr...yy.', '..s...s..', '...s.s...', '...s.s...', '....s....', '....s....'],
+    { r: '#e85d75', R: '#ff9fb1', y: '#f6d34a', Y: '#fff2b0', s: '#d8d2c4' })}${aT(c, '0 0;0 -1;0 -1;0 0', 2.4)}</g>`),
   // the kitchen's fridge (12 × 27): magnets, a note, its handles, a grille at the foot
-  'lv-fridge': (c) => (fine(c) ? FINE_KITCHEN.fridge(c) : sprite(['.WWWWWWWWWW.', 'WWWWWWWWWWWS', 'WmmWWWWWWhWS', 'WmmWyyWWWhWS', 'WWWWyyWWWhWS', 'WWWWWWWWWhWS', 'WWWWWWWWWWWS', 'WWWWWWWWWWWS',
+  'lv-fridge': byFine((c) => (fine(c) ? FINE_KITCHEN.fridge(c) : sprite(['.WWWWWWWWWW.', 'WWWWWWWWWWWS', 'WmmWWWWWWhWS', 'WmmWyyWWWhWS', 'WWWWyyWWWhWS', 'WWWWWWWWWhWS', 'WWWWWWWWWWWS', 'WWWWWWWWWWWS',
     'dddddddddddd', 'WWWWWWWWWWWS', 'WppppWWWWhWS', 'WpkkpWWWWhWS', 'WppppWWWWhWS', 'WpkkpWWWWhWS', 'WppppWWWWhWS', 'WWWWWWWWWhWS', 'WWWWWWbbWhWS',
     'WWWWWWbbWWWS', 'WWWWWWWWWWWS', 'WWgWWWWWWWWS', 'WWWWWWWWWWWS', 'WWWWWWWWWWWS', 'WWWWWWWWWWWS', 'WWWWWWWWWWWS', 'WWWWWWWWWWWS', 'dddddddddddd', '.ff......ff.'],
-  { W: '#e6e1d6', S: '#c9c2b4', d: '#9c9689', h: '#9c9689', m: '#e85d75', y: '#f6d34a', p: '#f4efe4', k: '#9a9282', b: '#7fbde8', g: '#9ab86a', f: '#5d6168' })),
+  { W: '#e6e1d6', S: '#c9c2b4', d: '#9c9689', h: '#9c9689', m: '#e85d75', y: '#f6d34a', p: '#f4efe4', k: '#9a9282', b: '#7fbde8', g: '#9ab86a', f: '#5d6168' }))),
   // a wall shelf over the coffee counter (24 × 11) with the microwave (someone heats their lunch now and then) and a
   // bowl of fruit
   'lv-shelf': (c) => (fine(c) ? FINE_KITCHEN.shelf(c) : paint([[0, 8, 24, 1, '#9a7b4f'], [2, 9, 1, 2, '#7a5a3a'], [21, 9, 1, 2, '#7a5a3a'], [1, 1, 12, 7, '#5d6168'], [1, 1, 12, 1, '#7a7f87'],
     [2, 2, 7, 5, '#1b1e24'], [10, 2, 2, 1, ROLE.busy], [10, 4, 2, 1, '#3a3f48'], [10, 6, 2, 1, '#3a3f48'], [16, 4, 2, 2, '#e85d75'], [18, 4, 2, 2, '#f6d34a'],
     [20, 5, 2, 1, ROLE.busy], [15, 6, 7, 1, '#d4a94f'], [16, 7, 5, 1, '#b08850']]) + `<g opacity="0">${paint([[3, 3, 5, 3, '#f6d34a/.4']])}${aO(c, '0;0;0;1;1;0', 5)}</g>`),
   // a speech bubble over an agent on break: chatting
-  'lv-chat': () => paint([[1, 0, 7, 5, '#f4efe4'], [0, 1, 9, 3, '#f4efe4'], [2, 5, 2, 1, '#f4efe4'], [2, 6, 1, 1, '#f4efe4'], [2, 2, 1, 1, '#7a6f5c'],
-    [4, 2, 1, 1, '#7a6f5c'], [6, 2, 1, 1, '#7a6f5c']]),
+  'lv-chat': onceS(() => paint([[1, 0, 7, 5, '#f4efe4'], [0, 1, 9, 3, '#f4efe4'], [2, 5, 2, 1, '#f4efe4'], [2, 6, 1, 1, '#f4efe4'], [2, 2, 1, 1, '#7a6f5c'],
+    [4, 2, 1, 1, '#7a6f5c'], [6, 2, 1, 1, '#7a6f5c']])),
 })
 
 // ---------------------------------------------------------------- the rooms' look
@@ -403,7 +409,7 @@ defineSprites({
 // 'lv-').
 const ROOM_NIGHT = {
   plankHi: '#6e4d3f', plank: '#4b3534', plankLo: '#2d2025', joint: '#24191d',
-  deskHi: '#dcab72', desk: '#a87a52', deskEdge: '#45291f', face: '#6f4733', faceLo: '#543424', faceHi: '#85583c', drawer: '#7b5039',
+  deskHi: '#ffd283', desk: '#bd7147', deskEdge: '#45291f', face: '#6f4733', faceLo: '#543424', faceHi: '#85583c', drawer: '#7b5039',
   handle: '#f2ca7c', plinth: '#2f1d1b',
   bezel: '#171927', bezelHi: '#30354f', stand: '#21243a', standHi: '#3b405f', led: '#7fe08a',
   kb: '#c4bdb2', kbKey: '#857f75',
@@ -431,7 +437,7 @@ const ROOM_DAY = {
 const WALLS = {
   sage: {
     day: { wall: '#475b4a', ceil: '#324335', wains: '#394a3c', wainsHi: '#526756', wainsLo: '#303f32', rail: '#6a806d', railLo: '#27352a', base: '#243026', baseHi: '#566b5a', seat: '#324937', seatHi: '#4f6c54', metal: '#455a49', caster: '#172119' },
-    night: { wall: '#17251a', ceil: '#0c170e', wains: '#121f14', wainsHi: '#1e2e21', wainsLo: '#0b170e', rail: '#2a422f', railLo: '#09120a', base: '#0c170e', baseHi: '#243928', seat: '#253a29', seatHi: '#38593f', metal: '#314335', caster: '#09130b', frame: '#2c4130', frameHi: '#45644b', sill: '#3b5440' },
+    night: { wall: '#203933', ceil: '#102421', wains: '#152a28', wainsHi: '#1e2e21', wainsLo: '#0b170e', rail: '#2a422f', railLo: '#09120a', base: '#0c170e', baseHi: '#243928', seat: '#253a29', seatHi: '#38593f', metal: '#314335', caster: '#09130b', frame: '#2c4130', frameHi: '#45644b', sill: '#3b5440' },
     off: { wall: '#0d1a10', wains: '#0b160d', wainsHi: '#142417', wainsLo: '#08110a' },
   },
   blue: {
@@ -508,22 +514,22 @@ const pool = (c) => (c.night ? paint([[8, 24, 32, 1, '#ffe2b0/.16'], [4, 24, 40,
 
 defineSprites({
   'rm-desk': (c) => deskArt(c) + paint([[29, 27, 10, 3, 'cur']]) + paint([[29, 27, 10, 1, '#ffffff/.22'], [29, 29, 10, 1, '#000/.3'], [31, 28, 6, 1, '#000/.22']]),
-  'rm-chair': (c) => {
+  'rm-chair': byNight((c) => {
     const P = roomPal(c)
     return paint([[28, 30, 14, 1, P.seatHi], [28, 31, 14, 1, P.seat], [34, 32, 2, 2, P.metal], [30, 34, 10, 1, P.metal], [29, 35, 2, 1, P.caster],
       [34, 35, 2, 1, P.caster], [39, 35, 2, 1, P.caster]])
-  },
-  'rm-mon': (c) => {
+  }),
+  'rm-mon': byNight((c) => {
     const P = roomPal(c)
     return paint([[4, 9, 18, 12, P.bezel], [4, 9, 18, 1, P.bezelHi], [4, 10, 1, 10, P.bezelHi], [11, 21, 4, 2, P.stand], [11, 21, 1, 2, P.standHi],
       [9, 23, 8, 1, P.standHi], [19, 20, 1, 1, P.led]]) + paint([[9, 24, 9, 1, '#000/.3']])
-  },
-  'rm-sheen': () => paint([[15, 10, 3, 1, '#ffffff/.1'], [14, 11, 2, 1, '#ffffff/.08'], [13, 12, 1, 1, '#ffffff/.06']]),
-  'rm-kb': (c) => {
+  }),
+  'rm-sheen': onceS(() => paint([[15, 10, 3, 1, '#ffffff/.1'], [14, 11, 2, 1, '#ffffff/.08'], [13, 12, 1, 1, '#ffffff/.06']])),
+  'rm-kb': byNight((c) => {
     const P = roomPal(c)
     return paint([[28, 23, 13, 1, P.kb], ...[29, 31, 33, 35, 37, 39].map((x) => [x, 23, 1, 1, P.kbKey]), [42, 23, 2, 1, P.kb]]) +
       paint([[28, 24, 13, 1, '#000/.25'], [42, 24, 2, 1, '#000/.25']])
-  },
+  }),
   // one <use> each, so a desk stays a handful of them: behind its figure the screen's glow on the wall (night) and the
   // chair (rm-k<glow>); in front of it the desk, its plaque (currentColor: the project), the glow and the pool on its
   // top (rm-d<glow>); the monitor, its screen and the sheen on the glass (rm-m<screen>)
@@ -534,15 +540,15 @@ defineSprites({
       [2, 25, 22, 1, `${roomPal(c)[k]}/${c.night ? '.1' : '.05'}`]])) + pool(c)],
   ])),
   ...Object.fromEntries(Object.keys(SCREEN_BG).map((k) => [`rm-m${k}`, (c) => use(c, 'rm-mon') + use(c, `s-${k}`, 5, 10) + use(c, 'rm-sheen')])),
-  'rm-pot': (c) => {
+  'rm-pot': byNight((c) => {
     const P = roomPal(c)
     return sprite(POT, { Q: P.potHi, P: P.pot, p: P.potLo }, 0, 10) + paint([[1, 15, 9, 1, P.contact]])
-  },
-  'rm-leaves': (c) => {
+  }),
+  'rm-leaves': byNightAnim((c) => {
     const P = roomPal(c)
     const leg = { h: P.leafHi, L: P.leaf, l: P.leafLo, s: P.leafLo }
     return `<g>${sprite(LEAVES.slice(0, 3), leg)}${aT(c, '0 0;1 0;0 0;-1 0;0 0;0 0;0 0', 5.2)}</g>${sprite(LEAVES.slice(3), leg, 0, 3)}`
-  },
+  }),
   // the panelling under the chair rail and the planks' joints: one rect a row, however wide the room
   'rm-wains': (c) => {
     const P = roomPal(c)
@@ -755,7 +761,7 @@ function wallDecor(ctx, key, x, w, xs, floor, color, seen = new Set()) {
 // walls and their shading, the wallpaper and tiles (pattern paths), the rails and boards, the panelling and the planks
 // (pattern rects), the ceiling lights; and the wallpaper of the room last drawn, so the next one picks another, and where
 // the last piece hung on each floor ends (by its y).
-const bandParts = () => ({ walls: [], papers: new Map(), rails: [], panels: new Map(), boards: [], planks: [], lights: [], paper: null, hung: new Map() })
+const bandParts = () => ({ trim: '', walls: [], papers: new Map(), rails: [], panels: new Map(), boards: [], planks: [], lights: [], paper: null, hung: new Map() })
 
 // A room's top band (its nameplate, strip, counts and `aside` as svg-kit roomHeader draws them) and its walls for the
 // band to paint: the ceiling's shadow, darker corners. No window in the band: a live room's header is its nameplate, its
@@ -780,6 +786,7 @@ function rowParts(ctx, P, x, floor, w, lit = true, wall = floor - ROW, paper = P
     if (edge) ctx.band.boards.push([x, floor, w, 1, P.plankHi], [x, floor + 1, w, 2, P.plank])
     return
   }
+  if (lit) ctx.band.trim += ctx.floors.festive.festiveGarland(ctx, x, wall + 1, w)
   const wains = lit ? 'rm-wains' : 'rm-wainsoff'
   use(ctx, wains)
   use(ctx, 'rm-planks')
@@ -821,23 +828,14 @@ function carpet(ctx, x, w, floor, color) {
   }
 }
 
-// The ceiling lights (night, full art): each [cx, ceiling, top of what it lights] gets its fitting and a cone of warm
-// light in three steps, every cone of a band merged into three paths.
-function cones(ctx, list) {
-  if (!ctx.night || ctx.caps?.art || !list.length) return ''
-  const layer = (a, b, op) => `<path fill="#ffd59a" fill-opacity="${op}" d="${list.map(([cx, ceil, to]) => `M${cx - a} ${ceil + 2}h${2 * a}L${cx + b} ${to}h${-2 * b}z`).join('')}"/>`
-  return layer(3, 24, '.03') + layer(2, 17, '.035') + layer(1, 10, '.04') +
-    paint(list.flatMap(([cx, ceil]) => [[cx - 3, ceil, 7, 1, '#2b2a44'], [cx - 2, ceil + 1, 5, 1, '#ffe9b8']]))
-}
-
 // What paintBands paints for a band's rooms under everything they draw themselves (back), and under their furniture (fore).
 function bandSvg(ctx, B, top) {
   let back = paint(B.walls)
   for (const [name, d] of B.papers) back += `<path fill="url(#${ctx.id}${name}p)" d="${d}"/>`
   for (const [name, rects] of B.panels) back += `<g fill="url(#${ctx.id}${name}p)">${rects}</g>`
-  back += paint(B.rails) + cones(ctx, B.lights)
+  back += paint(B.rails)
   const fore = paint(B.boards) + (B.planks.length ? `<g fill="url(#${ctx.id}rm-planksp)">${B.planks.join('')}</g>` : '')
-  return { back, fore }
+  return { back, fore: ctx.floors.studio.pendants(ctx, B.lights) + B.trim + fore }
 }
 
 // a potted plant standing on the floor at x (its leaves sway; a lighter drawing has the small one)
@@ -882,14 +880,27 @@ function catWalk(ctx, x, w, floor, seed) {
 
 // ---------------------------------------------------------------- live floor plan: drawing
 
-// A desk at (x, y): its chair, character, desk, monitor, accessories, interns. `titled`: its words in a tooltip (a desk
-// that needs you, whose lines are under it); any other desk says them in its card (deskCard), whose hit box covers it.
-function deskSvg(ctx, d, x, y, trophy = false, titled = true) {
+// Only the local dashboard can resolve a desk. Keep the action available on its entire seat, including the label.
+function deskButton(ctx, d, tip) {
+  const target = ctx.targetOf?.(d)
+  if (!target || typeof target.key !== 'string' || !/^[\w-]{22}$/.test(target.key)) return null
+  const app = target.agent === 'codex' ? 'Codex' : target.agent === 'antigravity' ? 'Antigravity' : null
+  if (!app) return null
+  ctx.hasButtons = true
+  const action = `Open in ${app}`
+  // The button covers the interns' bench, so carry their work into its tooltip too.
+  if (tip && d.interns?.length) {
+    const interns = d.interns.filter(i => i.type !== 'workflow-subagent')
+    if (interns.length) tip += ' · ' + clip(internWords(interns), 80)
+  }
+  return { key: target.key, action, label: `${action} · ${clip(d.title || d.project || 'Conversation', 80)}`, tip: tip && `${action} · ${tip}` }
+}
+
+// A desk at (x, y): its chair, character, desk, monitor, accessories, interns. Its words in a tooltip or in its
+// card (deskCard), whose hit box covers it.
+function deskSvg(ctx, d, x, y, trophy, tip, cat, seat) {
   const c = ctx
   const proj = c.color(d.project)
-  const branch = d.branch && !/^(main|master)$/.test(d.branch) ? d.branch : ''
-  const tip = [d.project, d.title, whoOf(c, d), doing(d), since(c, d), trophy ? 'longest shift on the floor' : '', branch, d.worktree ? `wt ${d.worktree}` : '']
-    .filter(Boolean).map((t) => clip(t, 80)).join(' · ')
   const kind = d.activity?.kind
   const agent = agentId(d.agent)
   // the character's script (Clawd, or the agent's own: cast.mjs; svg-kit SCRIPTS): typing (coding, terminal, testing),
@@ -899,9 +910,20 @@ function deskSvg(ctx, d, x, y, trophy = false, titled = true) {
   const script = DESK_SCRIPT[d.cls] ?? (kind === 'delegating' ? 'point' : typing ? 'type' : kind === 'reading' ? 'read' : 'look')
   const scr = DESK_SCREEN[d.cls] ?? (SCREENS.has(kind) ? kind : 'tools')
   const glow = scr === 'doze' || c.caps?.art ? 'none' : LIGHT_SCREENS.has(scr) ? 'warm' : scr === 'ask' || scr === 'err' ? 'ask' : 'cool'
-  let s = `<g transform="translate(${x} ${y})">${titled ? `<title>${esc(tip)}</title>` : ''}`
+  let s = `<g transform="translate(${x} ${y})">${tip ? `<title>${esc(tip)}</title>` : ''}`
   // the chair (and the screen's glow on the wall), the figure, the desk with its plaque in the project's color
-  s += use(c, `rm-k${glow}`) + castFigure(c, agent, script, d.id ?? d.title ?? '', 22, 12) + use(c, `rm-d${glow}`, 0, 0, ` color="${proj}"`)
+  const { studio, festive } = ctx.floors
+  const interns = (d.interns ?? []).filter(i => i && i.type !== 'workflow-subagent')
+  const shown = interns.length > 4 ? 3 : interns.length
+  const delivery = studio.delivery(c, d, interns, shown)
+  let actor = castFigure(c, agent, script, d.id ?? d.title ?? '', 22, 12)
+  if (!NEEDY.has(d.cls) && d.cls !== 'dozing') actor += festive.festiveHat(c, 34, 12)
+  if (delivery) actor = studio.reaction(c, agent, actor, delivery.key, 'rest', 'upL', .17, 1.35, 'M0 0l-2 -2 2 2')
+  if (cat?.react(seat) && (!delivery || c.surface)) {
+    const look = seat === cat.index ? 'upL' : seat < cat.index ? 'right' : 'left'
+    actor = studio.reaction(c, agent, actor, 'cat', 'rest', look, seat === cat.index ? 1.9 : 1.15, 2.6)
+  }
+  s += use(c, `rm-k${glow}`) + actor + use(c, `rm-d${glow}`, 0, 0, ` color="${proj}"`)
   if (d.cls === 'working' || d.cls === 'thinking' || d.cls === 'asking') s += use(c, 'rm-kb')
   s += use(c, `rm-m${scr}`)
   if (d.cls === 'waiting') {
@@ -914,7 +936,8 @@ function deskSvg(ctx, d, x, y, trophy = false, titled = true) {
   // a screen at work flickers; a turn that is over leaves a still sign on it
   if (!IDLE_CLASSES.has(d.cls) && c.animate) s += use(c, `fl${fnv1a(d.id) % 3}`, 5, 10)
   // what makes the desk its own: a duck on the monitor, a lamp on the corner… (kept when the desk dozes)
-  s += accessories(c, d.id ?? d.title ?? '', d.project, { trophy, coffee: d.cls !== 'dozing' })
+  const props = accessories(c, d.id ?? d.title ?? '', d.project, { trophy, coffee: d.cls !== 'dozing' })
+  s += cat?.index === seat ? studio.clearPerch(c, props) : props
   // bubbles and props: thought dots, the big '?' over a raised hand (up into the wall LIFT leaves over the row), the
   // boss's waiting dots, z's and a mug for a dozer
   if (d.cls === 'thinking') s += use(c, 'bt', 41, 1)
@@ -922,16 +945,15 @@ function deskSvg(ctx, d, x, y, trophy = false, titled = true) {
   else if (d.cls === 'waiting') s += use(c, 'bw', 42, 4)
   else if (d.cls === 'dozing') s += use(c, 'mug', 18, 20, ` color="${proj}"`) + use(c, 'zz', 41, 6)
   // interns: mini Clawds on a bench in front of the desk
-  const interns = (d.interns ?? []).filter((i) => i && i.type !== 'workflow-subagent')
   if (interns.length) {
-    const shown = interns.length > 4 ? 3 : interns.length
     const bw = INTERN * Math.min(4, interns.length) + 1
     s += paint([[0, 26, bw, 6, '#000/.35']]) + paint([[0, 32, bw, 1, '#d9b27a'], [0, 33, bw, 1, '#a07a48'], [1, 34, 2, 2, '#3a2a1c'], [bw - 3, 34, 2, 2, '#3a2a1c']])
     interns.slice(0, shown).forEach((it, i) => {
       const tipI = `${jobTitle(it.type)} · ${clip(it.description ?? '', 40)}`
-      const mini = use(c, pose(it.agent ?? agent, `I${i % 2}`), 1 + i * INTERN, 26)
-      s += titled ? `<g><title>${esc(tipI)}</title>${mini}</g>` : mini
+      const mini = use(c, pose(it.agent ?? agent, `I${i % 2}`), 1 + i * INTERN, 26, '', i === delivery?.index ? delivery.catch : '')
+      s += tip ? `<g><title>${esc(tipI)}</title>${mini}</g>` : mini
     })
+    if (delivery) s += delivery.art
     if (interns.length > 4) s += pixText(`+${Math.min(99, interns.length - 3)}`, 3 + 3 * INTERN, 27, ROLE.intern)
   }
   return s + '</g>'
@@ -958,7 +980,7 @@ function deskTag(ctx, d, x, y, w) {
 
 // The card a desk shows while the pointer rests on it (the lines a desk that needs you writes under it): its title, what
 // it is doing and on what branch, its interns, the trophy's reason.
-function deskCard(ctx, d, x, y, trophy = false) {
+function deskCard(ctx, d, x, y, trophy, button) {
   const interns = (d.interns ?? []).filter((i) => i && i.type !== 'workflow-subagent')
   const branch = d.branch && !/^(main|master)$/.test(d.branch) ? d.branch : ''
   hoverCard(ctx, [x, y, 48, ROW], [
@@ -966,7 +988,8 @@ function deskCard(ctx, d, x, y, trophy = false) {
     [[doing(d), CLASS_COLOR[d.cls]], ...(branch ? [[branch, ROLE.dim]] : [])],
     interns.length ? [[internWords(interns), ROLE.intern]] : [],
     trophy ? [['longest shift on the floor', ROLE.accent]] : [],
-  ])
+    button ? [[button.action, ROLE.accent]] : [],
+  ], button)
 }
 
 // Two label lines on the slab under a desk that needs you (NEEDY), for paintBands' groups (which set the font and the
@@ -999,8 +1022,12 @@ function drawRoom(ctx, it, top, BH) {
   const shell = roomShell(ctx, it, x, top, w, BH, [], stripOf(it.all ?? desks))
   const P = shell.P
   let back = ''
-  const sw = clamp(Math.floor((w - 6) / it.k), SW, SW_MAX)
-  const x0 = x + Math.floor((w - it.k * sw) / 2)
+  // Keep at least six extra pixels per seat for the tags before furnishing a corner.
+  const corners = ctx.floors.festive.festiveCorners(ctx, x, w, w - 6 - it.k * (SW + 6), top + BH)
+  const deskX = x + (corners?.left ?? 0)
+  const deskW = w - (corners?.left ?? 0) - (corners?.right ?? 0)
+  const sw = clamp(Math.floor((deskW - 6) / it.k), SW, SW_MAX)
+  const x0 = deskX + Math.floor((deskW - it.k * sw) / 2)
   let floor = top + BH
   const hangs = new Set()
   const paper = paperOf(ctx, it.name)
@@ -1010,7 +1037,9 @@ function drawRoom(ctx, it, top, BH) {
     rowParts(ctx, P, x, floor, w, true, r ? floor - ROW - LIFT : top + HEAD, paper, false)
     if (r < it.rows - 1) back += paint([[x, floor + 3, w, it.gaps[r] - 3, K.slab]])
     const seats = desks.slice(r * it.k, r * it.k + it.k)
-    const xs = []
+    const xs = seats.map((_, i) => x0 + i * sw + Math.floor((sw - 48) / 2))
+    const cat = ctx.floors.studio.catVisit(ctx, xs, seats, floor, x, w)
+    if (cat) ctx.catWalks = true
     for (let i = 0; i < it.k; i++) {
       const sx = x0 + i * sw
       const d = seats[i]
@@ -1018,29 +1047,38 @@ function drawRoom(ctx, it, top, BH) {
         fore += plantAt(ctx, sx + Math.floor(sw / 2) - 5, floor)
         continue
       }
-      const dx = sx + Math.floor((sw - 48) / 2)
-      xs.push(dx)
-      ctx.band.lights.push([dx + 24, r === 0 ? top : floor - ROW - LIFT, floor - 12])
-      fore += deskSvg(ctx, d, dx, floor - ROW, d === it.trophy, !q || NEEDY.has(d.cls))
+      const dx = xs[i]
+      ctx.band.lights.push([dx + 41, floor - ROW - LIFT])
+      const trophy = d === it.trophy
+      const titled = !q || NEEDY.has(d.cls)
+      const branch = d.branch && !/^(main|master)$/.test(d.branch) ? d.branch : ''
+      const tip = titled ? [d.project, d.title, whoOf(ctx, d), doing(d), since(ctx, d), trophy ? 'longest shift on the floor' : '', branch, d.worktree ? `wt ${d.worktree}` : '']
+        .filter(Boolean).map((t) => clip(t, 80)).join(' · ') : ''
+      const button = deskButton(ctx, d, tip)
+      fore += deskSvg(ctx, d, dx, floor - ROW, trophy, button ? '' : tip, cat, i)
+      if (button && titled) hoverCard(ctx, [sx + 2, floor - ROW - LIFT + 1, sw - 4, ROW + LIFT + DECK - 3], [], button)
       if (!q) {
         deskTag(ctx, d, sx + 3, floor + TAG_Y, sw - 6)
         continue
       }
-      if (!NEEDY.has(d.cls)) {
-        deskCard(ctx, d, dx, floor - ROW, d === it.trophy)
+      if (!titled) {
+        deskCard(ctx, d, dx, floor - ROW, trophy, button)
         continue
       }
       const label = deskLabels(ctx, d, sx + 3, floor + TAG_Y, sw - 5)
       labels += label.title
       acts += label.act
     }
-    back += wallDecor(ctx, `${it.name}:${r}`, x, w, xs, floor, it.color, hangs)
+    if (corners && r === it.rows - 1) fore += corners.art
+    fore += ctx.floors.studio.sharedTop(ctx, xs, floor, P) + (cat?.art ?? '')
+    back += ctx.floors.studio.windows(ctx, xs, floor)
+    back += wallDecor(ctx, `${it.name}:${r}`, deskX, deskW, xs, floor, it.color, hangs)
     carpet(ctx, x, w, floor, it.color)
   }
   back += shell.head
-  if (w - it.k * sw >= 28) fore += plantAt(ctx, x + w - 13, floor)
+  if (!corners?.right && deskW - it.k * sw >= 28) fore += plantAt(ctx, x + w - 13, floor)
   // the office cat walks through the first room drawn (in through one wall, out through the other: clipped to the room)
-  if (!ctx.catWalks && !ctx.caps?.art && ctx.animate) {
+  if (!ctx.catWalks && !ctx.caps?.art && ctx.animate && !ctx.surface) {
     ctx.catWalks = true
     fore += `<clipPath id="${ctx.id}rm-catp"><rect x="${x + 2}" y="${top}" width="${w - 4}" height="${BH}"/></clipPath>` +
       `<g clip-path="url(#${ctx.id}rm-catp)">${catWalk(ctx, x, w, floor, it.name)}</g>`
@@ -1103,15 +1141,20 @@ function drawMeeting(ctx, it, top, BH) {
       const tw = Math.max(2, seats) * SEAT + 4
       const sx0 = tx + 2 + Math.floor((tw - 4 - seats * SEAT) / 2)
       const extra = running > seats
-      ctx.band.lights.push([cx + tx + Math.floor(tw / 2), r === 0 ? top : floor - ROW - LIFT, floor - 13])
+      ctx.band.lights.push([cx + tx + Math.floor(tw / 2), floor - ROW - LIFT])
+      const scene = ctx.floors.studio.huddle(ctx, cell.d, m, running ? seats - Number(extra) : 0)
+      if (ctx.surface) back += ctx.floors.studio.windows(ctx, [cx + tx + 1], floor)
       // the finer table's shadow on the wall under its apron, behind the chairs
       if (rich) g += paint([[tx + 3, 28, tw - 6, 3, shell.P.under]])
       for (let i = 0; i < seats; i++) {
         if (extra && i === seats - 1) continue
         // the desk's own characters around the table, watching the whiteboard, nodding along (three timelines a room),
         // each on a chair seen under the table (the finer art)
-        g += (rich ? use(ctx, 'rm-seat', sx0 + i * SEAT + 6, 30) : '') + castFigure(ctx, cell.d?.agent, 'meet', `${m.id ?? m.name}:${i}`, sx0 + i * SEAT, 11, { shared: i })
+        const sx = sx0 + i * SEAT
+        const actor = castFigure(ctx, cell.d?.agent, 'meet', `${m.id ?? m.name}:${i}`, sx, 11, { shared: i }) + ctx.floors.festive.festiveHat(ctx, sx + 12, 11)
+        g += (rich ? use(ctx, 'rm-seat', sx + 6, 30) : '') + (scene ? `<g>${actor}${scene.bounce(i)}</g>` : actor)
       }
+      if (scene) g += scene.art
       if (!running && !q) g += txt(tx + tw / 2, 18, 'wrapping up', 4.5, ROLE.dim, ' text-anchor="middle"')
       // the table: plain, or in the finer art of the desks' wood in the room's light, lit along its top, its apron shaded
       // under the top, its legs on their shadow
@@ -1142,13 +1185,14 @@ function drawKitchen(ctx, it, top, BH) {
   // who is on a break is its tag's (quiet, each one's card)
   const shell = roomShell(ctx, { name: 'KITCHEN', color: ROLE.idle }, x, top, w, BH, [], null, null, lit)
   rowParts(ctx, shell.P, x, floor, w, lit, top + HEAD, 'rm-tiles')
-  if (lit) ctx.band.lights.push([x + Math.floor(w / 2), top, floor - 14])
-  const back = shell.head
+  if (lit) ctx.band.lights.push([x + Math.floor(w / 2), floor - ROW - LIFT])
+  const back = (ctx.surface && w >= 130 ? ctx.floors.studio.windows(ctx, [x + w - 49], floor) : '') + shell.head
+  const pair = ctx.floors.studio.coffeePair(ctx, it.breaks.slice(0, it.shown))
   // the finer art's cooler and counter are the rooms' own (rm-), in their light; the shelf and the fridge switch by themselves
   const rich = fine(ctx)
   let fore = use(ctx, rich ? 'rm-cooler' : 'cooler', x + 4, floor - 24)
   // paper bunting under the header, across the room
-  const swags = Math.floor((w - 6) / 30)
+  const swags = ctx.theme === 'classic' ? Math.floor((w - 6) / 30) : 0
   for (let i = 0, bx = x + Math.floor((w - swags * 30) / 2); i < swags; i++, bx += 30) fore += use(ctx, 'lv-bunt', bx, top + HEAD + 1)
   // in the finer art who stands there stands on a shadow, as the furniture does
   if (rich) fore += paint(it.breaks.slice(0, it.shown).map((_, i) => [x + 23 + i * KP, floor, 18, 1, shell.P.contact]))
@@ -1157,14 +1201,18 @@ function drawKitchen(ctx, it, top, BH) {
     // a standing character, chatting (neighbours face each other, a speech bubble over each in turn), a mug of the
     // project's color in its right hand; who it is in its tooltip, or quiet, in the card over it
     const tip = ctx.quiet ? '' : [clip(d.project, 40), clip(d.title, 60), whoOf(ctx, d), `on break (${since(ctx, d)})`].filter(Boolean).join(' · ')
-    const chat = ctx.animate ? `<g opacity="0">${use(ctx, 'lv-chat', fx + (i % 2 ? 3 : 13), floor - 23)}${aO(ctx, '0;1;1;0;0;0;0;0', 6, -i * 2.3)}</g>` : ''
-    fore += `<g>${tip ? `<title>${esc(tip)}</title>` : ''}${castFigure(ctx, d.agent, i % 2 ? 'chat1' : 'chat0', d.id ?? `kitchen:${i}`, fx, floor - 15, { shared: i })}` +
-      `${use(ctx, 'mug', fx + 23, floor - 13, ` color="${ctx.color(d.project)}"`)}${chat}</g>`
-    if (ctx.quiet) {
-      hoverCard(ctx, [fx, floor - 16, KP, 16], [[[d.title || d.project || 'on break', ROLE.title]],
-        [[shortName(d.project ?? ''), ctx.color(d.project)], ['on break', ROLE.idle]].filter((g) => g[0])])
+    const chat = ctx.animate && !(pair && i < 2) ? `<g opacity="0">${use(ctx, 'lv-chat', fx + (i % 2 ? 3 : 13), floor - (ctx.theme === 'classic' ? 23 : 30))}${aO(ctx, '0;1;1;0;0;0;0;0', 6, -i * 2.3)}</g>` : ''
+    const button = deskButton(ctx, d, tip)
+    const actor = castFigure(ctx, d.agent, i % 2 ? 'chat1' : 'chat0', d.id ?? `kitchen:${i}`, fx, floor - 15, { shared: i }) + ctx.floors.festive.festiveHat(ctx, fx + 12, floor - 15)
+    const action = pair && i < 2 ? pair.lean(i) : use(ctx, 'mug', fx + 23, floor - 13, ` color="${ctx.color(d.project)}"`) + chat
+    fore += `<g>${tip && !button ? `<title>${esc(tip)}</title>` : ''}${actor}${action}</g>`
+    if (ctx.quiet || button) {
+      hoverCard(ctx, [fx, floor - 16, KP, 16], ctx.quiet ? [[[d.title || d.project || 'on break', ROLE.title]],
+        [[shortName(d.project ?? ''), ctx.color(d.project)], ['on break', ROLE.idle]].filter((g) => g[0]),
+        button ? [[button.action, ROLE.accent]] : []] : [], button)
     }
   })
+  if (pair) fore += pair.cups(x + 18, floor - 6)
   if (it.breaks.length > it.shown) fore += pixText(`+${Math.min(99, it.breaks.length - it.shown)}`, x + 18 + it.shown * KP, floor - 16, ROLE.idle)
   const coffee = x + Math.min(w - 27, 18 + Math.max(it.shown, 2) * KP + (it.breaks.length > it.shown ? 14 : 0) + 12)
   // the coffee counter, the shelf over it with the microwave and the fruit, and the fridge beside it where the room has
@@ -1173,6 +1221,8 @@ function drawKitchen(ctx, it, top, BH) {
   if (coffee + 27 + 12 <= x + w - (w >= 150 ? 16 : 3) - (it.cat ? 30 : 0)) fore += use(ctx, 'lv-fridge', coffee + 27, floor - 27)
   if (w >= 150) fore += plantAt(ctx, x + w - 13, floor)
   if (it.empty) {
+    // The two empty coffee spots leave a clear stretch between cooler and counter.
+    fore += ctx.floors.festive.festiveCorners(ctx, x + 21, 62, coffee - x - 21, floor)?.art ?? ''
     // with no dark room upstairs the office cat keeps the kitchen (the glance line promises it), clear of the vacuum
     const top = it.cat ? `<g><title>the office cat</title>${use(ctx, 'cat', x + w - 30, floor - 6)}</g>` : ''
     if (ctx.night) {
@@ -1210,10 +1260,12 @@ function drawDark(ctx, it, top, BH, first) {
   }
   if (w - it.g * SW >= 24) fore += plantAt(ctx, x + w - 13, floor)
   const decor = wallDecor(ctx, `${it.name}:0`, x, w, Array.from({ length: it.g }, (_, i) => x0 + i * SW + 3), floor, it.color)
+  const xs = Array.from({ length: it.g }, (_, i) => x0 + i * SW + 3)
+  fore += ctx.floors.studio.sharedTop(ctx, xs, floor, shell.P)
   const today = it.minutes ? ` · ${fmtMinutes(it.minutes)} agent-time today` : ''
   const lbl = it.left ? `last out ${agoText(ctx, it.left)}${today}` : `lights left on${today}`
   if (!q) ctx.tags.push({ x: x + 3, y: floor + TAG_Y, w: w - 6, rows: [[[lbl, ROLE.dim]]] })
-  return { back: decor + shell.head, fore, top: cat, labels: '' }
+  return { back: ctx.floors.studio.windows(ctx, xs, floor) + decor + shell.head, fore, top: cat, labels: '' }
 }
 
 // ---------------------------------------------------------------- 1F: the street front
@@ -1383,23 +1435,23 @@ defineSprites({
   'fr-shopN': (c) => (fine(c) ? fineWindow(c, 'lit') : shopWindow('lit')),
   'fr-shopD': (c) => (fine(c) ? fineWindow(c, 'dark') : shopWindow('dark')),
   // the finer front's panes and door leaves, one per state of the front
-  ...Object.fromEntries(Object.entries(STATE).flatMap(([state, x]) => [[`fr-pane${x}`, () => finePane(state)], [`fr-leaf${x}`, () => fineLeaf(state)]])),
-  'fr-lamp': (c) => streetLamp(false, c),
-  'fr-lampN': (c) => streetLamp(true, c),
+  ...Object.fromEntries(Object.entries(STATE).flatMap(([state, x]) => [[`fr-pane${x}`, onceS(() => finePane(state))], [`fr-leaf${x}`, onceS(() => fineLeaf(state))]])),
+  'fr-lamp': byFine((c) => streetLamp(false, c)),
+  'fr-lampN': byFine((c) => streetLamp(true, c)),
   // a park bench (22 × 9): two back rails, a seat, iron legs
-  'fr-bench': (c) => (fine(c) ? FINE_ART.bench() : sprite(['wwwwwwwwwwwwwwwwwwwwww', 'WWWWWWWWWWWWWWWWWWWWWW', '.k..................k.', 'wwwwwwwwwwwwwwwwwwwwww', '.k..................k.',
+  'fr-bench': byFine((c) => (fine(c) ? FINE_ART.bench() : sprite(['wwwwwwwwwwwwwwwwwwwwww', 'WWWWWWWWWWWWWWWWWWWWWW', '.k..................k.', 'wwwwwwwwwwwwwwwwwwwwww', '.k..................k.',
     'ssssssssssssssssssssss', 'SSSSSSSSSSSSSSSSSSSSSS', '.k..................k.', 'kk..................kk'],
-  { w: '#9a7b4f', W: '#7a5a3a', s: '#b08a58', S: '#6e5233', k: '#3a3f48' })),
+  { w: '#9a7b4f', W: '#7a5a3a', s: '#b08a58', S: '#6e5233', k: '#3a3f48' }))),
   // a fire hydrant (7 × 10)
-  'fr-hydrant': (c) => (fine(c) ? FINE_ART.hydrant() : sprite(['..rrr..', '.rRRRr.', '.rrrrr.', 'rrrrrrr', '.rDrDr.', '.rrrrr.', '.rrrrr.', '.rrrrr.', '.rrrrr.', 'rrrrrrr'],
-    { r: '#c0392b', R: '#e05a4a', D: '#8a2a20' })),
+  'fr-hydrant': byFine((c) => (fine(c) ? FINE_ART.hydrant() : sprite(['..rrr..', '.rRRRr.', '.rrrrr.', 'rrrrrrr', '.rDrDr.', '.rrrrr.', '.rrrrr.', '.rrrrr.', '.rrrrr.', 'rrrrrrr'],
+    { r: '#c0392b', R: '#e05a4a', D: '#8a2a20' }))),
   // a sidewalk tree (19 × 28): a full crown lit from the upper left, a trunk, an iron grate round its foot
-  'fr-tree': (c) => (fine(c) ? FINE_ART.tree() : sprite(['........LLl........', '.....LLLLllll......', '.....LLLllllllL....', '...LLLLdLlllllll...', '..LLLllllllllllLl..', '..LLlldllLlllllll..',
+  'fr-tree': byFine((c) => (fine(c) ? FINE_ART.tree() : sprite(['........LLl........', '.....LLLLllll......', '.....LLLllllllL....', '...LLLLdLlllllll...', '..LLLllllllllllLl..', '..LLlldllLlllllll..',
     '..LLlllllllllldlL..', '..llldllllLlllllld.', '.lllLlllllllldllddd', '.llldllllllLlllddd.', 'lllllLlllllldlddddd', '.lldllllllllddddddd', '.lllllLlllldddddddd',
     '..dllllllldddddddd.', '...lll.LtT.dddddd..', ...Array(10).fill('........tT.........'), '.......ttTT........', '....ggggggggggg....', '....g.g.g.g.g.g....'],
-  { L: '#7fae4a', l: '#4f7f34', d: '#3b6528', t: '#6e4a2e', T: '#4f3420', g: '#3a3f48' })),
+  { L: '#7fae4a', l: '#4f7f34', d: '#3b6528', t: '#6e4a2e', T: '#4f3420', g: '#3a3f48' }))),
   // a clipped box ball in a planter either side of the door (10 × 15, the finer art's: the plain front has the kit's plant)
-  'fr-box': () => FINE_ART.box(),
+  'fr-box': onceS(() => FINE_ART.box()),
 })
 
 // The entrance at the middle of the street front, its foot on the sidewalk at groundY: stone pilasters, a glass double
@@ -1487,7 +1539,9 @@ export function frontage(ctx, top, h, IX0, IX1) {
   // the finer front stands on a stone course along the wall's foot, lit along its top (after the windows and before the
   // entrance that stands on it: the windows lead the facade and the lamps the street, as the promo reads them)
   const foot = rich ? paint([[IX0, groundY - 2, IX1 - IX0, 2, FINE.plinth], [IX0, groundY - 2, IX1 - IX0, 1, FINE.plinthHi]]) : ''
-  const facade = [...left, ...right].map((x) => use(ctx, win, x, groundY - 39)).join('') + foot + entrance(ctx, cx, groundY, state)
+  const displays = ctx.view === 'live' ? ctx.floors.festive.festiveLobby(ctx, cx, groundY, left.at(-1), right[0]) : ''
+  const shops = displays ? [...left.slice(0, -1), ...right.slice(1)] : [...left, ...right]
+  const facade = shops.map((x) => use(ctx, win, x, groundY - 39)).join('') + displays + foot + entrance(ctx, cx, groundY, state)
   let street = lamps.map((x) => use(ctx, night ? 'fr-lampN' : 'fr-lamp', x, groundY - 44)).join('')
   // on the finer sidewalk: the curb's edge catching the light, the mat at the door
   if (rich) street += paint([[0, groundY + 2, W, 1, '#fff/.07'], [dx + 5, groundY, DOOR_W - 10, 1, FINE.mat]])
@@ -1501,6 +1555,7 @@ export function frontage(ctx, top, h, IX0, IX1) {
   // whoever is in, so it leaves this out)
   const glow = state === 'lit' ? paint([...[...left, ...right].flatMap((x) => spillRects(x, WIN_W, groundY, [[3, -1, 0.05], [2, 3, 0.06]], '#ffd98a')),
     ...spillRects(dx, DOOR_W, groundY, [[3, -2, 0.06], [2, 3, 0.08]], '#ffe2a0')]) : ''
+  if (ctx.view === 'live') street += ctx.floors.festive.festiveStreet(ctx, cx, groundY)
   return { facade, street, glow }
 }
 
@@ -1758,16 +1813,24 @@ function basement(ctx, top, { IX0, IX1 }, level) {
  * office sheds the basement's furniture before renderSvg's tighter caps take a single desk away.
  */
 function basementAt(ctx, top, plan, used) {
+  const bCache = ctx.renderCache?.basement
   for (let level = 0; ; level++) {
-    const c = { ...ctx, defs: new Map(ctx.defs) }
-    const out = basement(c, top, plan, level)
-    let size = out.svg.length
-    for (const [k, v] of c.defs) if (!ctx.defs.has(k)) size += v.length + k.length + 24
-    if (used + size <= MAX_SVG || level >= 2) {
-      for (const [k, v] of c.defs) if (!ctx.defs.has(k)) ctx.defs.set(k, v)
+    const key = bCache ? `${level}:${ctx.caps?.art ?? 0}:${ctx.fine ? 1 : 0}:${ctx.animate ? 1 : 0}:${ctx.quiet ? 1 : 0}:${ctx.night ? 1 : 0}:${top}:${plan.IX0}:${plan.IW}` : null
+    let cached = key ? bCache.get(key) : null
+    if (!cached) {
+      const freshDefs = new Map()
+      const c = { ...ctx, defs: freshDefs }
+      const out = basement(c, top, plan, level)
+      cached = { out, defs: freshDefs }
+      if (key) bCache.set(key, cached)
+    }
+    let size = cached.out.svg.length
+    for (const [k, v] of cached.defs) if (!ctx.defs.has(k)) size += v.length + k.length + 24
+    if (used + size <= (ctx.budget ?? MAX_SVG) || level >= 2) {
+      for (const [k, v] of cached.defs) if (!ctx.defs.has(k)) ctx.defs.set(k, v)
       // the composer keeps the rooms' full art only when the basement stays furnished (lib/svg.mjs)
       ctx.b1 = level
-      return out
+      return cached.out
     }
   }
 }
@@ -1839,7 +1902,7 @@ function statusBar(ctx, x, top, w) {
  * 3F…); then a line only when desks were left out, and who is who when more than Clawd works. Desks and meetings are
  * capped by ctx.caps (renderSvg's size budget); the basement sheds its furniture first (basementAt).
  */
-export function sceneLive(ctx, y0) {
+export function sceneLive(ctx, y0, measureOnly = false) {
   const { W, f, desks } = ctx
   ctx.cast = agentsOf(desks)
   // the tags the floors lay on their slabs (paintBands draws them)
@@ -1864,38 +1927,66 @@ export function sceneLive(ctx, y0) {
   const groundY = lobbyTop + STREET
   const baseTop = groundY + 4
   // the basement is as tall at every level of detail: its plainest drawing (into a <defs> of its own) says how tall
-  const floorY = baseTop + basement({ ...ctx, defs: new Map() }, baseTop, plan, 2).h
+  const hKey = ctx.renderCache?.basementH ? `${baseTop}:${plan.IX0}:${plan.IW}:${ctx.quiet ? 1 : 0}` : null
+  let baseH = hKey ? ctx.renderCache.basementH.get(hKey) : undefined
+  if (baseH === undefined) {
+    baseH = basement({ ...ctx, defs: new Map() }, baseTop, plan, 2).h
+    if (hKey) ctx.renderCache.basementH.set(hKey, baseH)
+  }
+  const floorY = baseTop + baseH
   const panelTop = floorY + 1
   const nLines = lines.length + (castRow ? 2 : 0)
   const H = panelTop + (nLines ? nLines * 9 + 5 : 2) - y0
+  if (measureOnly) return { h: H }
   // ---- paint: the shared header (sky, sign, skyline, brick shell), the bands, the street front on its sidewalk and
   // the agents going around on it
   const when = `${f.now?.weekday ?? ''} ${dateLabel(f)}`.trim()
-  let s = sceneHeader(ctx, y0, { view: 'live', when, info: glance(ctx), groundY }).svg
-  // the bar on a slab of its own, as a floor's
-  if (barTop !== null) {
-    const slab = barTop + BAR.h
-    s += statusBar(ctx, IX0, barTop, IW) + paint([[IX0, slab, IW, THIN, K.slab], [IX0, slab, IW, 2, K.wood], [IX0, slab + 2, IW, 1, K.woodD]])
+  let s = sceneHeader(ctx, y0, { view: 'live', when, info: glance(ctx), groundY }).svg + ctx.floors.festive.festiveRoof(ctx, y0)
+  // Cache the room/street/under/plaques/cards middle across sky/roof ladder retries (fresh per renderSvg call).
+  const lbCache = ctx.renderCache?.liveBody
+  const seasonal = ctx.theme === 'christmas' || ctx.theme === 'nye'
+  const art = ctx.caps?.art ?? 0
+  const dressBit = art !== 2 && ctx.caps?.dress !== false ? 1 : 0
+  const roof0Bit = ctx.animate && !art && !ctx.surface && dressBit && ctx.roof === 0 ? 1 : 0
+  const lbKey = lbCache ? `${ctx.caps?.level ?? 0}:${ctx.caps?.desks ?? 0}:${ctx.caps?.meetings ?? 0}:${ctx.caps?.floors ?? 0}:${art}:${dressBit}:${ctx.animate ? 1 : 0}:${ctx.fine ? 1 : 0}:${roof0Bit}:${ctx.quiet ? 1 : 0}:${ctx.night ? 1 : 0}:${ctx.theme ?? ''}:${ctx.surface ?? ''}:${seasonal && ctx.sky ? 1 : 0}:${y0}` : null
+  let cachedBody = lbKey ? lbCache.get(lbKey) : null
+  if (!cachedBody) {
+    const bCtx = { ...ctx, defs: new Map(), sheets: {}, tags: [], moonWindow: false, clockSlack: { chars: 0 } }
+    let body = ''
+    if (barTop !== null) {
+      const slab = barTop + BAR.h
+      body += statusBar(bCtx, IX0, barTop, IW) + paint([[IX0, slab, IW, THIN, K.slab], [IX0, slab, IW, 2, K.wood], [IX0, slab + 2, IW, 1, K.woodD]])
+    }
+    body += paintBands(bCtx, bands, { IX0, IW })
+    const front = streetFront(bCtx, lobbyTop, STREET, IX0, IX1)
+    body += front.facade + paint([[0, groundY, W, 3, K.walk], [0, groundY + 3, W, 1, K.walkD]]) + front.street
+    let marks = ''
+    let ly = panelTop + 8
+    for (const g of lines) {
+      marks += lineSpans(6, ly, 5, g, W - 10)
+      ly += 9
+    }
+    if (castRow) marks += castLegend(bCtx, 6, ly)
+    const band = y0 + H > panelTop ? backdrop(bCtx, [[0, panelTop, W, y0 + H - panelTop, K.ground]]) : ''
+    const under = { y: floorY, svg: band + onPage(bCtx, marks) }
+    const nums = plaques(bCtx, [['B1', baseTop + 4], ['1F', lobbyTop + 2], ...bands.map((b, i) => [`${bands.length - i + 1}F`, b.top + 2])], BX0 + 1, plan.numW)
+    const cards = cardsSvg(bCtx)
+    const gist = headcountGist(desks)
+    cachedBody = {
+      body, under, nums, cards, gist, defs: bCtx.defs, sheets: bCtx.sheets,
+      hasButtons: Boolean(bCtx.hasButtons), catWalks: Boolean(bCtx.catWalks), moonWindow: Boolean(bCtx.moonWindow),
+    }
+    if (lbKey) lbCache.set(lbKey, cachedBody)
   }
-  s += paintBands(ctx, bands, { IX0, IW })
-  const front = streetFront(ctx, lobbyTop, STREET, IX0, IX1)
-  s += front.facade + paint([[0, groundY, W, 3, K.walk], [0, groundY + 3, W, 1, K.walkD]]) + front.street
-  // ---- under the basement floor, where the composer runs the commits line (from floorY): the ground behind the lines
-  // (backdrop) and the lines, on the page with a halo when transparent
-  let marks = ''
-  let ly = panelTop + 8
-  for (const g of lines) {
-    marks += lineSpans(6, ly, 5, g, W - 10)
-    ly += 9
+  for (const [k, v] of cachedBody.defs) {
+    if (!ctx.defs.has(k) || k.endsWith('-sheet')) ctx.defs.set(k, v)
   }
-  if (castRow) marks += castLegend(ctx, 6, ly)
-  const band = y0 + H > panelTop ? backdrop(ctx, [[0, panelTop, W, y0 + H - panelTop, K.ground]]) : ''
-  const under = { y: floorY, svg: band + onPage(ctx, marks) }
-  // ---- the floor numbers, bottom up: B1 the basement (beside its nameplate), 1F the street front, 2F… the bands
-  const nums = plaques(ctx, [['B1', baseTop + 4], ['1F', lobbyTop + 2], ...bands.map((b, i) => [`${bands.length - i + 1}F`, b.top + 2])], BX0 + 1, plan.numW)
-  // ---- the cards the floors show on hover, drawn last so nothing covers them
-  const cards = cardsSvg(ctx)
-  const gist = headcountGist(desks)
+  if (Object.keys(cachedBody.sheets).length) ctx.sheets = cachedBody.sheets
+  if (cachedBody.hasButtons) ctx.hasButtons = true
+  if (cachedBody.catWalks) ctx.catWalks = true
+  if (cachedBody.moonWindow) ctx.moonWindow = true
+  const { under, nums, cards, gist } = cachedBody
+  s += cachedBody.body
   // ---- the basement at the richest detail the size budget leaves room for (the commits line, the root and both
   // copies of the alt text counted, the header's clock at its longest), its walls under the plaques
   const used = s.length + (ctx.clockSlack?.chars ?? 0) + nums.length + cards.length + under.svg.length + defsMarkup(ctx).length + (ctx.lineChars ?? 7000) +

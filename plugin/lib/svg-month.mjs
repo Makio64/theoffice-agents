@@ -829,10 +829,10 @@ function drawCalendar(ctx, x, y, g, days, st, mins, traced = new Set()) {
     const m = mins(d)
     const info = dayInfo(d)
     number(info.wdi === 5 ? INK_SA : info.wdi === 6 ? INK_SU : INK, info.d, tx, ty)
-    if (m) labels += `<tspan x="${tx + cw - 3}" y="${ty + ch - 3}">${esc(fmtHours(m))}</tspan>`
+    if (m || st.partial) labels += `<tspan x="${tx + cw - 3}" y="${ty + ch - 3}">${m == null ? '—' : esc(fmtHours(m))}</tspan>`
     const isToday = d === today
     const isBest = d === st.best
-    const gold = !isBest && levelOf(m, st.max) === LEVELS
+    const gold = !st.partial && !isBest && levelOf(m, st.max) === LEVELS
     // the corner sticker: the busiest day's crown (it sparkles), else today's Clawd, else a top day's gold star
     const right = tx + cw - 2
     if (isBest) {
@@ -845,7 +845,8 @@ function drawCalendar(ctx, x, y, g, days, st, mins, traced = new Set()) {
       flair += useAt(ctx, pose(who, 'Mw'), right - 7 * z, ty + 1 + (isBest ? 5 : 1) * z, z)
     }
     const pd = f.per_day?.[d] ?? {}
-    const tip = [`${dayName(d)}${isToday ? ' (today)' : ''}`, m ? `${fmtHours(m)} agent-time` : 'no agent-time',
+    const time = st.partial ? (m == null ? 'still counting' : `${fmtHours(m)} agent-time so far`) : (m ? `${fmtHours(m)} agent-time` : 'no agent-time')
+    const tip = [`${dayName(d)}${isToday ? ' (today)' : ''}`, time,
       num(pd.sessions) && plural(num(pd.sessions), 'session'), num(pd.subagents) && plural(num(pd.subagents), 'intern'),
       num(pd.workflows) && plural(num(pd.workflows), 'meeting'), num(pd.commits) && plural(num(pd.commits), 'commit'),
       isBest ? 'busiest day' : gold && 'a gold-star day']
@@ -862,6 +863,13 @@ function drawCalendar(ctx, x, y, g, days, st, mins, traced = new Set()) {
   s += `${flair}</g>`
   if (!days.length) s += txt(gx + (7 * cw) / 2, gy + ch / 2 + 2, 'no days to show', 5, INK, ' text-anchor="middle"')
   return s
+}
+
+/** The same calendar while sessions are arriving. Wait for the whole month to award stars and the crown. */
+export function previewCalendar(ctx, x, y, roomW, days, mins) {
+  const g = calendarGeometry(roomW, days)
+  const st = { partial: true, max: Math.max(0, ...days.map(d => mins(d) ?? 0)) }
+  return { w: g.calW, h: g.calH, svg: drawCalendar(ctx, x, y, g, days, st, mins) }
 }
 
 // The "employee of the month" portrait, top-left of its frame at (x, y), drawn at `k` × (its picture light 5 over it):

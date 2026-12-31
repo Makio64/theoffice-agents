@@ -43,6 +43,27 @@ let openingKey;
 let firstDrawReady = false;
 let destroyed = false;
 let observer;
+let animObserver;
+const onVis = () => {
+  root.dataset.hidden = String(document.hidden);
+  scenery?.setPlaying(!motion.matches && !document.hidden);
+};
+if (typeof document.addEventListener === 'function') {
+  root.dataset.hidden = String(document.hidden);
+  document.addEventListener('visibilitychange', onVis);
+}
+if (typeof IntersectionObserver === 'function') {
+  const hero = document.querySelector('.simple-rooftop') || document.querySelector('.roof');
+  const street = document.querySelector('#street');
+  animObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.target === hero) root.dataset.heroVisible = String(entry.isIntersecting);
+      else if (entry.target === street) root.dataset.streetVisible = String(entry.isIntersecting);
+    }
+  }, { rootMargin: '60px 0px' });
+  if (hero) animObserver.observe(hero);
+  if (street) animObserver.observe(street);
+}
 
 function getRenderer() {
   if (!renderer) {
@@ -233,6 +254,8 @@ addEventListener('pagehide', event => {
   scenery?.destroy();
   cleanupFooter();
   observer?.disconnect();
+  animObserver?.disconnect();
+  document.removeEventListener('visibilitychange', onVis);
   resize.disconnect();
   clearTimeout(renderTimer);
   motion.removeEventListener('change', updateMotion);

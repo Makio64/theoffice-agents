@@ -1,0 +1,18 @@
+[package]
+name = "office-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "office_core"
+path = "src/lib.rs"
+
+[features]
+default = ["labels"]
+labels = []
+zstd = []
+sqlite = []
+watch = []
+gzip = []
+full = ["labels", "zstd", "sqlite", "watch", "gzip"]

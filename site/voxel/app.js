@@ -5,7 +5,9 @@ import './pixel.css'
 import './information.css'
 import './classic.css'
 import './views.css'
-import { PROVIDERS, STATUS, VIEWS, demoSnapshot, escapeHtml as esc, minutesLabel } from './data.js'
+import { version as officeVersion } from '../../package.json'
+import { PROVIDERS, STATUS, VIEWS, escapeHtml as esc, minutesLabel } from './data.js'
+import { demoSnapshot } from './demo.js'
 import { CAST } from '../../plugin/lib/cast.mjs'
 import { NEON } from '../../plugin/lib/svg-kit.mjs'
 import { pageName, pageTicks } from '../../plugin/lib/period.mjs'
@@ -42,14 +44,18 @@ const isLocal = Boolean(token) && params.get('mode') !== 'demo'
 const TABS = VIEWS.map(v=>v.id)
 const UNITS = Object.fromEntries(VIEWS.map(v=>[v.id,v.unit]))
 const emptySnapshot = () => ({source:'local',view:'live',agents:[],projects:[],activity:[],totals:{},daily:[],hourly:[],days:[],period:{days:[],back:0,past:false}})
-const state = { snapshot:isLocal?emptySnapshot():null, selected:null, project:null, search:'',view:'office',activityFilter:'all',theme:'night',playing:!matchMedia('(prefers-reduced-motion: reduce)').matches,overview:false,camera:'front',exploded:false,facade:false,pixelScale:1,inspectorMode:'project',selectedProject:null,quiet:false,tab:'live',backs:{today:0,week:0,month:0,work:0},range:'week' }
+const state = { snapshot:emptySnapshot(), loaded:false, rev:null, revKey:null, selected:null, project:null, search:'',view:'office',activityFilter:'all',theme:'night',playing:!matchMedia('(prefers-reduced-motion: reduce)').matches,overview:false,camera:'front',exploded:false,facade:false,pixelScale:1,inspectorMode:'project',selectedProject:null,quiet:false,tab:'live',backs:{today:0,week:0,month:0,work:0},range:'week' }
 state.themeAuto=true
 try { const saved=JSON.parse(localStorage.getItem('theoffice-voxel-preferences-v2')||'null'); if(saved){if(saved.themeAuto===false){state.theme=saved.theme==='night'?'night':'day';state.themeAuto=false}if(typeof saved.playing==='boolean')state.playing=saved.playing;state.overview=false;state.pixelScale=[1,2,3].includes(saved.pixelScale)?saved.pixelScale:1;if(TABS.includes(saved.tab))state.tab=saved.tab;if(['yesterday','week','month'].includes(saved.range))state.range=saved.range;state.quiet=saved.quiet===true} }catch{}
 // An explicit view in the address wins over the remembered one
 if(TABS.includes(params.get('view')))state.tab=params.get('view')
-if(!isLocal)state.snapshot=demoSnapshot({view:state.tab,back:state.backs[state.tab]??0,range:state.range})
-let sceneApi,refreshTimer,demoTimer,toastTimer,metricsTimer,stopped=false,sceneStarting=false
+let sceneApi,refreshTimer,demoTimer,toastTimer,metricsTimer,stopped=false,sceneStarting=false,lastSceneSelected=null
 let refreshController=null,refreshPending=false
+let agentById=new Map(),dirtyPanels={directory:true,inspector:true},stageRect=null,sceneScrollRange=0,scrollRaf=0,lapseStopTimer=null,lastHoverText=''
+const shortDateFormat=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'})
+const weekdayFormat=new Intl.DateTimeFormat(undefined,{weekday:'short'})
+const officeEl=$('#office'),sceneWrapEl=$('#scene-wrap'),sceneStageEl=$('#scene-stage')
+function indexAgents(){agentById=new Map(state.snapshot.agents.map(a=>[a.id,a]))}
 const shownAgents = () => state.snapshot.agents.filter(a=>(!state.project || a.project===state.project) && (!state.search || `${a.name} ${a.agent} ${a.project} ${a.task} ${a.title||''}`.toLowerCase().includes(state.search)))
 const provider = agent => PROVIDERS[agent] || {label:'Agent',name:'Teammate',color:'#a5b28e'}
 const status = agent => STATUS[agent.status] || STATUS.idle
@@ -69,23 +75,26 @@ const KIND_LABEL = {working:'At work',thinking:'Thinking',waiting:'Waiting on he
 const stateLabel = agent => KIND_LABEL[agent.kind] ?? status(agent).label
 function notify(message) { clearTimeout(toastTimer);$('#toast').textContent=message;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3500) }
 function savePreferences(){try{localStorage.setItem('theoffice-voxel-preferences-v2',JSON.stringify({theme:state.theme,themeAuto:state.themeAuto,playing:state.playing,overview:state.overview,pixelScale:state.pixelScale,tab:state.tab,range:state.range,quiet:state.quiet}))}catch{}}
-function setTheme(theme,sky=null){state.theme=theme==='night'?'night':'day';state.sky=sky;document.documentElement.dataset.theme=state.theme;sceneApi?.setTheme(state.theme,{sky});$('#theme-toggle').setAttribute('aria-pressed',String(state.theme==='night'));$('#theme-toggle').setAttribute('aria-label',`Switch to ${state.theme==='night'?'day':'night'}`);$('#theme-toggle').innerHTML=`${icon(state.theme==='night'?'moon':'sun')}<span id="theme-label">${state.theme==='night'?'Night shift':'Day shift'}</span>`;$('#night-setting').checked=state.theme==='night';savePreferences()}
+function setTheme(theme,sky=null){const next=theme==='night'?'night':'day',changed=next!==state.theme;state.theme=next;state.sky=sky;document.documentElement.dataset.theme=state.theme;if(state.snapshot?.drawing?.[state.theme]||!isLocal||state.tab!=='live')sceneApi?.setTheme(state.theme,{sky});$('#theme-toggle').setAttribute('aria-pressed',String(state.theme==='night'));$('#theme-toggle').setAttribute('aria-label',`Switch to ${state.theme==='night'?'day':'night'}`);$('#theme-toggle').innerHTML=`${icon(state.theme==='night'?'moon':'sun')}<span id="theme-label">${state.theme==='night'?'Night shift':'Day shift'}</span>`;$('#night-setting').checked=state.theme==='night';savePreferences();if(changed&&isLocal&&state.loaded&&state.tab==='live'&&!state.snapshot?.drawing?.[state.theme])loadView()}
 function setPlaying(value){state.playing=value;sceneApi?.setPlaying(value);$('#pause-button').innerHTML=icon(value?'pause':'play');$('#pause-button').setAttribute('aria-label',`${value?'Pause':'Play'} animation`);$('#pause-button').setAttribute('aria-pressed',String(!value));$('#motion-setting').checked=value;savePreferences()}
-function setMode(app,updateUrl=true){document.body.dataset.mode=app?'app':'website';if(!app)document.body.dataset.cinema='false';$('#fullscreen-button').setAttribute('aria-label',app?'Enlarge the building':'Open full office');$('#leave-office').hidden=!app;if(updateUrl){const url=new URL(location.href);if(app)url.searchParams.set('mode',isLocal?'app':'demo');else if(token)url.searchParams.set('mode',isLocal?'website':'demo');else url.searchParams.delete('mode');history.pushState({},'',url)}if(!app){state.view='office';setView('office')}window.scrollTo({top:0,behavior:'instant'});requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')))}
+function setMode(app,updateUrl=true){document.body.dataset.mode=app?'app':'website';if(!app)document.body.dataset.cinema='false';$('#fullscreen-button').setAttribute('aria-label',app?'Enlarge the building':'Open full office');$('#leave-office').hidden=!app;if(updateUrl){const url=new URL(location.href);if(app)url.searchParams.set('mode',isLocal?'app':'demo');else if(token)url.searchParams.set('mode',isLocal?'website':'demo');else url.searchParams.delete('mode');history.pushState({},'',url)}if(!app){state.view='office';setView('office')}stageRect=null;window.scrollTo({top:0,behavior:'instant'});scheduleSceneScroll()}
 function projectInfo(name){return state.snapshot.projects.find(p=>p.name===name)}
-function renderTeam(){
+function renderTeam({force=false}={}){
   const agents=shownAgents(),focusedId=document.activeElement?.closest('.team-member')?.dataset.select
   if(!agents.some(a=>a.id===state.selected))state.selected=agents[0]?.id||null
-  renderMarkup('#agent-list',agents.length?agents.map(a=>`<button class="team-member${a.id===state.selected?' selected':''}" data-select="${esc(a.id)}" title="${esc(a.name)} — ${esc(stateLabel(a))}" aria-label="Inspect ${esc(a.name)}, ${esc(a.project)}">${face(a)}<span><strong>${esc(a.title||a.name)}</strong><small>${esc(a.name)} · ${esc(a.project)}</small></span>${dot(a)}</button>`).join(''):'<p class="empty-state">No teammates here yet.</p>')
+  if(force||officeEl.classList.contains('directory-open')){
+    dirtyPanels.directory=false
+    renderMarkup('#agent-list',agents.length?agents.map(a=>`<button class="team-member${a.id===state.selected?' selected':''}" data-select="${esc(a.id)}" title="${esc(a.name)} — ${esc(stateLabel(a))}" aria-label="Inspect ${esc(a.name)}, ${esc(a.project)}">${face(a)}<span><strong>${esc(a.title||a.name)}</strong><small>${esc(a.name)} · ${esc(a.project)}</small></span>${dot(a)}</button>`).join(''):'<p class="empty-state">No teammates here yet.</p>')
+  }else dirtyPanels.directory=true
   $('#team-count').textContent=agents.length
   const visible=sceneApi&&state.tab==='live'?sceneApi.getVisibleAgents().length:Math.min(48,agents.length),n=agents.length
-  if(state.inspectorMode==='agent'&&state.tab==='live')sceneApi?.selectAgent(state.selected)
+  if(state.inspectorMode==='agent'&&state.tab==='live'&&state.selected!==lastSceneSelected){lastSceneSelected=state.selected;sceneApi?.selectAgent(state.selected)}
   renderInspector()
   $('.floor-label').textContent=state.tab!=='live'?(VIEWS.find(v=>v.id===state.tab)?.label||'').toUpperCase():state.project&&n===0?'NO LIVE SESSIONS · BUILDING CONTEXT':n>visible?`${visible} OF ${n} DESKS IN VIEW`:'EVERY PROJECT UNDER ONE ROOF'
   $('#capacity-label').textContent=state.tab==='live'&&n>visible?`${visible}/${n} desks shown`:''
-  if(focusedId)$$('.team-member').find(el=>el.dataset.select===focusedId)?.focus({preventScroll:true})
+  if(focusedId&&!dirtyPanels.directory)$$('.team-member').find(el=>el.dataset.select===focusedId)?.focus({preventScroll:true})
 }
-function renderProjects(){const count=state.snapshot.projects.length;$('#project-count').textContent=count;renderMarkup('#project-list',`<button class="project-button${!state.project?' selected':''}" data-project=""><i style="--project:#8d9e7f"></i><b>All projects</b><span>${count}</span></button>`+state.snapshot.projects.map(p=>`<button class="project-button${state.project===p.name?' selected':''}" data-project="${esc(p.name)}"><i style="--project:${color(p.color)}"></i><b>${esc(p.name)}</b><span>${state.snapshot.agents.filter(a=>a.project===p.name).length}</span></button>`).join(''))}
+function renderProjects({force=false}={}){const count=state.snapshot.projects.length;$('#project-count').textContent=count;if(!force&&!officeEl.classList.contains('directory-open')){dirtyPanels.directory=true;return}dirtyPanels.directory=false;renderMarkup('#project-list',`<button class="project-button${!state.project?' selected':''}" data-project=""><i style="--project:#8d9e7f"></i><b>All projects</b><span>${count}</span></button>`+state.snapshot.projects.map(p=>`<button class="project-button${state.project===p.name?' selected':''}" data-project="${esc(p.name)}"><i style="--project:${color(p.color)}"></i><b>${esc(p.name)}</b><span>${state.snapshot.agents.filter(a=>a.project===p.name).length}</span></button>`).join(''))}
 function renderStatus(){const agents=state.snapshot.agents;$('#working-count').textContent=agents.filter(a=>a.status==='working').length;$('#waiting-count').textContent=agents.filter(a=>['asking','error','stopped','done'].includes(a.kind)||(!a.kind&&a.status==='waiting')).length;$('#project-status-count').textContent=state.snapshot.projects.length;$('#nav-agent-count').textContent=agents.length;$('#data-source').textContent=isLocal?'Local activity':'Interactive demo';$('#source-description').textContent=isLocal?'Your local agents, under one roof.':'Sample activity. Same familiar faces.';$('#sample-note').textContent=isLocal?(state.tab==='live'?'Local activity · Refreshed every 10s':`Local activity · ${state.snapshot.period?.label||''}`):'Sample data · Real little personalities';const a=agents.find(a=>a.kind==='asking')||agents.find(a=>a.status==='waiting')||agents.find(a=>a.status==='working')||agents[0];$('#agent-bubble').hidden=!a||state.tab!=='live';if(a){$('#agent-bubble').dataset.select=a.id;renderMarkup('#agent-bubble',`${face(a,'bubble-agent')}<span><strong>${esc(a.name)}</strong> ${a.kind==='asking'?'has a question.':a.status==='working'?'is in the zone.':'is taking it easy.'}<small>${esc(a.project)} <span>↗</span></small></span>`)}}
 function selectAgent(id,{focus=false}={}){
   const a=state.snapshot.agents.find(a=>a.id===id);if(!a)return
@@ -93,14 +102,14 @@ function selectAgent(id,{focus=false}={}){
   state.selected=id;state.inspectorMode='agent';$('.inspector-top .eyebrow').textContent='AT THEIR DESK';state.selectedProject=a.project;sceneApi?.setSelectedProject?.(a.project)
   $('#office').classList.remove('inspector-collapsed')
   $('#agent-inspector').classList.add('mobile-open')
-  if(state.tab==='live')sceneApi?.selectAgent(id)
-  if(focus){if(state.tab!=='live')setTab('live',{then:()=>{sceneApi?.selectAgent(id);setCamera('focus')}});else setCamera('focus')}
-  renderInspector();$$('.team-member').forEach(el=>el.classList.toggle('selected',el.dataset.select===id));renderedMarkup.delete($('#agent-list'))
+  if(state.tab==='live'){lastSceneSelected=id;sceneApi?.selectAgent(id)}
+  if(focus){if(state.tab!=='live')setTab('live',{then:()=>{lastSceneSelected=id;sceneApi?.selectAgent(id);setCamera('focus')}});else setCamera('focus')}
+  renderInspector({force:true});if(!dirtyPanels.directory)$$('.team-member').forEach(el=>el.classList.toggle('selected',el.dataset.select===id))
   closeDirectory()
 }
 function inspectedAgent(){const agents=shownAgents();return agents.find(a=>a.id===state.selected)||agents[0]}
-function renderInspector(){if(state.inspectorMode==='project'){renderProjectInspector();return}const a=inspectedAgent();if(!a){renderMarkup('#inspector-content','<div class="inspector-portrait"><span class="pixel-face" style="--agent:#a3b98d"></span></div><h2>A quiet floor.</h2><p class="empty-state">Open a coding session and your local agents will appear here.</p>');return}const p=provider(a.agent),project=projectInfo(a.project),s=status(a);if(renderMarkup('#inspector-content',`<button class="back-to-project" data-inspect-project="${esc(a.project)}">← ${esc(a.project)}</button><div class="inspector-portrait" style="--portrait-bg:${color(p.color)}18">${face(a)}</div><div class="inspector-name-row"><h2>${esc(a.name)}</h2><span class="agent-provider">${esc(p.label)}</span></div><p class="inspector-status">${dot(a)} ${esc(stateLabel(a))}</p>${a.title?`<div class="detail-field"><h3>SESSION</h3><p>${esc(a.title)}</p></div>`:''}<div class="detail-field"><h3>HOME PROJECT</h3><span class="project-pill" style="--project:${color(project?.color)}"><i></i>${esc(a.project)}</span></div><div class="detail-field"><h3>${s.verb.toUpperCase()}</h3><p>${esc(a.doing||a.task)}</p></div><div class="detail-field"><h3>ACTIVE SESSION TIME</h3><p>${a.minutesAvailable===false||a.minutes==null?'Not measured for this session':minutesLabel(a.minutes)}</p></div>${agentExtras(a)}${a.kind==='asking'||a.status==='waiting'?`<p class="inspector-note">${esc(a.question||a.waitingReason||'This session needs your input. Reply in its coding tool.')}</p>`:''}<button class="button button-outline inspector-action" id="focus-agent">${icon('focus')} Find in the office</button><button class="text-button" id="copy-task">${icon('copy')} Copy task</button>`)){$('#focus-agent').addEventListener('click',()=>{const current=inspectedAgent();if(current){setView('office');selectAgent(current.id,{focus:true})}});$('#copy-task').addEventListener('click',()=>{const current=inspectedAgent();if(current)copyText(`${current.name} · ${current.project}\n${current.title||current.task}`)})}}
-function relativeTime(time){const ms=Date.now()-Date.parse(time);if(!Number.isFinite(ms))return 'Recorded';if(ms<60000)return 'Just now';if(ms<3600000)return `${Math.floor(ms/60000)}m ago`;if(ms<86400000)return `${Math.floor(ms/3600000)}h ago`;return new Date(time).toLocaleDateString(undefined,{month:'short',day:'numeric'})}
+function renderInspector({force=false}={}){if(!force&&officeEl.classList.contains('inspector-collapsed')){dirtyPanels.inspector=true;return}dirtyPanels.inspector=false;if(state.inspectorMode==='project'){renderProjectInspector();return}const a=inspectedAgent();if(!a){renderMarkup('#inspector-content','<div class="inspector-portrait"><span class="pixel-face" style="--agent:#a3b98d"></span></div><h2>A quiet floor.</h2><p class="empty-state">Open a coding session and your local agents will appear here.</p>');return}const p=provider(a.agent),project=projectInfo(a.project),s=status(a);if(renderMarkup('#inspector-content',`<button class="back-to-project" data-inspect-project="${esc(a.project)}">← ${esc(a.project)}</button><div class="inspector-portrait" style="--portrait-bg:${color(p.color)}18">${face(a)}</div><div class="inspector-name-row"><h2>${esc(a.name)}</h2><span class="agent-provider">${esc(p.label)}</span></div><p class="inspector-status">${dot(a)} ${esc(stateLabel(a))}</p>${a.title?`<div class="detail-field"><h3>SESSION</h3><p>${esc(a.title)}</p></div>`:''}<div class="detail-field"><h3>HOME PROJECT</h3><span class="project-pill" style="--project:${color(project?.color)}"><i></i>${esc(a.project)}</span></div><div class="detail-field"><h3>${s.verb.toUpperCase()}</h3><p>${esc(a.doing||a.task)}</p></div><div class="detail-field"><h3>ACTIVE SESSION TIME</h3><p>${a.minutesAvailable===false||a.minutes==null?'Not measured for this session':minutesLabel(a.minutes)}</p></div>${agentExtras(a)}${a.kind==='asking'||a.status==='waiting'?`<p class="inspector-note">${esc(a.question||a.waitingReason||'This session needs your input. Reply in its coding tool.')}</p>`:''}<button class="button button-outline inspector-action" id="focus-agent">${icon('focus')} Find in the office</button><button class="text-button" id="copy-task">${icon('copy')} Copy task</button>`)){$('#focus-agent').addEventListener('click',()=>{const current=inspectedAgent();if(current){setView('office');selectAgent(current.id,{focus:true})}});$('#copy-task').addEventListener('click',()=>{const current=inspectedAgent();if(current)copyText(`${current.name} · ${current.project}\n${current.title||current.task}`)})}}
+function relativeTime(time){const ms=Date.now()-Date.parse(time);if(!Number.isFinite(ms))return 'Recorded';if(ms<60000)return 'Just now';if(ms<3600000)return `${Math.floor(ms/60000)}m ago`;if(ms<86400000)return `${Math.floor(ms/3600000)}h ago`;return shortDateFormat.format(new Date(time))}
 function renderActivity(){
   const items=state.snapshot.activity.filter(a=>(!state.project||a.project===state.project)&&(state.activityFilter==='all'||a.status===state.activityFilter))
   renderMarkup('#activity-feed',items.length?items.map(a=>{
@@ -126,7 +135,7 @@ function renderInsights(){
   $('#weekly-chart').classList.toggle('long',long)
   const max=Math.max(...daily,1),defaults=['M','T','W','T','F','S','S']
   const chartLabels=[]
-  renderMarkup('#weekly-chart',daily.map((n,i)=>{const date=dailyDates?.[i],label=date?(long?String(Number(date.slice(8))):new Date(`${date}T12:00:00`).toLocaleDateString(undefined,{weekday:'short'})):defaults[i];chartLabels.push(`${label}: ${minutesLabel(n)}`);return `<div class="chart-column"><b>${long?'':n>0?minutesLabel(n):'–'}</b><i style="height:${Math.max(n/max*100,1)}%" title="${esc(label)}: ${minutesLabel(n)}"></i><span>${esc(label)}</span></div>`}).join(''))
+  renderMarkup('#weekly-chart',daily.map((n,i)=>{const date=dailyDates?.[i],label=date?(long?String(Number(date.slice(8))):weekdayFormat.format(new Date(`${date}T12:00:00`))):defaults[i];chartLabels.push(`${label}: ${minutesLabel(n)}`);return `<div class="chart-column"><b>${long?'':n>0?minutesLabel(n):'–'}</b><i style="height:${Math.max(n/max*100,1)}%" title="${esc(label)}: ${minutesLabel(n)}"></i><span>${esc(label)}</span></div>`}).join(''))
   $('#weekly-chart').setAttribute('aria-label',`Combined agent time. ${chartLabels.join('. ')}`)
   const total=projects.reduce((a,p)=>a+p.minutes,0)||1
   renderMarkup('#project-insights',projects.length?projects.map(p=>`<div class="project-insight" style="--project:${color(p.color)}"><div><button data-inspect-project="${esc(p.name)}">${esc(p.name)} ↗</button><span>${minutesLabel(p.minutes)} · ${p.commits||0} commits</span></div><div class="project-insight-track"><i style="width:${Math.min(p.minutes/total*100,100)}%"></i></div></div>`).join(''):'<p class="empty-state">Projects will appear as your agents work.</p>')
@@ -139,7 +148,7 @@ function renderInsights(){
 // the sky of the hour (night, dawn, day, dusk) until a shift is picked by hand
 const skyOf=hour=>hour>=20||hour<6?'night':hour<8?'dawn':hour<18?'day':'dusk'
 function autoTheme(){if(!state.themeAuto)return;const hour=Number.isInteger(state.snapshot?.now?.hour)?state.snapshot.now.hour:new Date().getHours(),sky=skyOf(hour),theme=sky==='night'?'night':'day';if(theme!==state.theme||sky!==state.sky)setTheme(theme,sky)}
-function renderAll(){autoTheme();if(!state.snapshot.projects.some(p=>p.name===state.selectedProject))state.selectedProject=state.snapshot.projects[0]?.name||null;if(state.project&&!projectInfo(state.project))state.project=null;if(!state.snapshot.agents.some(a=>a.id===state.selected))state.selected=state.snapshot.agents[0]?.id||null;renderProjects();renderStatus();renderActivity();renderInsights();syncSceneSnapshot();renderTeam();renderBuildingDashboard();renderPeriod()}
+function renderAll(){state.loaded=true;indexAgents();autoTheme();if(!state.snapshot.projects.some(p=>p.name===state.selectedProject))state.selectedProject=state.snapshot.projects[0]?.name||null;if(state.project&&!projectInfo(state.project))state.project=null;if(!state.snapshot.agents.some(a=>a.id===state.selected))state.selected=state.snapshot.agents[0]?.id||null;renderProjects();renderStatus();renderActivity();renderInsights();syncSceneSnapshot();renderTeam();renderBuildingDashboard();renderPeriod()}
 function setView(view,{navigate=false}={}){
   state.view=view;$('#office').dataset.view=view;closeDirectory()
   $('#activity-panel').hidden=false;$('#insights-panel').hidden=false
@@ -149,7 +158,7 @@ function setView(view,{navigate=false}={}){
 }
 
 // ---------------------------------------------------------------- the tabs and their pages
-const BADGES={live:'LIVE FLOOR',today:'TIME CLOCK',week:'WEEK TOWER',month:'WALL CALENDAR',work:'DEPARTMENTS',timelapse:'TIMELAPSE'}
+const BADGES={live:'LIVE FLOOR',timelapse:'TIMELAPSE'}
 function renderTabs(){$('#view-badge').textContent=BADGES[state.tab]??'THE OFFICE';$$('button[data-tab]').forEach(b=>{const selected=b.dataset.tab===state.tab;b.setAttribute('aria-selected',String(selected));b.tabIndex=selected?0:-1});$('#scene-wrap').setAttribute('aria-labelledby',`tab-${state.tab}`);document.body.dataset.tab=state.tab;$('#quiet-toggle').hidden=state.tab!=='live'}
 function renderPeriod(){
   const unit=UNITS[state.tab],strip=$('#period-strip'),lapse=$('#lapse-bar')
@@ -162,7 +171,7 @@ function renderPeriod(){
   }
   $('#period-export').hidden=state.tab!=='month'
   if(state.tab==='timelapse')$$('[data-range]').forEach(b=>b.classList.toggle('selected',b.dataset.range===state.range))
-  $('#scene-caption-text').textContent=state.tab==='live'?'BUILT FROM THE ORIGINAL PIXELS.':`${(VIEWS.find(v=>v.id===state.tab)?.label||'').toUpperCase()} · ${(state.snapshot.period?.label||'').toUpperCase()}`
+  $('#scene-caption-text').textContent=state.tab==='live'?'THE PIXEL OFFICE, ONE DIMENSION DEEPER.':`${(VIEWS.find(v=>v.id===state.tab)?.label||'').toUpperCase()} · ${(state.snapshot.period?.label||'').toUpperCase()}`
 }
 let afterLoad=null
 // The month's stats as a file (the pixel office's Month Export, stats): a row a day, a column a project's agent-hours, then totals
@@ -187,7 +196,8 @@ function page(delta){const unit=UNITS[state.tab];if(!unit)return;const back=Math
 function pageTo(back){const unit=UNITS[state.tab];if(!unit)return;state.backs[state.tab]=Math.max(0,back);if(state.tab==='week'||state.tab==='work'){state.backs.week=state.backs[state.tab];state.backs.work=state.backs[state.tab]}loadView()}
 function loadView(){
   if(isLocal){$('#period-strip').classList.add('loading');clearTimeout(refreshTimer);refreshController?.abort();refreshController=null;refreshPending=false;refreshLocal();return}
-  state.snapshot=demoSnapshot({view:state.tab,back:state.backs[state.tab]??0,range:state.range});renderAll();afterLoad?.();afterLoad=null
+  // the sample: the live building at once, a replay once its range has come
+  const asked=`${state.tab}:${state.range}:${state.quiet}`;demoSnapshot({view:state.tab,range:state.range,quiet:state.quiet}).then(snapshot=>{if(asked!==`${state.tab}:${state.range}:${state.quiet}`)return;state.snapshot=snapshot;renderAll();afterLoad?.();afterLoad=null}).catch(()=>notify('The sample replay could not be loaded.'))
 }
 
 function filterProject(name){
@@ -202,30 +212,36 @@ function setCamera(view){
   state.camera=view;state.overview=view==='overview';$('#overview-setting').checked=state.overview;sceneApi?.setView(view)
   $('#camera-select').value=view
   $$('[data-camera]').forEach(b=>{b.classList.toggle('selected',b.dataset.camera===view);b.setAttribute('aria-pressed',String(b.dataset.camera===view))})
-  if(view==='front')requestAnimationFrame(sceneScroll)
+  if(view==='front')scheduleSceneScroll()
 }
 $('#explode-floors').addEventListener('click',()=>{state.exploded=!state.exploded;sceneApi?.setExploded(state.exploded);$('#explode-floors').setAttribute('aria-pressed',String(state.exploded));$('#explode-floors').classList.toggle('selected',state.exploded)})
 function closeDirectory(){$('#office').classList.remove('directory-open');$('#directory-toggle').setAttribute('aria-expanded','false')}
-$('#directory-toggle').addEventListener('click',()=>{const opened=$('#office').classList.toggle('directory-open');$('#directory-toggle').setAttribute('aria-expanded',String(opened));if(opened){$('#office').classList.add('inspector-collapsed');$('#agent-inspector').classList.remove('mobile-open');$('#directory-close').focus()}})
+$('#directory-toggle').addEventListener('click',()=>{const opened=$('#office').classList.toggle('directory-open');$('#directory-toggle').setAttribute('aria-expanded',String(opened));if(opened){$('#office').classList.add('inspector-collapsed');$('#agent-inspector').classList.remove('mobile-open');if(dirtyPanels.directory){renderProjects({force:true});renderTeam({force:true})}$('#directory-close').focus()}})
 $('#directory-close').addEventListener('click',()=>{closeDirectory();$('#directory-toggle').focus()})
 $('#camera-select').addEventListener('change',e=>setCamera(e.target.value))
 $('#pixel-setting').addEventListener('change',e=>{state.pixelScale=Number(e.target.value);sceneApi?.setPixelScale?.(state.pixelScale);savePreferences()})
 $('#facade-toggle').addEventListener('click',()=>{state.facade=!state.facade;sceneApi?.setFacade?.(state.facade);$('#facade-toggle').classList.toggle('selected',state.facade);$('#facade-toggle').setAttribute('aria-pressed',String(state.facade));$('#facade-toggle').setAttribute('aria-label',state.facade?'Open the brick facade':'Show the brick facade')})
-function setQuiet(value){state.quiet=Boolean(value);savePreferences();sceneApi?.setQuiet?.(state.quiet);for(const id of ['#quiet-toggle','#information-toggle']){$(id).classList.toggle('selected',state.quiet);$(id).setAttribute('aria-pressed',String(state.quiet))}$('#office').classList.toggle('quiet-information',state.quiet)}
+function setQuiet(value){const changed=Boolean(value)!==state.quiet;state.quiet=Boolean(value);savePreferences();sceneApi?.setQuiet?.(state.quiet);if(changed&&sceneApi&&state.tab==='live')loadView();for(const id of ['#quiet-toggle','#information-toggle']){$(id).classList.toggle('selected',state.quiet);$(id).setAttribute('aria-pressed',String(state.quiet))}$('#office').classList.toggle('quiet-information',state.quiet)}
 const typing = e => e.target.closest?.('input,textarea,select,[contenteditable]')
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&$('#agent-inspector').classList.contains('mobile-open')){$('#office').classList.add('inspector-collapsed');$('#agent-inspector').classList.remove('mobile-open')}
   if(e.key==='Escape'&&document.body.dataset.cinema==='true'){document.body.dataset.cinema='false';$('#fullscreen-button').setAttribute('aria-label','Enlarge the building')}
   if(e.key==='Escape'&&$('#office').classList.contains('directory-open')){closeDirectory();$('#directory-toggle').focus()}
-  // the pixel office's keys: 1–6 the tabs, p/n/c the pages, q Quiet, space the replay
+  // 1 Live, 2 Timelapse, q Quiet, space to play or pause the replay
   if(e.metaKey||e.ctrlKey||e.altKey||typing(e)||document.body.dataset.mode!=='app'||$('dialog[open]'))return
   const view=VIEWS.find(v=>v.key===e.key);if(view){e.preventDefault();setTab(view.id);return}
   if(e.key==='p'){page(1);return}if(e.key==='n'){page(-1);return}if(e.key==='c'){pageTo(0);return}
   if(e.key==='q'&&state.tab==='live'){setQuiet(!state.quiet);return}
   if(e.key===' '&&state.tab==='timelapse'){e.preventDefault();toggleLapse()}
 })
-const commands={browser:'npm install\nnpm run build:voxel\nnpm run voxel:live',editor:'npm install\nnpm run build:voxel\nnpm run package:voxel\ncode --install-extension dist/theoffice-voxel-1.0.0.vsix',agent:'npm install\nnpm run build:voxel\nnpm run package:voxel\nclaude --plugin-dir ./dist/theoffice-voxel-plugin'}
-function installTab(tab){$('#install-panel').setAttribute('aria-labelledby',`install-tab-${tab}`);$$('[data-install-tab]').forEach(b=>{const selected=b.dataset.installTab===tab;b.setAttribute('aria-selected',String(selected));b.tabIndex=selected?0:-1});$('#install-code').textContent=commands[tab];$('#install-explanation').textContent=tab==='browser'?'Run from the repository checkout with Node.js 24+. A token-protected local office opens using your actual saved activity.':tab==='editor'?'Builds an independent VS Code / Cursor extension. Then run “The Office / Voxel: Open Live Office” from the command palette. For Cursor, use “Install from VSIX…” with the same file.':'The build also produces a standalone agent plugin ZIP and extracted directory. In Claude, open a new session with this plugin directory and run /theoffice-voxel:office-voxel.'}
+const buildCommands = 'npm install\nnpm run build:voxel'
+const packageCommands = `${buildCommands}\nnpm run package:voxel`
+const commands = {
+  browser: `${buildCommands}\nnpm run voxel:live`,
+  editor: `${packageCommands}\ncode --install-extension dist/theoffice-voxel-${officeVersion}.vsix`,
+  agent: `${packageCommands}\nclaude --plugin-dir ./dist/theoffice-voxel-plugin`,
+}
+function installTab(tab){$('#install-panel').setAttribute('aria-labelledby',`install-tab-${tab}`);$$('[data-install-tab]').forEach(b=>{const selected=b.dataset.installTab===tab;b.setAttribute('aria-selected',String(selected));b.tabIndex=selected?0:-1});$('#install-code').textContent=commands[tab];$('#install-explanation').textContent=tab==='browser'?'The browser opens your local office at a private address and shows your saved activity.':tab==='editor'?'Builds an independent VS Code / Cursor extension. Then run “The Office / Voxel: Open Live Office” from the command palette. For Cursor, use “Install from VSIX…” with the same file.':'The build also produces a standalone agent plugin ZIP and extracted directory. In Claude, open a new session with this plugin directory and run /theoffice-voxel:office-voxel.'}
 function openDialog(id){$(id).showModal()}
 document.addEventListener('click',e=>{const projectOffice=e.target.closest('[data-inspect-project]');if(projectOffice){inspectProject(projectOffice.dataset.inspectProject);return}const floor=e.target.closest('[data-floor]');if(floor){focusFloor(floor.dataset.floor);return}const tabButton=e.target.closest('button[data-tab]');if(tabButton){if(document.body.dataset.mode!=='app')setMode(true);setTab(tabButton.dataset.tab);return}const pageButton=e.target.closest('[data-page]');if(pageButton){pageButton.dataset.page==='older'?page(1):pageButton.dataset.page==='newer'?page(-1):pageTo(0);return}const tick=e.target.closest('[data-back]');if(tick){pageTo(Number(tick.dataset.back));return}const exporting=e.target.closest('[data-export]');if(exporting){exportMonth(exporting.dataset.export);return}const range=e.target.closest('[data-range]');if(range){state.range=range.dataset.range;savePreferences();loadView();return}const speed=e.target.closest('[data-speed]');if(speed){sceneApi?.setLapse?.({speed:Number(speed.dataset.speed)});$$('[data-speed]').forEach(b=>b.classList.toggle('selected',b===speed));return}const select=e.target.closest('[data-select]');if(select){if(document.body.dataset.mode!=='app')setMode(true);setView('office');selectAgent(select.dataset.select);return}const launch=e.target.closest('[data-launch]');if(launch){setMode(true);return}if(e.target.closest('[data-install]')){installTab('browser');openDialog('#install-dialog');return}const close=e.target.closest('[data-close-dialog]');if(close){close.closest('dialog').close();return}if(e.target.closest('[data-settings]')){openDialog('#settings-dialog');return}const project=e.target.closest('[data-project]');if(project){filterProject(project.dataset.project);return}const camera=e.target.closest('[data-camera]');if(camera){setCamera(camera.dataset.camera);return}const view=e.target.closest('button[data-view]');if(view){setView(view.dataset.view,{navigate:true});return}const filter=e.target.closest('[data-activity-filter]');if(filter){state.activityFilter=filter.dataset.activityFilter;$$('[data-activity-filter]').forEach(b=>b.classList.toggle('selected',b===filter));renderActivity();return}const tab=e.target.closest('[data-install-tab]');if(tab){installTab(tab.dataset.installTab);return}const copy=e.target.closest('[data-copy]');if(copy)copyText(copy.dataset.copy)})
 $('#theme-toggle').addEventListener('click',()=>{state.themeAuto=false;setTheme(state.theme==='day'?'night':'day')})
@@ -245,7 +261,6 @@ $('#depth-toggle').addEventListener('click',()=>{const enabled=$('#depth-toggle'
 let sceneOnScreen=true
 const sceneVisibility=new IntersectionObserver(entries=>{sceneOnScreen=entries[0].isIntersecting;sceneApi?.setVisible?.(sceneOnScreen&&!document.hidden)},{rootMargin:'80px'})
 sceneVisibility.observe($('#scene-wrap'))
-document.addEventListener('visibilitychange',()=>sceneApi?.setVisible?.(!document.hidden&&sceneOnScreen))
 $('#reset-camera').addEventListener('click',()=>{state.overview=false;$('#overview-setting').checked=false;setCamera('front');savePreferences()})
 $('#zoom-in').addEventListener('click',()=>sceneApi?.zoomBy(1.2))
 $('#zoom-out').addEventListener('click',()=>sceneApi?.zoomBy(1/1.2))
@@ -278,9 +293,12 @@ async function refreshLocal(){
     if(stopped||document.hidden)return
     if(timedOut)throw new Error('Local activity timed out')
     if(controller.signal.aborted)return
-    if(!Array.isArray(snapshot.agents)||!Array.isArray(snapshot.projects)||!Array.isArray(snapshot.activity))throw new Error('Invalid snapshot')
+    if(!Array.isArray(snapshot.agents)||!Array.isArray(snapshot.projects)||!Array.isArray(snapshot.activity))if(!(snapshot?.unchanged===true&&state.rev&&snapshot.rev===state.rev))throw new Error('Invalid snapshot')
     // a page turned while this one was read: read the new one instead
-    if(url!==snapshotUrl()){refreshPending=true;return}
+    const currentUrl=snapshotUrl()
+    if(url.split('&rev=')[0]!==currentUrl.split('&rev=')[0]){refreshPending=true;return}
+    if(snapshot.unchanged===true){$('#period-strip')?.classList?.remove('loading');if(typeof afterLoad==='function'){afterLoad();afterLoad=null}return}
+    state.rev=typeof snapshot.rev==='string'?snapshot.rev:null;state.revKey=url.split('&rev=')[0]
     state.snapshot=snapshot;renderAll();$('#data-source').textContent='Local activity';$('#source-description').textContent=`${snapshot.agents.length} local sessions. Another shift at The Office.`;$('#period-strip')?.classList?.remove('loading');if(typeof afterLoad==='function'){afterLoad();afterLoad=null}
   }catch(error){
     if(!stopped&&!document.hidden&&(timedOut||!controller.signal.aborted)){$('#data-source').textContent='Refresh unavailable';$('#source-description').textContent='Could not refresh. Retrying in 10 seconds.';notify('Local activity is taking a moment. The office will retry.')}
@@ -304,26 +322,54 @@ function localVisibilityChanged(){
   else refreshLocal()
 }
 // The live floor is read every ten seconds; a page as it runs now every minute; a page of the past and a replay once.
-function snapshotUrl(){const tab=state.tab||'live';let url=`./api/snapshot?token=${encodeURIComponent(token)}`;if(tab!=='live'){url+=`&view=${tab}`;if(tab==='timelapse')url+=`&range=${state.range||'week'}`;else if(state.backs?.[tab])url+=`&back=${state.backs[tab]}`}return url}
+function snapshotUrl(){const tab=state.tab||'live';let url=`./api/snapshot?token=${encodeURIComponent(token)}`;if(tab==='timelapse')url+=`&view=timelapse&range=${state.range||'week'}`;else{if(state.quiet)url+='&quiet=1';if(state.theme==='night'||state.theme==='day')url+=`&shift=${state.theme}`}if(state.rev&&state.revKey===url)url+=`&rev=${encodeURIComponent(state.rev)}`;return url}
 function refreshEvery(){const tab=state.tab||'live';if(tab==='live')return 10000;if(tab==='timelapse'||state.backs?.[tab])return 0;return 60000}
 // Make the workspace interactive before loading and evaluating the 3D renderer.
-function hover(hit){const a=hit?.id&&state.snapshot.agents.find(a=>a.id===hit.id);const text=a?`${a.title||a.name} · ${a.doing||stateLabel(a)} · ${a.project}`:hit?.text;hoverTooltip.hidden=!text;if(text){hoverTooltip.textContent=text;const r=$('#scene-stage').getBoundingClientRect();hoverTooltip.style.left=`${Math.max(8,Math.min(hit.clientX-r.left+14,r.width-275))}px`;hoverTooltip.style.top=`${Math.max(8,Math.min(hit.clientY-r.top-40,r.height-45))}px`}}
-function layout({pages=1,floors=[]}={}){$('#scene-wrap').style.setProperty('--scene-pages',String(Math.max(1,Math.round(pages*1000)/1000)));renderMarkup('#floor-buttons',[...floors].sort((a,b)=>b-a).map(n=>`<button data-floor="${n}" aria-label="Inspect floor ${n}">${n}F</button>`).join('')+'<button data-floor="1" aria-label="Inspect the street lobby">G</button>');requestAnimationFrame(sceneScroll)}
-async function startScene(){if(sceneStarting||stopped)return;sceneStarting=true;$('#scene-error').hidden=true;$('#scene-loading').hidden=false;try{const {createOfficeScene}=await import('./scene.js');if(stopped)return;sceneApi=await createOfficeScene($('#scene'),{onSelect:(id,project)=>{if(document.body.dataset.mode!=='app')setMode(true);if(id)selectAgent(id);else if(project)inspectProject(project)},onHover:hover,onLayout:layout,onReady:({backend,revision})=>{$('#renderer-label').textContent=`${backend.toUpperCase()} / r${revision}`},lapse:lapseEvents});if(stopped){sceneApi.dispose();return}sceneApi.setTheme(state.theme,{sky:state.sky});sceneApi.setPlaying(state.playing);sceneApi.setQuiet?.(state.quiet);syncSceneSnapshot();sceneApi.setPixelScale?.(state.pixelScale);sceneApi.setExploration?.($('#depth-toggle').getAttribute('aria-pressed')==='true');sceneApi.setFacade?.(state.facade);sceneApi.setExploded(state.exploded);if(state.tab==='live')sceneApi.selectAgent(state.inspectorMode==='agent'?state.selected:null);sceneApi.setVisible?.(sceneOnScreen&&!document.hidden);if(state.camera==='project'&&state.selectedProject)focusProject(state.selectedProject);else sceneApi.setView(state.overview?'overview':state.camera);$('#scene-loading').hidden=true;document.body.dataset.sceneReady='true';renderTeam();sceneScroll()}catch(error){$('#scene-loading').hidden=true;$('#scene-error').hidden=false;$('#scene-error-message').textContent='This browser could not start the 3D renderer. Open the prototype in a recent Chrome, Edge, or Safari with graphics acceleration enabled.';console.error('Voxel office renderer:',error)}finally{sceneStarting=false}}
+function hover(hit){const a=hit?.id&&agentById.get(hit.id);const text=a?`${a.title||a.name} · ${a.doing||stateLabel(a)} · ${a.project}`:hit?.text||'';if(text!==lastHoverText){lastHoverText=text;hoverTooltip.hidden=!text;if(text)hoverTooltip.textContent=text}if(text){stageRect??=sceneStageEl.getBoundingClientRect();const r=stageRect;hoverTooltip.style.left=`${Math.max(8,Math.min(hit.clientX-r.left+14,r.width-275))}px`;hoverTooltip.style.top=`${Math.max(8,Math.min(hit.clientY-r.top-40,r.height-45))}px`}}
+function layout({pages=1,floors=[]}={}){sceneWrapEl.style.setProperty('--scene-pages',String(Math.max(1,Math.round(pages*1000)/1000)));sceneScrollRange=0;stageRect=null;renderMarkup('#floor-buttons',[...floors].sort((a,b)=>b-a).map(n=>`<button data-floor="${n}" aria-label="Inspect floor ${n}">${n}F</button>`).join('')+'<button data-floor="1" aria-label="Inspect the street lobby">G</button>');scheduleSceneScroll()}
+async function startScene(){if(sceneStarting||stopped)return;sceneStarting=true;$('#scene-error').hidden=true;$('#scene-loading').hidden=false;try{const {createOfficeScene}=await import('./scene.js');if(stopped)return;sceneApi=await createOfficeScene($('#scene'),{onSelect:(id,project)=>{if(document.body.dataset.mode!=='app')setMode(true);if(id)selectAgent(id);else if(project)inspectProject(project)},onHover:hover,onLayout:layout,onReady:({backend,revision})=>{$('#renderer-label').textContent=`${backend.toUpperCase()} / r${revision}`},lapse:lapseEvents});if(stopped){sceneApi.dispose();return}lastSceneSelected=null;sceneApi.setTheme(state.theme,{sky:state.sky});sceneApi.setPlaying(state.playing);sceneApi.setQuiet?.(state.quiet);syncSceneSnapshot();sceneApi.setPixelScale?.(state.pixelScale);sceneApi.setExploration?.($('#depth-toggle').getAttribute('aria-pressed')==='true');sceneApi.setFacade?.(state.facade);sceneApi.setExploded(state.exploded);if(state.tab==='live'&&state.inspectorMode==='agent'){lastSceneSelected=state.selected;sceneApi.selectAgent(state.selected)}sceneApi.setVisible?.(sceneOnScreen&&!document.hidden);if(state.camera==='project'&&state.selectedProject)focusProject(state.selectedProject);else sceneApi.setView(state.overview?'overview':state.camera);$('#scene-loading').hidden=true;document.body.dataset.sceneReady='true';renderTeam();scheduleSceneScroll()}catch(error){$('#scene-loading').hidden=true;$('#scene-error').hidden=false;$('#scene-error-message').textContent='This browser could not start the 3D renderer. Open the office in a recent Chrome, Edge, or Safari with graphics acceleration enabled.';console.error('Voxel office renderer:',error)}finally{sceneStarting=false}}
 function syncSceneSnapshot(){
-  if(!state.snapshot)return
+  if(!state.loaded||!state.snapshot)return
   // a snapshot of another tab (a reply still on its way) never reaches the scene
   if(state.snapshot.view&&state.snapshot.view!==state.tab&&!(state.snapshot.view==='live'&&!isLocal))return
   sceneApi?.setSnapshot?.(state.snapshot,{tab:state.tab})
+  if(state.tab==='live'&&state.snapshot?.drawing?.[state.theme])sceneApi?.setTheme?.(state.theme,{sky:state.sky})
   sceneApi?.setSelectedProject?.(state.selectedProject)
+  lastSceneSelected=null
 }
-function sceneScroll(){const wrap=$('#scene-wrap'),stage=$('#scene-stage');if(!wrap||!stage)return;const r=wrap.getBoundingClientRect(),range=r.height-stage.offsetHeight;sceneApi?.setScroll?.(range>1?Math.min(1,Math.max(0,-r.top/range)):0)}
-window.addEventListener('scroll',()=>requestAnimationFrame(sceneScroll),{passive:true})
+function updateScrollMetrics(){if(!sceneWrapEl||!sceneStageEl)return;sceneScrollRange=sceneWrapEl.offsetHeight-sceneStageEl.offsetHeight;stageRect=null}
+function sceneScroll(){if(!sceneWrapEl||!sceneStageEl)return;if(!sceneScrollRange)sceneScrollRange=Math.max(0,sceneWrapEl.offsetHeight-sceneStageEl.offsetHeight);const top=sceneWrapEl.getBoundingClientRect().top;sceneApi?.setScroll?.(sceneScrollRange>1?Math.min(1,Math.max(0,-top/sceneScrollRange)):0)}
+function scheduleSceneScroll(){if(scrollRaf)return;scrollRaf=requestAnimationFrame(()=>{scrollRaf=0;sceneScroll()})}
+window.addEventListener('scroll',()=>{stageRect=null;scheduleSceneScroll()},{passive:true})
+window.addEventListener('resize',updateScrollMetrics,{passive:true})
 // ---------------------------------------------------------------- the replay's controls
+const lapseClockEl=$('#lapse-clock'),lapseScrubEl=$('#lapse-scrub'),lapsePlayEl=$('#lapse-play'),lapseReelEl=$('#lapse-reel'),lapseVideoEl=$('#lapse-video')
+const reelCtx=lapseReelEl?.getContext('2d'),reelCache=document.createElement('canvas'),reelCacheCtx=reelCache.getContext('2d')
+let reelCssW=0,reelCssH=0,reelCachedW=0,reelCachedH=0,reelCachedLanes=null
+const reelObserver=lapseReelEl&&typeof ResizeObserver!=='undefined'?new ResizeObserver(entries=>{const r=entries[0].contentRect;reelCssW=r.width;reelCssH=r.height;if(r.width>0&&r.height>0&&state.tab==='timelapse')drawReel()}):null
+if(reelObserver)reelObserver.observe(lapseReelEl)
 let lapseState={playing:true,at:0,slots:1,label:'—',lanes:null}
+function buildReelCache(w,h,lanes){
+  reelCache.width=w;reelCache.height=h;reelCachedW=w;reelCachedH=h;reelCachedLanes=lanes
+  reelCacheCtx.clearRect(0,0,w,h);if(!lanes)return
+  const rows=[['sessions','#9ab86a'],['interns','#8fb0ff'],['commits','#b5d67f']],lh=h/3
+  rows.forEach(([key,fill],r)=>{const values=lanes[key]||[];let max=1;for(let i=0;i<values.length;i++)if(values[i]>max)max=values[i];const n=values.length||1;reelCacheCtx.fillStyle='#1f1a14';reelCacheCtx.fillRect(0,r*lh+lh-1,w,1);reelCacheCtx.fillStyle=fill;for(let i=0;i<values.length;i++){const v=values[i];if(!v)continue;const bh=Math.max(1,(v/max)*(lh-3));reelCacheCtx.fillRect(Math.floor(i/n*w),Math.round(r*lh+lh-1-bh),Math.max(1,Math.ceil(w/n)),Math.ceil(bh))}})
+}
 // The reel of the whole replay, as the pixel replay's: three lanes (sessions at work, interns, commits), each to its own scale, the playhead in gold
-function drawReel(){const canvas=$('#lapse-reel'),lanes=lapseState.lanes;if(!canvas)return;const w=canvas.width=Math.max(300,Math.round(canvas.clientWidth*(devicePixelRatio||1))),h=canvas.height=Math.max(40,Math.round(canvas.clientHeight*(devicePixelRatio||1)));const g=canvas.getContext('2d');g.clearRect(0,0,w,h);if(!lanes)return;const rows=[['sessions','#9ab86a'],['interns','#8fb0ff'],['commits','#b5d67f']],lh=h/3;rows.forEach(([key,color],r)=>{const values=lanes[key]||[],max=Math.max(1,...values),n=values.length||1;g.fillStyle='#1f1a14';g.fillRect(0,r*lh+lh-1,w,1);g.fillStyle=color;values.forEach((v,i)=>{if(!v)return;const bh=Math.max(1,(v/max)*(lh-3));g.fillRect(Math.floor(i/n*w),Math.round(r*lh+lh-1-bh),Math.max(1,Math.ceil(w/n)),Math.ceil(bh))})});const x=Math.round(lapseState.at/Math.max(1,lapseState.slots-1)*(w-2));g.fillStyle='#ffcf2e';g.fillRect(x,0,2,h)}
-function lapseEvents({playing,at,slots,label,lanes}={}){lapseState={...lapseState,...(playing!=null?{playing}:{}),...(at!=null?{at}:{}),...(slots!=null?{slots}:{}),...(label!=null?{label}:{}),...(lanes?{lanes}:{})};$('#lapse-clock').textContent=lapseState.label;const scrub=$('#lapse-scrub');if(document.activeElement!==scrub)scrub.value=String(Math.round(lapseState.at/Math.max(1,lapseState.slots-1)*1000));$('#lapse-play').textContent=lapseState.playing?'❚❚':'▶';$('#lapse-play').setAttribute('aria-label',lapseState.playing?'Pause the replay':'Play the replay');if(state.tab==='timelapse')drawReel();if(lapseRecorder&&lapseState.at>=lapseState.slots-1)setTimeout(()=>lapseRecorder?.state==='recording'&&lapseRecorder.stop(),900)}
+function drawReel(){if(!lapseReelEl||!reelCtx)return;const dpr=devicePixelRatio||1,w=Math.max(300,Math.round((reelCssW||lapseReelEl.clientWidth)*dpr)),h=Math.max(40,Math.round((reelCssH||lapseReelEl.clientHeight)*dpr));if(lapseReelEl.width!==w||lapseReelEl.height!==h){lapseReelEl.width=w;lapseReelEl.height=h}if(reelCachedW!==w||reelCachedH!==h||reelCachedLanes!==lapseState.lanes)buildReelCache(w,h,lapseState.lanes);reelCtx.clearRect(0,0,w,h);reelCtx.drawImage(reelCache,0,0);const x=Math.round(lapseState.at/Math.max(1,lapseState.slots-1)*(w-2));reelCtx.fillStyle='#ffcf2e';reelCtx.fillRect(x,0,2,h)}
+function lapseEvents({playing,at,slots,label,lanes}={}){
+  const prevPlaying=lapseState.playing,prevLabel=lapseState.label
+  if(playing!=null)lapseState.playing=playing
+  if(at!=null)lapseState.at=at
+  if(slots!=null)lapseState.slots=slots
+  if(label!=null)lapseState.label=label
+  if(lanes)lapseState.lanes=lanes
+  if(lapseState.label!==prevLabel)lapseClockEl.textContent=lapseState.label
+  if(document.activeElement!==lapseScrubEl)lapseScrubEl.value=String(Math.round(lapseState.at/Math.max(1,lapseState.slots-1)*1000))
+  if(lapseState.playing!==prevPlaying){lapsePlayEl.textContent=lapseState.playing?'❚❚':'▶';lapsePlayEl.setAttribute('aria-label',lapseState.playing?'Pause the replay':'Play the replay')}
+  if(state.tab==='timelapse')drawReel()
+  if(lapseRecorder&&lapseState.at>=lapseState.slots-1&&!lapseStopTimer)lapseStopTimer=setTimeout(()=>{lapseStopTimer=null;if(lapseRecorder?.state==='recording')lapseRecorder.stop()},900)
+}
 // One loop of the replay saved as a video, recorded from the canvas in this browser (the pixel replay's Save video)
 let lapseRecorder=null
 function recordLapse(){
@@ -334,8 +380,8 @@ function recordLapse(){
   if(!type){notify('This browser cannot record a video.');return}
   const chunks=[],recorder=new MediaRecorder(canvas.captureStream(30),{mimeType:type,videoBitsPerSecond:8e6})
   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-  recorder.onstop=()=>{lapseRecorder=null;$('#lapse-video').classList.remove('recording');$('#lapse-video').textContent='⤓ Video';const blob=new Blob(chunks,{type:type.split(';')[0]}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`the-office-timelapse-${state.range}.${type.includes('mp4')?'mp4':'webm'}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);notify('The replay is saved to your downloads.')}
-  lapseRecorder=recorder;$('#lapse-video').classList.add('recording');$('#lapse-video').textContent='● Stop'
+  recorder.onstop=()=>{clearTimeout(lapseStopTimer);lapseStopTimer=null;recorder.stream?.getTracks?.().forEach(t=>t.stop());lapseRecorder=null;lapseVideoEl.classList.remove('recording');lapseVideoEl.textContent='⤓ Video';const blob=new Blob(chunks,{type:type.split(';')[0]}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`the-office-timelapse-${state.range}.${type.includes('mp4')?'mp4':'webm'}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);notify('The replay is saved to your downloads.')}
+  lapseRecorder=recorder;lapseVideoEl.classList.add('recording');lapseVideoEl.textContent='● Stop'
   sceneApi?.setLapse?.({at:0,playing:true});recorder.start(250)
 }
 function toggleLapse(){sceneApi?.setLapse?.({playing:!lapseState.playing});lapseEvents({playing:!lapseState.playing})}
@@ -383,12 +429,12 @@ function focusFloor(floor){
 metricsTimer=setInterval(()=>{
   if(document.hidden||!$('#settings-dialog').open||!$('.performance-details').open)return
   const metrics=sceneApi?.getMetrics?.();if(!metrics)return
-  $('#performance-readout').textContent=`${metrics.backend} · ${Math.round(metrics.fps||0)} fps\n${metrics.geometries||0} geometries · ${metrics.instances||0} instance batches · ${metrics.labels||0} labels\nDisplay DPR ${metrics.nativeDpr||1} · render DPR ${metrics.dpr||1}\n${metrics.bufferWidth||0} × ${metrics.bufferHeight||0} pixels\n${metrics.ao||'off'}${metrics.aoSamples?` · ${metrics.aoSamples} samples · ${metrics.aoResolutionScale}×`:''}\nBloom ${metrics.postProcessing?'on':'off'}${metrics.postProcessing?` · threshold ${metrics.bloomThreshold}`:''}`
+  $('#performance-readout').textContent=`${metrics.backend} · ${Math.round(metrics.fps||0)} fps\n${metrics.voxels||0} voxels · ${metrics.city||0} in the city · ${metrics.parts||0} moving parts · ${metrics.labels||0} labels\nDisplay DPR ${metrics.nativeDpr||1} · render DPR ${metrics.dpr||1}\n${metrics.bufferWidth||0} × ${metrics.bufferHeight||0} pixels\n${metrics.ao||'off'}${metrics.aoSamples?` · ${metrics.aoSamples} samples · ${metrics.aoResolutionScale}×`:''}\nBloom ${metrics.postProcessing?'on':'off'}${metrics.postProcessing?` · threshold ${metrics.bloomThreshold}`:''}`
 },1000)
-$('#retry-scene').addEventListener('click',()=>{sceneApi?.dispose();$('#scene').replaceChildren();startScene()})
+$('#retry-scene').addEventListener('click',()=>{sceneApi?.dispose();sceneApi=null;lastSceneSelected=null;$('#scene').replaceChildren();startScene()})
 setMode(isLocal?params.get('mode')!=='website':params.get('mode')==='demo',false)
-setTheme(state.theme);setPlaying(state.playing);setQuiet(state.quiet);$('#overview-setting').checked=state.overview;$('#pixel-setting').value=String(state.pixelScale);setCamera(state.overview?'overview':state.camera);setView('office');renderTabs();if(state.snapshot)renderAll();startScene()
+setTheme(state.theme);setPlaying(state.playing);setQuiet(state.quiet);$('#overview-setting').checked=state.overview;$('#pixel-setting').value=String(state.pixelScale);setCamera(state.overview?'overview':state.camera);setView('office');renderTabs();startScene()
 if(isLocal)refreshLocal()
-else demoTimer=setInterval(()=>{if(!state.playing||document.hidden)return;renderActivity()},30000)
-document.addEventListener('visibilitychange',()=>{sceneApi?.setPlaying(!document.hidden&&state.playing);localVisibilityChanged()})
-window.addEventListener('pagehide',()=>{stopped=true;refreshPending=false;refreshController?.abort();clearTimeout(refreshTimer);clearInterval(demoTimer);clearInterval(metricsTimer);sceneVisibility.disconnect();sceneApi?.dispose()})
+else{loadView();demoTimer=setInterval(()=>{if(!state.playing||document.hidden||!state.loaded)return;renderActivity()},30000)}
+document.addEventListener('visibilitychange',()=>{sceneApi?.setVisible?.(!document.hidden&&sceneOnScreen);sceneApi?.setPlaying(!document.hidden&&state.playing);localVisibilityChanged()})
+window.addEventListener('pagehide',()=>{stopped=true;refreshPending=false;refreshController?.abort();clearTimeout(refreshTimer);clearInterval(demoTimer);clearInterval(metricsTimer);if(typeof scrollRaf!=='undefined'&&scrollRaf)cancelAnimationFrame(scrollRaf);if(typeof lapseStopTimer!=='undefined')clearTimeout(lapseStopTimer);if(typeof lapseRecorder!=='undefined'&&lapseRecorder?.state==='recording')lapseRecorder.stop();if(typeof reelObserver!=='undefined')reelObserver?.disconnect();sceneVisibility.disconnect();sceneApi?.dispose()})

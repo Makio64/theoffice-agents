@@ -2,7 +2,7 @@
   "name": "theoffice",
   "displayName": "The Office",
   "description": "A live pixel-art office of your coding agents, beside your editor.",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "publisher": "Makio64",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,10 @@
   ],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": true
+      "supported": "limited",
+      "restrictedConfigurations": [
+        "theoffice.nodePath"
+      ]
     },
     "virtualWorkspaces": false
   },
@@ -56,7 +59,7 @@
         "theoffice.nodePath": {
           "type": "string",
           "default": "node",
-          "scope": "machine",
+          "scope": "application",
           "description": "Node.js 24 or newer executable. Use an absolute path if Node is unavailable in the editor's PATH."
         },
         "theoffice.statusBarHeadcount": {

@@ -108,7 +108,7 @@ export function statsJson(stats) {
 export function csvCell(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : ''
   let s = String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+  if (/^[=+\-@|\t\r\n]/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

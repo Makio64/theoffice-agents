@@ -231,8 +231,8 @@ test('shutdown requires both the capability and an explicit same-origin POST', a
 
 test('voxel launcher accepts only bounded ports and supported switches', () => {
   assert.deepEqual(voxelArgs(['--port', '4519', '--open', '--demo']), { port: 4519, open: true, demo: true })
-  for (const args of [['--port'], ['--port', '65536'], ['--port', '-1'], ['--port', '1;touch'], ['--host', '0.0.0.0'], ['--view'], ['--view', 'files']]) assert.throws(() => voxelArgs(args))
-  assert.deepEqual(voxelArgs(['--view', 'month']), { port: 0, open: false, demo: false, view: 'month' })
+  for (const args of [['--port'], ['--port', '65536'], ['--port', '-1'], ['--port', '1;touch'], ['--host', '0.0.0.0'], ['--view'], ['--view', 'files'], ['--view', 'month']]) assert.throws(() => voxelArgs(args))
+  assert.deepEqual(voxelArgs(['--view', 'timelapse']), { port: 0, open: false, demo: false, view: 'timelapse' })
 })
 
 
@@ -326,34 +326,38 @@ test('project grouping keeps scrubbed and truncated name matches, duplicate rows
   assert.deepEqual(snapshot.projects[5].crew, [])
 })
 
-test('a snapshot request names one of the pixel office views, a bounded page, and a replay range only for the replay', async () => {
-  const { voxelSelection, voxelCollectOptions } = await import('../plugin/lib/voxel-dashboard.mjs')
+test('a snapshot request names the live building or its replay, a replay range only for the replay, the quiet floor only for the live one', async () => {
+  const { voxelSelection, voxelCollectOptions, VOXEL_VIEWS } = await import('../plugin/lib/voxel-dashboard.mjs')
   const select = query => voxelSelection(new URLSearchParams(query))
-  assert.deepEqual(select(''), { view: 'live', back: 0, range: null })
-  assert.deepEqual(select('view=month&back=3'), { view: 'month', back: 3, range: null })
-  assert.deepEqual(select('view=timelapse&range=yesterday'), { view: 'timelapse', back: 0, range: 'yesterday' })
-  assert.deepEqual(select('view=timelapse'), { view: 'timelapse', back: 0, range: 'week' })
-  for (const bad of ['view=../private', 'view=live&back=1', 'view=week&back=01', 'view=week&back=-1', 'view=week&back=99999', 'view=today&back=3661', 'view=week&range=week', 'view=timelapse&range=year', 'view=timelapse&back=1']) assert.throws(() => select(bad), bad)
+  assert.deepEqual([...VOXEL_VIEWS], ['live', 'timelapse'])
+  assert.deepEqual(select(''), { view: 'live', back: 0, range: null, quiet: false })
+  assert.deepEqual(select('quiet=1'), { view: 'live', back: 0, range: null, quiet: true })
+  assert.deepEqual(select('view=timelapse&range=yesterday'), { view: 'timelapse', back: 0, range: 'yesterday', quiet: false })
+  assert.deepEqual(select('view=timelapse'), { view: 'timelapse', back: 0, range: 'week', quiet: false })
+  for (const bad of ['view=../private', 'view=week', 'view=month&back=3', 'view=live&back=1', 'view=live&range=week', 'view=timelapse&range=year', 'view=timelapse&back=1', 'view=timelapse&quiet=1', 'quiet=yes']) assert.throws(() => select(bad), bad)
   assert.deepEqual(voxelCollectOptions({ view: 'live' }), { view: 'all', series: true, novi: false })
-  assert.deepEqual(voxelCollectOptions({ view: 'week', back: 2 }), { view: 'week', series: true, novi: false, back: 2 })
-  assert.deepEqual(voxelCollectOptions({ view: 'today', back: 0 }), { view: 'today', series: true, novi: false })
   assert.deepEqual(voxelCollectOptions({ view: 'timelapse', range: 'month' }), { view: 'all', range: 'month', timeline: true, series: true, novi: false })
 })
 
-test('each view and page is collected once, kept apart, and refused when out of bounds', async t => {
+test('each view is collected once, kept apart from the other, and carries the pixel office\'s own drawing of it', async t => {
   const calls = []
-  const app = await setup(t, { collectFacts: async options => { calls.push(options); return { ...fixture(), range: { kind: options.view, label: 'Page', days: ['2026-11-03', '2026-11-04'], back: options.back } } } })
+  const facts = JSON.parse(await fs.readFile(new URL('./fixtures/facts-sample.json', import.meta.url), 'utf8'))
+  const app = await setup(t, { collectFacts: async options => { calls.push(options); return facts } })
   const page = query => { const url = endpoint(app.url); for (const [k, v] of new URLSearchParams(query)) url.searchParams.set(k, v); return fetch(url) }
-  const month = await (await page('view=month&back=1')).json()
-  assert.equal(month.view, 'month')
-  assert.deepEqual(month.period.days, ['2026-11-03', '2026-11-04'])
-  assert.equal(month.period.back, 1)
-  await (await page('view=month&back=1')).json()
-  await (await page('view=week')).json()
-  assert.deepEqual(calls, [{ view: 'month', series: true, novi: false, back: 1 }, { view: 'week', series: true, novi: false }])
-  assert.equal((await page('view=month&back=abc')).status, 400)
+  const live = await (await page('')).json()
+  assert.equal(live.view, 'live')
+  for (const shift of ['night', 'day']) assert.match(live.drawing[shift], /^<svg [^>]*viewBox="0 0 544 \d+"/)
+  assert.notEqual(live.drawing.night, live.drawing.day, 'the building by night and by day, for the page\'s shift switch')
+  assert.ok(live.drawing.night.includes('id="v-'), 'ids prefixed for the voxel office\'s reader')
+  await (await page('')).json()
+  const quiet = await (await page('quiet=1')).json()
+  assert.notEqual(quiet.drawing.night, live.drawing.night, 'the quiet floor is another drawing')
+  const lapse = await (await page('view=timelapse&range=week')).json()
+  assert.match(lapse.drawing.lapse, /^<svg [^>]*data-timelapse=/)
+  assert.deepEqual(calls, [{ view: 'all', series: true, novi: false }, { view: 'all', series: true, novi: false }, { view: 'all', range: 'week', timeline: true, series: true, novi: false }])
+  assert.equal((await page('view=month')).status, 400)
   assert.equal((await page('view=live&range=week')).status, 400)
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
 })
 
 test('the presentation model carries what every view draws: desk classes and words, the page, the coat rack and the jobs', async () => {
@@ -397,4 +401,43 @@ test('a replay is cropped to where something happened, its slots bounded and its
   assert.equal(t.desks[1].agent, 'claude')
   assert.equal(t.meetings[0].name, 'm')
   assert.ok(t.commits.every(c => c.n > 0 && c.slot <= t.slots))
+})
+
+test('live snapshot supports per-shift drawing, rev short-circuit, and validates query bounds', async t => {
+  const { voxelSelection } = await import('../plugin/lib/voxel-dashboard.mjs')
+  const select = query => voxelSelection(new URLSearchParams(query))
+  assert.deepEqual(select('shift=night'), { view: 'live', back: 0, range: null, quiet: false, shift: 'night' })
+  assert.deepEqual(select('shift=day&rev=AbCd1234_xy'), { view: 'live', back: 0, range: null, quiet: false, shift: 'day', rev: 'AbCd1234_xy' })
+  for (const bad of ['shift=dusk', 'view=timelapse&shift=night', 'rev=short', 'rev=bad!value']) assert.throws(() => select(bad), bad)
+  let calls = 0
+  const app = await setup(t, { collectFacts: async () => { calls++; return fixture() } })
+  const page = query => { const url = endpoint(app.url); for (const [k, v] of new URLSearchParams(query)) url.searchParams.set(k, v); return fetch(url) }
+  const nightRes = await page('shift=night')
+  const night = await nightRes.json()
+  assert.ok(night.drawing.night && !night.drawing.day)
+  assert.equal(typeof night.rev, 'string')
+  assert.equal(nightRes.headers.get('cache-control'), 'no-store')
+  const unchangedRes = await page(`shift=night&rev=${night.rev}`)
+  assert.deepEqual(await unchangedRes.json(), { unchanged: true, rev: night.rev })
+  assert.equal(unchangedRes.headers.get('cache-control'), 'no-store')
+  assert.equal(unchangedRes.headers.get('etag'), null)
+  const day = await (await page('shift=day')).json()
+  assert.ok(day.drawing.day && !day.drawing.night)
+  assert.notEqual(day.rev, night.rev)
+  const full = await (await page('')).json()
+  assert.ok(full.drawing.night && full.drawing.day)
+  assert.equal(calls, 1, 'cached facts serve shift toggles and full requests without re-collecting')
+  assert.equal((await page('shift=dusk')).status, 400)
+  assert.equal((await page('rev=bad!')).status, 400)
+})
+
+test('fingerprinted Vite assets serve immutable private caching while unhashed assets stay no-cache', async t => {
+  const app = await setup(t)
+  const hashed = path.join(app.directory, 'assets/index-AbCd1234.js')
+  await fs.writeFile(hashed, 'export default 1')
+  const hashedRes = await fetch(new URL('/assets/index-AbCd1234.js', app.url))
+  assert.equal(hashedRes.status, 200)
+  assert.equal(hashedRes.headers.get('cache-control'), 'private, max-age=31536000, immutable')
+  const plainRes = await fetch(new URL('/assets/app.js', app.url))
+  assert.equal(plainRes.headers.get('cache-control'), 'private, no-cache')
 })

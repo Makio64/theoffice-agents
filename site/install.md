@@ -1,6 +1,6 @@
 # Install The Office
 
-The Office is a Claude Code plugin: a live pixel-art dashboard of your coding agents, in a pane beside the chat. These steps install it for the person who asked for it. They work from a Claude Code chat in the desktop app or in a terminal.
+The Office 2.0.0 shows the work of your coding agents in a live pixel-art dashboard. These steps install the Claude Code plugin from a chat in the desktop app or a terminal.
 
 ## 1. Install the plugin
 
@@ -16,14 +16,28 @@ If `claude` isn't on the PATH, which is usual on a computer with only the Claude
 
 ## 2. Check Node.js
 
-Run `node -v`. The Office's pane runs its collector with Node.js 24 or newer. If Node is missing or older than 24, tell the person to install Node.js 24 or newer from https://nodejs.org before opening it.
+Run `node -v`. The pane requires Node.js 24 or newer and Claude Code 2.1.308 or newer. If Node is missing or older than 24, tell the person to install Node.js 24 or newer from https://nodejs.org before opening the plugin.
 
 ## 3. Open it
 
 Tell the person to start a new session (the current one keeps the plugins it loaded) and type `/theoffice`.
 
+## Other hosts and the macOS menu bar
+
+For these installations, run the commands from a [checkout of The Office](https://github.com/Makio64/theoffice-agents) with Node.js 24 or newer.
+
+- **Codex, Antigravity and Cursor** use the folder built by `npm run package:plugin`. Follow the [setup steps for your host](https://github.com/Makio64/theoffice-agents/blob/main/docs/guide.md#cursor-antigravity-and-codex). The separate sidecar package is for older Antigravity builds.
+- **VS Code and compatible editors** can install the extension built by `npm run package:editor`. Choose **Extensions: Install from VSIX…** and select the `.vsix` file in `dist/`.
+- **macOS menu bar** requires the Xcode Command Line Tools. Run `npm run tray` to try it. [Starting at login](https://github.com/Makio64/theoffice-agents/blob/main/integrations/macos/README.md#start-the-counter-at-login) is optional.
+
+## Updates
+
+To update Claude Code’s plugin, run `claude plugin marketplace update makio64`, then `claude plugin update theoffice@makio64` and start a new session.
+
+To check the version of a checkout, run `node plugin/scripts/office.mjs update --check`. The menu bar also offers **Check for Updates…**. These checks fetch release metadata and compare versions. Installation is a separate step. Automatic menu bar checks are off by default.
+
 ## Good to know
 
 - In a Claude Code terminal session the person can also type `/plugin install theoffice --marketplace Makio64/theoffice-agents` themselves. In the desktop app a typed `/plugin` command only opens Settings → Plugins.
 - `claude plugin list` shows `theoffice@makio64` once it's installed; `claude plugin uninstall theoffice@makio64` removes it.
-- Everything the plugin runs, reads and writes is listed in its README: https://github.com/Makio64/theoffice-agents/blob/main/plugin/README.md. It reads the agents' session files on this computer and sends nothing anywhere.
+- The dashboard is local by default and has no telemetry. A host can receive a private dashboard link, counts or requested chat exports. Frame shares a read-only view over unencrypted HTTP when enabled. See [what the plugin reads and writes](https://github.com/Makio64/theoffice-agents/blob/main/plugin/README.md#what-it-does-on-your-computer).

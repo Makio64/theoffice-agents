@@ -17,7 +17,16 @@
 // floor's, lent by the composer (ctx.floors: scene files never import each other). No node:* imports (the desktop mod
 // loads lib/svg.mjs, which imports this file).
 import { clip, fmtAgentTime } from './format.mjs'
-import { LAPSE_WORDS, cropTimeline, fnv1a, lapseSlot } from './model.mjs'
+import { LAPSE_WORDS, cropTimeline, fnv1a, lapseSlot as rawLapseSlot } from './model.mjs'
+
+const SLOT_CACHE = new WeakMap()
+function lapseSlot(tl, i) {
+  let arr = SLOT_CACHE.get(tl)
+  if (!arr) { arr = []; SLOT_CACHE.set(tl, arr) }
+  let v = arr[i]
+  if (v === undefined) { v = rawLapseSlot(tl, i); arr[i] = v }
+  return v
+}
 import {
   AGENT_IDS, CAST, CLOUD_BOX, HEAD, INFO, K, ROLE, ROW, SKY, SUN_TONES, SW, WEEKDAY, aT, agentId, backdrop, ceilingLight, clamp, cloudTint, dayOf, defineSprites,
   esc, fitGroups, floorPlate, nameplate, num0, onPage, paint, pixRuns, platesSvg, plural, pose, r1, sceneHeader, signBox, spans, textW, txt, use,
@@ -176,14 +185,22 @@ export function coarsen(tl, c) {
  * lights; `stride` one, for the sun and the moon, whose pace stays even over keys of a sixth of a second in a month.
  */
 function replayClock(ctx, S, b) {
+  const cKey = ctx.lapseCache?.rc ? `${S}:${b}:${ctx.animate ? 1 : 0}` : null
+  const hit = cKey ? ctx.lapseCache.rc.get(cKey) : undefined
+  if (hit !== undefined) return hit
   const D = loopSeconds(S)
   const dec = D < 100 ? 1e5 : D < 1000 ? 1e6 : 1e7
   const at = (d) => (sec) => {
     const v = Math.round((sec / D) * d) / d
-    return v <= 0 ? '0' : v >= 1 ? '1' : String(v).replace(/^0\./, '.')
+    if (v <= 0) return '0'
+    if (v >= 1) return '1'
+    const s = String(v)
+    return s.charCodeAt(0) === 48 && s.charCodeAt(1) === 46 ? s.slice(1) : s
   }
   const kt = at(dec)
-  return { S, D, b, animate: ctx.animate && S > 1, kt, glide: at(dec / 100), stride: at(dec / 10), keys: Array.from({ length: S }, (_, i) => kt(i * SLOT_SECONDS)) }
+  const out = { S, D, b, animate: ctx.animate && S > 1, kt, glide: at(dec / 100), stride: at(dec / 10), keys: Array.from({ length: S }, (_, i) => kt(i * SLOT_SECONDS)) }
+  if (cKey) ctx.lapseCache.rc.set(cKey, out)
+  return out
 }
 
 /** A discrete animation of `attr` through per-slot `states`, one key where the state changes ('' when it never does). */
@@ -1155,9 +1172,20 @@ function reelSvg(ctx, R, M, tl, X0, X1, top) {
  * busiest slot's time.
  */
 function lapseClock(ctx, R, tl, x, y, fill = ROLE.title) {
+  const cKey = ctx.lapseCache?.clock ? `${R.S}:${R.b}:${R.animate}:${x}:${y}:${fill}` : null
+  const hit = cKey ? ctx.lapseCache.clock.get(cKey) : undefined
+  if (hit !== undefined) {
+    if (hit.clk) use(ctx, 'lp-clk')
+    return hit.out
+  }
   const labels = Array.from({ length: R.S }, (_, i) => lapseSlot(tl, i).label)
   const open = `<text x="${r1(x)}" y="${r1(y)}" font-size="${INFO.size}" text-anchor="end" fill="${fill}">`
-  if (!R.animate) return `${open}${esc(labels[R.b] ?? '')}</text>`
+  if (!R.animate) {
+    const out = `${open}${esc(labels[R.b] ?? '')}</text>`
+    if (cKey) ctx.lapseCache.clock.set(cKey, { out, clk: false })
+    return out
+  }
+  const hadClk = ctx.defs.has('lp-clk')
   const month = tl.kind === 'month'
   const parts = labels.map((l) => (month ? /^(\S+) (\d+) (\d\d):(\d\d)$/ : /^(\S+) ()(\d\d):(\d\d)$/).exec(l)?.slice(1) ?? ['', '', '00', '00'])
   // a part is its glyphs slot by slot, or its text when it never changes
@@ -1171,6 +1199,8 @@ function lapseClock(ctx, R, tl, x, y, fill = ROLE.title) {
       if (!best || out.length < best.length) best = out
     }
   }
+  const clk = !hadClk && ctx.defs.has('lp-clk')
+  if (cKey) ctx.lapseCache.clock.set(cKey, { out: best, clk })
   return best
 }
 
@@ -1249,9 +1279,14 @@ const STREET = 56
  */
 export function sceneTimelapse(ctx, y0, level = LAPSE_LADDER[0]) {
   const lv = level ?? LAPSE_LADDER[0]
-  const raw = lapseTimeline(ctx.f)
+  const lc = ctx.lapseCache
+  const raw = lc ? (lc.raw === undefined ? (lc.raw = lapseTimeline(ctx.f)) : lc.raw) : lapseTimeline(ctx.f)
   if (!raw || !raw.desks.length || !raw.slots) return emptyScene(ctx, y0, raw)
-  const tl = lv.coarse > 1 ? coarsen(raw, lv.coarse) : raw
+  let tl = lc?.tl.get(lv.coarse)
+  if (!tl) {
+    tl = lv.coarse > 1 ? coarsen(raw, lv.coarse) : raw
+    lc?.tl.set(lv.coarse, tl)
+  }
   const { W } = ctx
   // ---- horizontal plan: the left pier carries the floor numbers, the rooms between the piers
   const numW = plaqueW('9F')
@@ -1261,59 +1296,70 @@ export function sceneTimelapse(ctx, y0, level = LAPSE_LADDER[0]) {
   // the meeting room is one row of tables (stacked, they took a fifth of a week's drawing): as many as fit the floor,
   // the meetings beyond them on its +N
   const fitTables = clamp(Math.floor((IW - 6 + 4) / (CELL_W + 4)), 1, lv.tables || 1)
-  const M = modelOf(ctx, tl, { ...lv, tables: Math.min(lv.tables, fitTables) })
+  const tables = Math.min(lv.tables, fitTables)
+  const mKey = `${lv.level}:${lv.seats}:${lv.rooms}:${lv.walkers}:${lv.doze}:${lv.interns}:${tables}:${lv.coarse}`
+  let M = lc?.model.get(mKey)
+  if (!M) {
+    M = modelOf(ctx, tl, { ...lv, tables })
+    lc?.model.set(mKey, M)
+  }
   const R = replayClock(ctx, M.S, M.b)
   ctx.lapse = { R, night: M.night, tl }
   ctx.night = M.night[M.b]
-  const items = M.rooms.map((r) => roomItem(r, IW, ctx.color(r.name)))
-  if (M.tables.length) items.push(meetingItem(M.tables, IW))
-  const bands = pack(items, IW, IX0)
-  // ---- vertical plan: the floors, the street front and its sidewalk, the reel under it, the lines
-  let y = y0 + SKY + 5
-  for (const b of bands) {
-    b.top = y
-    y += b.h + SLAB_TL
+  // Body markup (everything below/outside sceneHeader's sky and roof) depends only on level + fine, never sky/roof.
+  const bKey = lc ? `${mKey}:${ctx.fine ? 1 : 0}:${y0}` : null
+  let cachedBody = bKey ? lc.body.get(bKey) : null
+  if (!cachedBody) {
+    const bCtx = { ...ctx, defs: new Map() }
+    const items = M.rooms.map((r) => roomItem(r, IW, bCtx.color(r.name)))
+    if (M.tables.length) items.push(meetingItem(M.tables, IW))
+    const bands = pack(items, IW, IX0)
+    // ---- vertical plan: the floors, the street front and its sidewalk, the reel under it, the lines
+    let y = y0 + SKY + 5
+    for (const b of bands) {
+      b.top = y
+      y += b.h + SLAB_TL
+    }
+    const lobbyTop = y
+    const groundY = lobbyTop + STREET
+    const reelTop = groundY + 4 + 6
+    const cast = AGENT_IDS.filter((a) => M.rooms.some((r) => r.seats.some((s) => s.agent.includes(a))))
+    const lines = []
+    if (M.hidden > 0) lines.push([`+${plural(M.hidden, 'more project')} without a room`, ROLE.dim])
+    if (tl.more > 0) lines.push([`+${plural(tl.more, 'more session')} not drawn`, ROLE.dim])
+    const castRow = cast.length > 1 || (cast.length === 1 && cast[0] !== 'claude')
+    const nLines = (lines.length ? 1 : 0) + (castRow ? 1 : 0)
+    const H = reelTop + REEL_LANES_H + (nLines ? nLines * 9 + 2 : 2) - y0
+    const clockW = Math.max(...Array.from({ length: M.S }, (_, i) => textW(lapseSlot(tl, i).label, INFO.size)))
+    let tail = paintBands(bCtx, R, M, bands, IX0, IW)
+    const front = streetFront(bCtx, R, M, lobbyTop, STREET, IX0, IX1)
+    tail += front.facade + paint([[0, groundY, W, 3, K.walk], [0, groundY + 3, W, 1, K.walkD]]) +
+      `<path stroke="${K.walkD}" stroke-width="3" stroke-dasharray="1 11" d="M5 ${groundY + 1.5}H${W}"/>` + front.street + walkersSvg(bCtx, R, M, groundY)
+    tail += plaques(bCtx, [['1F', lobbyTop + 2], ...bands.map((b, i) => [`${bands.length - i + 1}F`, b.top + 2])], BX0 + 1, numW)
+    tail += backdrop(bCtx, [[0, groundY + 4, W, y0 + H - groundY - 4, K.ground]])
+    tail += reelSvg(bCtx, R, M, tl, 8, W - 8, reelTop)
+    let ly = reelTop + REEL_LANES_H + 7
+    let marks = ''
+    if (lines.length) {
+      marks += spans(8, ly, 5, fitGroups(lines, W - 16, 5))
+      ly += 9
+    }
+    if (castRow) marks += castLine(bCtx, cast, 8, ly)
+    tail += onPage(bCtx, marks)
+    const busiest = lapseSlot(tl, M.b).label
+    const alt = `The Office timelapse, ${LAPSE_WORDS[tl.kind]}${tl.label ? ` (${tl.label})` : ''}: ` +
+      `${plural(M.sessions, 'session')} in ${plural(M.projects, 'project')}, ` +
+      `busiest ${busiest} with ${M.atWork[M.b]} at work`
+    cachedBody = { tail, H, groundY, clockW, alt, defs: bCtx.defs }
+    if (bKey) lc.body.set(bKey, cachedBody)
   }
-  const lobbyTop = y
-  const groundY = lobbyTop + STREET
-  const reelTop = groundY + 4 + 6
-  const cast = AGENT_IDS.filter((a) => M.rooms.some((r) => r.seats.some((s) => s.agent.includes(a))))
-  const lines = []
-  if (M.hidden > 0) lines.push([`+${plural(M.hidden, 'more project')} without a room`, ROLE.dim])
-  if (tl.more > 0) lines.push([`+${plural(tl.more, 'more session')} not drawn`, ROLE.dim])
-  const castRow = cast.length > 1 || (cast.length === 1 && cast[0] !== 'claude')
-  const nLines = (lines.length ? 1 : 0) + (castRow ? 1 : 0)
-  const H = reelTop + REEL_LANES_H + (nLines ? nLines * 9 + 2 : 2) - y0
-  // ---- the header: the sign's lines, the replayed clock in gold right after the play mark, so it reads as the
-  // replay's time; the replayed sky
   ctx.clock = { hm: '', live: false }
-  const clockW = Math.max(...Array.from({ length: M.S }, (_, i) => textW(lapseSlot(tl, i).label, INFO.size)))
-  const clock = ['', ROLE.accent, { w: clockW, join: ' ', at: (x, y) => lapseClock(ctx, R, tl, x + clockW, y, ROLE.accent) }]
+  const clock = ['', ROLE.accent, { w: cachedBody.clockW, join: ' ', at: (x, y) => lapseClock(ctx, R, tl, x + cachedBody.clockW, y, ROLE.accent) }]
   const info = [['▶', ROLE.accent], clock, [LAPSE_WORDS[tl.kind], ROLE.title], [plural(M.sessions, 'session'), ROLE.title],
     [plural(M.internsIn, 'intern'), ROLE.intern], [plural(M.commitsIn, 'commit'), ROLE.ship]]
-  let s = sceneHeader(ctx, y0, { view: 'timelapse', when: tl.label || LAPSE_WORDS[tl.kind], info, groundY, sky: lapseSky(ctx, R, M, tl), shift: '' }).svg
-  // ---- the floors, the street front on its sidewalk, the walkers
-  s += paintBands(ctx, R, M, bands, IX0, IW)
-  const front = streetFront(ctx, R, M, lobbyTop, STREET, IX0, IX1)
-  s += front.facade + paint([[0, groundY, W, 3, K.walk], [0, groundY + 3, W, 1, K.walkD]]) +
-    `<path stroke="${K.walkD}" stroke-width="3" stroke-dasharray="1 11" d="M5 ${groundY + 1.5}H${W}"/>` + front.street + walkersSvg(ctx, R, M, groundY)
-  s += plaques(ctx, [['1F', lobbyTop + 2], ...bands.map((b, i) => [`${bands.length - i + 1}F`, b.top + 2])], BX0 + 1, numW)
-  // ---- under the sidewalk: the ground (backdrop), the reel, the lines
-  s += backdrop(ctx, [[0, groundY + 4, W, y0 + H - groundY - 4, K.ground]])
-  s += reelSvg(ctx, R, M, tl, 8, W - 8, reelTop)
-  let ly = reelTop + REEL_LANES_H + 7
-  let marks = ''
-  if (lines.length) {
-    marks += spans(8, ly, 5, fitGroups(lines, W - 16, 5))
-    ly += 9
-  }
-  if (castRow) marks += castLine(ctx, cast, 8, ly)
-  s += onPage(ctx, marks)
-  const busiest = lapseSlot(tl, M.b).label
-  const alt = `The Office timelapse, ${LAPSE_WORDS[tl.kind]}${tl.label ? ` (${tl.label})` : ''}: ` +
-    `${plural(M.sessions, 'session')} in ${plural(M.projects, 'project')}, ` +
-    `busiest ${busiest} with ${M.atWork[M.b]} at work`
-  return { svg: s, h: H, alt, kind: tl.kind, slots: M.S, loop: R.D, busiest: M.b, atWork: M.atWork }
+  const head = sceneHeader(ctx, y0, { view: 'timelapse', when: tl.label || LAPSE_WORDS[tl.kind], info, groundY: cachedBody.groundY, sky: lapseSky(ctx, R, M, tl), shift: '' }).svg
+  for (const [k, val] of cachedBody.defs) if (!ctx.defs.has(k)) ctx.defs.set(k, val)
+  return { svg: head + cachedBody.tail, h: cachedBody.H, alt: cachedBody.alt, kind: tl.kind, slots: M.S, loop: R.D, busiest: M.b, atWork: M.atWork }
 }
 
 // Nothing to replay: the building closed for the range (a dark room with tidy desks, a sign), the street front by the

@@ -134,7 +134,7 @@ export function mountDialogue({ autoStart = true } = {}) {
   resize.observe(panel);
 
   function finish() {
-    cancelAnimationFrame(frame);
+    clearTimeout(frame);
     frame = 0;
     while (count < letters.length) letters[count++].classList.add('on');
     panel.dataset.typing = 'false';
@@ -142,7 +142,8 @@ export function mountDialogue({ autoStart = true } = {}) {
   }
 
   function render() {
-    cancelAnimationFrame(frame);
+    clearTimeout(frame);
+    frame = 0;
     visual.replaceChildren();
     letters = [];
     count = 0;
@@ -162,16 +163,17 @@ export function mountDialogue({ autoStart = true } = {}) {
     pageButton.setAttribute('aria-label', 'Finish the message');
     for (const button of topicButtons) button.setAttribute('aria-pressed', String(button.dataset.dialogueTopic === topic));
     drawTopicMenu();
-    if (motion.matches) { finish(); return; }
-    let from;
-    const type = (now) => {
-      from ??= now;
-      const to = Math.min(letters.length, Math.floor((now - from) * 36 / 1000) + 1);
+    if (motion.matches || document.hidden) { finish(); return; }
+    // Reveal 3 letters every ~83 ms (exact 36 letters/s pace) instead of 60 Hz rAF class flips.
+    const from = performance.now();
+    const tick = () => {
+      if (destroyed || document.hidden) { finish(); return; }
+      const to = Math.min(letters.length, Math.floor((performance.now() - from) * 36 / 1000) + 3);
       while (count < to) letters[count++].classList.add('on');
-      if (count < letters.length) frame = requestAnimationFrame(type);
+      if (count < letters.length) frame = setTimeout(tick, 83);
       else finish();
     };
-    frame = requestAnimationFrame(type);
+    tick();
   }
 
   function explain(next) {
@@ -284,7 +286,7 @@ export function mountDialogue({ autoStart = true } = {}) {
     destroy() {
       destroyed = true;
       listeners.abort();
-      cancelAnimationFrame(frame);
+      clearTimeout(frame);
       cancelAnimationFrame(measureFrame);
       clearTimeout(travelTimer);
       travelEnd?.abort();

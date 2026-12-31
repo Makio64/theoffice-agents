@@ -1,6 +1,6 @@
 /* A 64-second day, sharing the office's pixel palette and the trailer's layered light. */
 .simple-office .sky.scenery { background: #04071a; }
-.scenery-wash { position: absolute; inset: 0; background-position: left bottom; background-repeat: repeat-x; opacity: 0; animation-duration: 64s; animation-delay: var(--scenery-delay, 0s); animation-iteration-count: infinite; animation-timing-function: linear; }
+.scenery-wash { position: absolute; inset: 0; background-position: left bottom; background-repeat: repeat-x; opacity: 0; animation-duration: 64s; animation-delay: var(--scenery-delay, 0s); animation-iteration-count: infinite; animation-timing-function: steps(64, end); }
 .scenery-night { opacity: 1; }
 .scenery-dawn { animation-name: scenery-dawn; }
 .scenery-day { animation-name: scenery-day; }
@@ -8,7 +8,7 @@
 @keyframes scenery-dawn { 0%, 20% { opacity: 0; } 25%, 45% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes scenery-day { 0%, 45% { opacity: 0; } 50%, 70% { opacity: 1; } 75%, 100% { opacity: 0; } }
 @keyframes scenery-dusk { 0%, 70% { opacity: 0; } 75%, 95% { opacity: 1; } 100% { opacity: 0; } }
-.simple-office .scenery .stars { display: block; animation: scenery-stars 64s linear var(--scenery-delay, 0s) infinite; }
+.simple-office .scenery .stars { display: block; animation: scenery-stars 64s steps(64, end) var(--scenery-delay, 0s) infinite; }
 @keyframes scenery-stars { 0%, 20%, 100% { opacity: 1; } 25%, 95% { opacity: 0; } }
 .simple-office .scenery .scenery-orb { display: block; top: 0; left: 0; }
 .scenery-orb-track { display: block; width: 54px; height: 54px; animation-duration: 64s; animation-delay: var(--scenery-delay, 0s); animation-iteration-count: infinite; animation-timing-function: steps(96, end); }

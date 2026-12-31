@@ -108,7 +108,7 @@ export function fingerprintSite(root) {
   fs.writeFileSync(path.join(root, 'assets/manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   const pageManifest = {}
   const rewrites = []
-  const revalidating = new Set(['og.png', 'apple-touch-icon.png', 'install.md', 'assets/manifest.json', 'assets/pages.json'])
+  const revalidating = new Set(['og.png', 'apple-touch-icon.png', 'install.md', 'releases.json', 'assets/manifest.json', 'assets/pages.json'])
   for (const [file, html] of pages) {
     const generated = `assets/pages/${file}`
     pageManifest[file] = generated

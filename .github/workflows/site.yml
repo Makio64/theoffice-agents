@@ -12,7 +12,10 @@ on:
       - package.json
       - package-lock.json
       - scripts/build-site.mjs
+      - scripts/build-release-manifest.mjs
       - .github/workflows/site.yml
+  release:
+    types: [published]
   workflow_dispatch:
 
 # a newer push replaces a run still going
@@ -28,10 +31,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
+      - name: Read the latest published release for the update checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name | ltrimstr("v")')
+          echo "THEOFFICE_SITE_VERSION=$version" >> "$GITHUB_ENV"
       - run: npm run build:site
       - uses: actions/upload-pages-artifact@v5
         with:

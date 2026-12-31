@@ -23,6 +23,8 @@ function fixture(t) {
   }
   const renderer = Object.create(Renderer.prototype)
   renderer._initialized = true
+  renderer.frameAutoUpdate = true
+  renderer.backend = { resolveTimestamps() {} }
   renderer._inspector = {
     isRunning: false,
     finish() { this.isRunning = false; events.push('inspector finish') },
@@ -51,7 +53,7 @@ test('suspension removes the installed renderer clock after clearing the public 
   await app.renderer.setAnimationLoop(app.frame)
   app.clock.tick()
   assert.equal(app.appFrames, 1)
-  // Three 0.187's public null callback alone leaves its node-frame RAF running.
+  // Three 0.188's public null callback alone leaves its node-frame RAF running.
   await app.renderer.setAnimationLoop(null)
   const nodeFramesBefore = app.nodeFrames
   app.clock.tick()

@@ -13,10 +13,11 @@ export const EASES = {
 }
 
 export const round = (n, d = 3) => Math.round(n * 10 ** d) / 10 ** d
-export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 const rich = (s) => esc(s).replace(/\*([^*]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>')
+const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
 /** A caption as the storyboard draws it (promo/boards.mjs captionHtml): `*word*` in the neon's yellow. */
-const capHtml = (c) => `<div class="cap${c.plain ? ' plain' : ''}${c.band ? ' band' : ''}"${c.fx ? ` data-fx="${c.fx}"` : ''} style="top:${c.y}px;font-size:${c.size ?? (c.band ? 74 : 56)}px"><span>${rich(c.text)}</span></div>`
+const capHtml = (c) => `<div class="cap${c.plain ? ' plain' : ''}${c.band ? ' band' : ''}"${c.fx ? ` data-fx="${esc(c.fx)}"` : ''} style="top:${num(c.y, 0)}px;font-size:${num(c.size, c.band ? 74 : 56)}px"><span>${rich(c.text)}</span></div>`
 
 /** The times of the letters the edit's text boxes type (box.js), in seconds of the video: a blip each (export.mjs). */
 export function letterTimes(edit, panels) {

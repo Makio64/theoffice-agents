@@ -4,13 +4,14 @@ import fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { collect } from './collect.mjs'
 import { AGENT_IDS, CAST } from './cast.mjs'
 import { safeText, redact } from './format.mjs'
 import { KINDS, jobTitle } from './activity.mjs'
 import { ROLE_HEX, cropTimeline, deskClass, projectSlots } from './model.mjs'
 import { deskWords } from './voxel-model.mjs'
+import { renderSvg, renderTimelapse } from './svg.mjs'
 import { httpRepresentation, sendHttpRepresentation } from './http-response.mjs'
 
 const HOST = '127.0.0.1'
@@ -37,27 +38,39 @@ function deskStatus(desk) {
   return 'idle'
 }
 
-/** The views the voxel office draws, as the pixel office's tabs, and the bounds of their calendar pages (lib/dashboard.mjs). */
-export const VOXEL_VIEWS = Object.freeze(['live', 'today', 'week', 'month', 'work', 'timelapse'])
+/** The views the voxel office draws: the pixel office's live building and its replay, each given depth. */
+export const VOXEL_VIEWS = Object.freeze(['live', 'timelapse'])
 export const LAPSE_RANGES = Object.freeze(['yesterday', 'week', 'month'])
-const BACK_LIMIT = { today: 3660, week: 520, month: 1200, work: 520 }
 
-/** A snapshot request's view, page and replay range, from its query: anything else is refused before it reaches the collector. */
+const REV_RE = /^[A-Za-z0-9_-]{8,64}$/
+const HASHED_ASSET_RE = /^\/assets\/.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|svg|png|webp)$/
+
+/**
+ * A snapshot request's view, replay range and quiet floor (the live building with its names alone), from its query:
+ * anything else is refused before it reaches the collector.
+ */
 export function voxelSelection(params) {
   const view = params.get('view') ?? 'live'
   if (!VOXEL_VIEWS.includes(view)) throw new Error('Invalid view')
-  const raw = params.get('back')
-  if (raw != null && (!/^(0|[1-9]\d{0,3})$/.test(raw) || !(view in BACK_LIMIT) || Number(raw) > BACK_LIMIT[view])) throw new Error('Invalid page')
+  if (params.get('back') != null) throw new Error('Invalid page')
   const range = params.get('range')
   if (range != null && (view !== 'timelapse' || !LAPSE_RANGES.includes(range))) throw new Error('Invalid range')
-  return { view, back: raw == null ? 0 : Number(raw), range: view === 'timelapse' ? range ?? 'week' : null }
+  const quiet = params.get('quiet')
+  if (quiet != null && (view !== 'live' || quiet !== '1')) throw new Error('Invalid quiet')
+  const shift = params.get('shift')
+  if (shift != null && (view !== 'live' || !['night', 'day'].includes(shift))) throw new Error('Invalid shift')
+  const rev = params.get('rev')
+  if (rev != null && !REV_RE.test(rev)) throw new Error('Invalid rev')
+  const selection = { view, back: 0, range: view === 'timelapse' ? range ?? 'week' : null, quiet: quiet === '1' }
+  if (shift != null) selection.shift = shift
+  if (rev != null) selection.rev = rev
+  return selection
 }
 
 /** What the collector is asked for each view: the live building reads the week as the pixel office's Live tab does. */
-export function voxelCollectOptions({ view = 'live', back = 0, range = 'week' } = {}) {
+export function voxelCollectOptions({ view = 'live', range = 'week' } = {}) {
   if (view === 'timelapse') return { view: 'all', range, timeline: true, series: true, novi: false }
-  if (view === 'live') return { view: 'all', series: true, novi: false }
-  return { view, series: true, novi: false, ...(back ? { back } : {}) }
+  return { view: 'all', series: true, novi: false }
 }
 
 const WORK_LABELS = { coding: 'Writing code', reading: 'Reading code', terminal: 'Terminal commands', testing: 'Tests', web: 'Web research', delegating: 'Delegation', planning: 'Planning', talking: 'Questions and messages', design: 'Design', tools: 'Other tools' }
@@ -206,6 +219,20 @@ export function normalizeVoxelFacts(facts = {}, { view = 'live' } = {}) {
     timeline: view === 'timelapse' ? lapseTimeline(facts.timeline) : null,
   }
 }
+/**
+ * The pixel office's own drawing of the facts, which the voxel office gives depth (site/voxel/drawing.js): the live
+ * building by night and by day (the page's shift switch picks one; the facts' own hour lights theirs), or the replay,
+ * whose sky turns by itself. `quiet` draws the live building with its names alone (renderSvg `quiet`). null for a view
+ * the voxel office does not draw. Ids are prefixed `v-`.
+ */
+export function voxelDrawing(facts = {}, { view = 'live', quiet = false, shift = null } = {}) {
+  if (view === 'timelapse') return { lapse: renderTimelapse(facts, { width: 1088, idPrefix: 'v' }) }
+  if (view !== 'live') return null
+  const now = facts.now ?? {}, isNight = typeof now.is_night === 'boolean' ? now.is_night : Number(now.hour) >= 20 || Number(now.hour) < 7
+  const at = night => renderSvg(night === isNight ? facts : { ...facts, now: { ...now, is_night: night, hour: night ? 1 : 13 } }, { view: 'live', surface: 'voxel', width: 1088, idPrefix: 'v', quiet: quiet === true })
+  if (shift === 'night' || shift === 'day') return { [shift]: at(shift === 'night') }
+  return { night: at(true), day: at(false) }
+}
 function authorized(actual, token) { const a = Buffer.from(actual ?? ''); const b = Buffer.from(token); return a.length === b.length && timingSafeEqual(a, b) }
 
 export async function startVoxelDashboard({ port = 0, directory = DEFAULT_DIRECTORY, collectFacts = collect, cacheMs = 5000, demo = false, view = null } = {}) {
@@ -221,31 +248,62 @@ export async function startVoxelDashboard({ port = 0, directory = DEFAULT_DIRECT
   // since every view shares the collector's incremental cache (lib/dashboard.mjs serializes its renders the same way).
   const cache = new Map(), pending = new Map()
   let queue = Promise.resolve()
+  const representationFor = (entry, selection) => {
+    const repKey = selection.view === 'timelapse' ? 'lapse' : selection.shift ?? 'all'
+    let rep = entry.reps.get(repKey)
+    if (!rep) {
+      if (selection.view === 'timelapse') entry.drawings.lapse ??= voxelDrawing(entry.facts, { view: 'timelapse' }).lapse
+      else if (selection.shift) entry.drawings[selection.shift] ??= voxelDrawing(entry.facts, { view: 'live', quiet: selection.quiet, shift: selection.shift })[selection.shift]
+      else {
+        if (!entry.drawings.night) entry.drawings.night = voxelDrawing(entry.facts, { view: 'live', quiet: selection.quiet, shift: 'night' }).night
+        if (!entry.drawings.day) entry.drawings.day = voxelDrawing(entry.facts, { view: 'live', quiet: selection.quiet, shift: 'day' }).day
+      }
+      const drawing = selection.view === 'timelapse'
+        ? { lapse: entry.drawings.lapse }
+        : selection.shift
+          ? { [selection.shift]: entry.drawings[selection.shift] }
+          : { night: entry.drawings.night, day: entry.drawings.day }
+      const rev = createHash('sha256').update(repKey).update('\0').update(entry.normalizedKey).update('\0').update(JSON.stringify(drawing)).digest('base64url').slice(0, 22)
+      rep = { rev, value: httpRepresentation(JSON.stringify({ ...entry.normalized, drawing, rev })), unchanged: null }
+      entry.reps.set(repKey, rep)
+    }
+    if (selection.rev && selection.rev === rep.rev) {
+      rep.unchanged ??= httpRepresentation(JSON.stringify({ unchanged: true, rev: rep.rev }))
+      return rep.unchanged
+    }
+    return rep.value
+  }
   const snapshot = selection => {
-    const key = `${selection.view}:${selection.back}:${selection.range ?? ''}`
-    const hit = cache.get(key), ttl = selection.back > 0 ? Math.max(cacheMs, 600_000) : cacheMs
-    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value)
-    if (pending.has(key)) return pending.get(key)
+    const key = `${selection.view}:${selection.range ?? ''}:${selection.quiet ? 'quiet' : ''}`
+    const ttl = selection.back > 0 ? Math.max(cacheMs, 600_000) : cacheMs
+    const hit = cache.get(key)
+    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(representationFor(hit, selection))
+    const pendingKey = `${key}:${selection.view === 'timelapse' ? 'lapse' : selection.shift ?? 'all'}`
+    if (pending.has(pendingKey)) return pending.get(pendingKey).then(entry => representationFor(entry, selection))
     const options = voxelCollectOptions(selection)
     const run = queue.then(async () => {
+      const fresh = cache.get(key)
+      if (fresh && Date.now() - fresh.at < ttl) return fresh
       let facts
       try { facts = await collectFacts(options) }
       catch { facts = await collectFacts({ ...options, resetCache: true }) }
       if (!facts || facts.error) throw new Error('Collection failed')
-      const value = httpRepresentation(JSON.stringify(normalizeVoxelFacts(facts, { view: selection.view })))
-      cache.delete(key); cache.set(key, { at: Date.now(), value })
+      const normalized = normalizeVoxelFacts(facts, { view: selection.view })
+      const entry = { at: Date.now(), facts, normalized, normalizedKey: JSON.stringify({ ...normalized, generatedAt: undefined }), drawings: {}, reps: new Map() }
+      cache.delete(key); cache.set(key, entry)
       while (cache.size > 8) cache.delete(cache.keys().next().value)
-      return value
-    }).finally(() => { pending.delete(key) })
+      return entry
+    }).finally(() => { pending.delete(pendingKey) })
     queue = run.catch(() => {})
-    pending.set(key, run)
-    return run
+    pending.set(pendingKey, run)
+    return run.then(entry => representationFor(entry, selection))
   }
   const server = http.createServer(async (req, res) => {
+    const pageCsp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'"
     const headers = {
       'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       'Cross-Origin-Resource-Policy': 'same-origin',
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'",
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
     }
     const send = (status, body, type = 'text/plain; charset=utf-8') => { if (!res.destroyed) res.writeHead(status, { ...headers, 'Content-Type': type }).end(req.method === 'HEAD' ? undefined : body) }
     try {
@@ -258,7 +316,7 @@ export async function startVoxelDashboard({ port = 0, directory = DEFAULT_DIRECT
       const protectedRoute = ['/', '/index.html', '/api/snapshot', '/shutdown'].includes(url.pathname)
       if (protectedRoute && !authorized(url.searchParams.get('token'), token)) return send(403, 'Forbidden')
       const page = url.pathname === '/' || url.pathname === '/index.html'
-      const allowedKeys = page ? ['token', 'mode', 'view'] : url.pathname === '/api/snapshot' ? ['token', 'view', 'back', 'range'] : ['token']
+      const allowedKeys = page ? ['token', 'mode', 'view'] : url.pathname === '/api/snapshot' ? ['token', 'view', 'back', 'range', 'quiet', 'shift', 'rev'] : ['token']
       for (const key of url.searchParams.keys()) if (!allowedKeys.includes(key) || url.searchParams.getAll(key).length !== 1) return send(400, 'Invalid query')
       // the page may open on a tab (the editor's and the launcher's links), never on anything else
       if (page && url.searchParams.has('view') && !VOXEL_VIEWS.includes(url.searchParams.get('view'))) return send(400, 'Invalid query')
@@ -307,7 +365,9 @@ export async function startVoxelDashboard({ port = 0, directory = DEFAULT_DIRECT
             }
           }
         } else { assets.delete(assetKey); assets.set(assetKey, asset) }
-        return await sendHttpRepresentation(req, res, { ...headers, ...(!protectedRoute ? { 'Cache-Control': 'private, no-cache' } : {}), 'Content-Type': asset.type }, asset.response)
+        const cacheControl = protectedRoute ? {} : { 'Cache-Control': HASHED_ASSET_RE.test(decoded) ? 'private, max-age=31536000, immutable' : 'private, no-cache' }
+        const csp = page ? { 'Content-Security-Policy': pageCsp } : {}
+        return await sendHttpRepresentation(req, res, { ...headers, ...csp, ...cacheControl, 'Content-Type': asset.type }, asset.response)
       }
       catch { return send(404, 'Not found') }
     } catch { return send(400, 'Invalid request') }

@@ -1,7 +1,10 @@
 import { escapeHtml as esc, minutesLabel, PROVIDERS, STATUS } from './data.js'
 
 const finite = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0
-const count = value => new Intl.NumberFormat(undefined, {notation: finite(value) >= 10000 ? 'compact' : 'standard', maximumFractionDigits:1}).format(finite(value))
+const standardNumber = new Intl.NumberFormat(undefined, { notation: 'standard', maximumFractionDigits: 1 })
+const compactNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const count = value => { const n = finite(value); return (n >= 10000 ? compactNumber : standardNumber).format(n) }
 const ink = value => /^#[\da-f]{3,8}$/i.test(value || '') ? value : '#9ab86a'
 export function summaryMetrics(totals = {}) {
   return `<div class="building-metric"><strong>${finite(totals.minutes)>=60?`${(finite(totals.minutes)/60).toFixed(1)}h`:minutesLabel(totals.minutes)}</strong><span>AGENT TIME</span></div><div class="building-metric"><strong>${count(totals.commits)}</strong><span>COMMITS</span></div><div class="building-metric"><strong>${count(totals.toolCalls)}</strong><span>TOOL CALLS</span></div><div class="building-metric attention-metric"><strong>${count(totals.waiting)}</strong><span>NEED YOU</span></div>`
@@ -10,7 +13,7 @@ export function summaryMetrics(totals = {}) {
 export function activityBars(values = [], dates = []) {
   const max = Math.max(...values.map(finite), 1)
   return values.map((value, i) => {
-    const label = dates[i] ? new Date(`${dates[i]}T12:00:00`).toLocaleDateString(undefined, {weekday:'short'}) : ['M','T','W','T','F','S','S'][i]
+    const label = dates[i] ? weekdayFormat.format(new Date(`${dates[i]}T12:00:00`)) : ['M','T','W','T','F','S','S'][i]
     return `<span class="mini-day" title="${esc(label)} · ${minutesLabel(value)}"><i style="height:${Math.max(finite(value)/max*100,2)}%"></i><small>${esc(label)}</small></span>`
   }).join('')
 }

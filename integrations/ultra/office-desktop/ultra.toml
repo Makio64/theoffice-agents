@@ -1,0 +1,24 @@
+[app]
+name = "The Office"
+id = "io.makio.theoffice.desktop"
+version = "2.0.0"
+dist = "dist"
+
+[window]
+width = 1040
+height = 880
+background = "#0e1526"
+resizable = true
+
+[webgpu]
+power_preference = "high-performance"
+coop_coep = true
+csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ultra: https://ultra.localhost blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
+
+# Opt-in Ed25519-signed .udiff A/B rollback updater (disabled by default; zero network calls).
+# [updater]
+# enabled = true
+# manifest_url = "https://theoffice.makio.io/ultra/stable/manifest.json"
+# public_key = "<ed25519-public-key-hex>"
+# channel = "stable"
+# max_boot_failures = 2

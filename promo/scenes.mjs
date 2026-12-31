@@ -4,7 +4,7 @@
 // whole building is exactly a phone's width and every zoom is a whole number of screen pixels per art pixel
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { renderSvg, renderTimelapse } from './.head/plugin/lib/svg.mjs'
 import { renderOffice } from './.head/plugin/lib/ascii.mjs'
 import { ROLE_HEX } from './.head/plugin/lib/model.mjs'
@@ -14,6 +14,27 @@ import { dressEnd, dressLapseStreet, dressStill, nightCat, nightLights, streetLi
 import { HUE, tagLayer, walkerTag } from './tags.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+// The year's pages (pCal…) all six weeks tall. The plugin sizes a month's page to its weeks and hangs it from the floor
+// at Clawd's height, so a five-week page started a row (18 px) lower than March's or August's and the flips jumped. A
+// copy of the pinned plugin's lib whose page is never under six rows draws them (the rows after the month show the next
+// month's first days, faded, as a printed page has them); the plugin itself is untouched. The copy is made once per pin
+// inside .head (ignored), by a rename, so exports loading this at the same time never see half of it.
+const SIX_ROWS = 'const rows = Math.max(1, Math.ceil((lead + days.length) / 7))'
+const sixWeeks = async () => {
+  const head = path.join(ROOT, 'promo', '.head')
+  const pin = fs.readFileSync(path.join(head, 'COMMIT'), 'utf8').trim().replace(/[^\w]/g, '').slice(0, 12)
+  const lib = path.join(head, `six-${pin}`, 'lib')
+  if (!fs.existsSync(path.join(lib, 'svg.mjs'))) {
+    const tmp = `${lib}-${process.pid}`
+    fs.cpSync(path.join(head, 'plugin', 'lib'), tmp, { recursive: true })
+    const file = path.join(tmp, 'svg-month.mjs'), src = fs.readFileSync(file, 'utf8')
+    if (!src.includes(SIX_ROWS)) throw new Error('promo/scenes.mjs: the pinned plugin no longer sizes its calendar page as sixWeeks expects')
+    fs.writeFileSync(file, src.replace(SIX_ROWS, 'const rows = Math.max(6, Math.ceil((lead + days.length) / 7))'))
+    try { fs.renameSync(tmp, lib) } catch { fs.rmSync(tmp, { recursive: true, force: true }) }
+  }
+  return (await import(pathToFileURL(path.join(lib, 'svg.mjs')).href)).renderSvg
+}
+const renderSixWeeks = await sixWeeks()
 export const WIDTH = 1080
 /**
  * The story's whole buildings, narrower than the frame: its now, the live floor 320 art px wide at 3× (960 px, its
@@ -507,15 +528,20 @@ export const DAY_SCRIPT = {
     S('done', 1.6, T('24 PASSED!', 'done'), ['spark', 0.05])],
   tags: [{ on: 'mooni', from: 0.2, dx: 8, ...DIM_TESTING }] },
 }
-/** A shot's states with their times: [{ doing, from, to, scene, … }] (scene: the drawing's name). */
-export const dayStates = (key) => {
+/**
+ * A script's shot's states with their times: [{ doing, from, to, scene, … }] (scene: the drawing's name,
+ * <prefix>_<shot>_<i>_<state>).
+ */
+export const scriptStates = (script, prefix, key) => {
   let t = 0
-  return DAY_SCRIPT[key].states.map((st, i) => {
-    const s = { ...st, from: t, to: t + st.dur, scene: `day_${key}_${i}_${st.doing}` }
+  return script[key].states.map((st, i) => {
+    const s = { ...st, from: t, to: t + st.dur, scene: `${prefix}_${key}_${i}_${st.doing}` }
     t += st.dur
     return s
   })
 }
+/** A shot's states in the day's script (the `day` board). */
+export const dayStates = (key) => scriptStates(DAY_SCRIPT, 'day', key)
 function dayDesks(f, doing) {
   const work = (who, project, kind, label) => deskOf(f, { id: `day-${who}`, agent: AGENT[who], title: WHO[who], project, state: 'working', activity: { kind, tool: null, label, since: ago(f, 20) } })
   const brk = (o) => Object.assign(o, { state: 'idle', status: 'idle', idle_reason: 'break', activity: { kind: 'idle', tool: null, label: null, since: ago(f, 3) } })
@@ -527,6 +553,7 @@ function dayDesks(f, doing) {
     read: {}, reports: { activity: act('reading', 'Read', 'agent reports') },
     think: { activity: act('thinking', null, null) }, plan: { activity: act('thinking', null, null) },
     grep: { activity: act('terminal', 'Grep', 'grep -r anchor') }, code: { activity: act('coding', 'Edit', 'cape-rig.js', 6) },
+    build: { activity: act('terminal', 'Bash', 'npm run build', 1) },
     test: { activity: act('testing', 'Bash', 'npm test', 1) },
     fail: { state: 'idle', status: 'idle', idle_reason: 'error', activity: { kind: 'idle', tool: null, label: '2 tests failed', since: ago(f, 1) } },
     delegate: { activity: act('delegating', 'Task', 'find every cape anchor', 1), interns },
@@ -612,21 +639,30 @@ function walkersSvg(ctx, list) {
 }
 let dayCache = null
 /**
- * The day's drawings by name (quiet: no words): every shot's states (day_<shot>_<i>_<state>) and its tags and walkers
- * (day_<shot>_tags), the street's walkers; and the places in each shot's states ({ hero, dex, …: { x, y, at }, seats,
- * meeting, walk, size }), as places[shot][state].
+ * A script's drawings by name (quiet: no words): every shot's states (<prefix>_<shot>_<i>_<state>) and its tags and
+ * walkers (<prefix>_<shot>_tags); and the places in each shot's states ({ hero, dex, …: { x, y, at }, seats, meeting,
+ * walk, size }), as places[shot][state]. A shot's `desks(list, f)` changes its desks after dayDesks' (Caret's interns
+ * on the roster); a state's tag comes in `tagAt` s into it (its line's page typed first: one changing text at a time)
+ * and goes `tagTo` s into it (a wait counting up after it).
  */
-export function dayScenes() {
-  if (dayCache) return dayCache
+// the plugin's LED wall clock (lib/svg-kit.mjs ledClock): its plate, its digits, its blinking colon
+const LED_CLOCK = /<g><title>[^<]*<\/title><path fill="#14100c" d="M[\d.]+ [\d.]+h23v9h-23z"\/>[\s\S]*?<animate attributeName="opacity" values="1;0" dur="2s" calcMode="discrete" repeatCount="indefinite"\/><\/g><\/g>/
+// the plugin's passers-by on the street (lib/svg-live.mjs passersBy): a group walking end to end, its sprite in it
+const PASSERS = /<g>(?:<title>[^<]*<\/title>)?<animateTransform attributeName="transform" type="translate" values="-?[\d.]+ 0;-?[\d.]+ 0;-?[\d.]+ 0" keyTimes="0;[\d.]+;1" dur="[\d.]+s" begin="-?[\d.]+s" repeatCount="indefinite"\/>(?:<animate [^>]*\/>)?<use href="#[\w-]+(?:W[lr]|-robot)"[^>]*\/><\/g>/g
+function scriptScenes(script, prefix) {
   const base = cast(clone(SAMPLE))
   const svgs = {}, places = {}
-  for (const [key, shot] of Object.entries(DAY_SCRIPT)) {
-    const states = dayStates(key)
+  for (const [key, shot] of Object.entries(script)) {
+    const states = scriptStates(script, prefix, key)
     const P = states.map((s) => {
       const f = at(clone(base), shot.hh, shot.mm)
       f.live.desks = dayDesks(f, s.doing)
+      shot.desks?.(f.live.desks, f)
       f.live.recently_left = []
       let raw = withGround(renderSvg(f, { view: 'live', width: PORTRAIT, animate: true, transparent: true, idPrefix: s.scene.replace(/_/g, '') }))
+      // the close-ups on one desk (the roster, the crew): no passers-by on the street under it (the plugin's strollers in
+      // the cast's looks read there as the agent walking out of its own shot)
+      if (prefix === 'ac' || prefix === 'ro') raw = raw.replace(PASSERS, '')
       const where = Object.fromEntries(Object.entries(WHO).map(([k, title]) => [k, placeOf(raw, title)]))
       const meeting = raw.match(/<g transform="translate\(([\d.]+) ([\d.]+)\)"><title>cape-physics/)
       Object.assign(where, { meeting: meeting && { x: Number(meeting[1]), y: Number(meeting[2]) }, walk: sidewalkOf(raw), size: size(raw) })
@@ -639,7 +675,7 @@ export function dayScenes() {
     states.forEach((s, i) => {
       const [x, y] = anchor(P[i], 'hero')
       // (`lift`: rows higher, over what the plugin draws over a head)
-      if (s.tag) items.push({ ...s.tag, x, y: y - (s.tag.lift ?? 0), from: s.from + 0.05, to: s.to })
+      if (s.tag) items.push({ ...s.tag, x, y: y - (s.tag.lift ?? 0), from: s.from + (s.tagAt ?? 0.05), to: s.tagTo != null ? s.from + s.tagTo : s.to })
       // a feeling beside its head, right of it (or `dx`, `dy` from there), clear of the tag over it
       if (s.emote) items.push({ emote: s.emote[0], x: x + 16 + (s.emote[2] ?? 0), y: y + 12 + (s.emote[3] ?? 0), from: s.from + s.emote[1], to: s.to })
       for (const w of s.walk?.(P, i) ?? []) walkers.push({ ...w, t0: s.from, dur: s.dur })
@@ -649,10 +685,20 @@ export function dayScenes() {
       items.push({ ...t, x: x + (t.dx ?? 0), y: y + (t.dy ?? 0) })
     }
     places[key] = P
-    const ctx = { id: `dw${key}-`, defs: new Map(), animate: true }
+    const ctx = { id: `${prefix === 'day' ? 'd' : prefix}w${key}-`, defs: new Map(), animate: true }
     const walking = walkersSvg(ctx, walkers)
-    svgs[`day_${key}_tags`] = tagLayer(P[0].size.w, P[0].size.h, items, walking && `<defs>${defsMarkup(ctx)}</defs>${walking}`)
+    svgs[`${prefix}_${key}_tags`] = tagLayer(P[0].size.w, P[0].size.h, items, walking && `<defs>${defsMarkup(ctx)}</defs>${walking}`)
   }
+  return { svgs, places }
+}
+/**
+ * The day's drawings by name (quiet: no words): every shot's states (day_<shot>_<i>_<state>) and its tags and walkers
+ * (day_<shot>_tags), the street's walkers; and the places in each shot's states ({ hero, dex, …: { x, y, at }, seats,
+ * meeting, walk, size }), as places[shot][state].
+ */
+export function dayScenes() {
+  if (dayCache) return dayCache
+  const { svgs, places } = scriptScenes(DAY_SCRIPT, 'day')
   // the street: Clawd alone up the sidewalk from the left at 08:58, and out of the door off to the right at dusk, its
   // tag over its head (their clock the shot's: in from 0.2 s, at the door 2 s later; out of it at 0.6 s, off past the frame)
   const story = withFacade(renderTimelapse(timelapseFacts('week'), { width: NARROW.end * 2, idPrefix: 'ts' }), { fit: true })
@@ -660,6 +706,113 @@ export function dayScenes() {
   svgs.dayOut = arrivals(story, 1, [['claude', true, 0.6, true, T('LOGGING OFF', 'wait', '', { dots: true })]], { id: 'do-', speed: 45, dist: 135 })
   dayCache = { svgs, places }
   return dayCache
+}
+
+// ---------------------------------------------------------------- the v2 cuts and the new trailers (2026-11-09)
+
+// The day's script as the review panel asked (promo/boards.mjs daytwo): one changing text at a time (no neighbour's
+// tag; a chapter's first tag waits for its page), the kitchen as the plugin means it (a break: something will start
+// the next turn by itself, here a long build), two tags in the kitchen, the meeting's lines a beat each, one at a time,
+// the hand up held while the wait counts up (its last count open, for the wide shot after it)
+export const DAY2_SCRIPT = {
+  morning: { ...DAY_SCRIPT.morning, tags: [] },
+  fix: { ...DAY_SCRIPT.fix, tags: [] },
+  up: { hh: 10, mm: 40, states: [
+    S('build', 1.6, T('BUILD RUNNING', 'run', '', { dots: true }), null, { tagAt: 1.1 }),
+    S('done', 0.8, T('BREAK TIME!', 'chat'), ['note', 0.2]),
+    S('done', 1.2, null, null, { away: ['hero'], walk: (P) => [{ agent: 'claude', from: spot(P[0].hero), to: [P[0].hero.x + 84, P[0].hero.y + 21], tag: T('COFFEE', 'chat', '', { dots: true }) }] })] },
+  coffee: { hh: 10, mm: 45, states: [
+    S('break', 0.8, null, null, { away: ['hero', 'dex'], walk: (P, i) => [{ agent: 'claude', from: [P[i].hero.x - 30, P[i].hero.y], to: spot(P[i].hero) }] }),
+    S('break', 1.3, T('MAKING COFFEE', 'chat', '', { dots: true }), ['steam', 0.2, -3, -8], { away: ['dex'] }),
+    S('break', 0.9, null, ['steam', 0, -3, -8], { away: ['dex'], walk: (P, i) => [{ agent: 'codex', from: [P[i].dex.x + 66, P[i].dex.y], to: spot(P[i].dex), tag: T('COFFEE?', 'chat') }] }),
+    S('break', 1.0)],
+  tags: [{ on: 'hero', state: 3, emote: 'heart', from: 3.25, dx: -13, dy: 9 }] },
+  team: { hh: 11, mm: 20, states: [
+    S('plan', 1.6, T('PLANNING', 'think', '', { dots: true }), null, { tagAt: 1.2 }),
+    S('delegate', 1.3, T('SPAWNING', 'wait', '3 AGENTS'), ['spark', 0.1]),
+    S('wait', 1.6, T('WAITING', 'wait', '', { dots: true })),
+    S('reports', 0.9, T('3 REPORTS IN', 'done'), ['spark', 0.05])],
+  tags: [{ on: 'bench', from: 3.2, to: 4.5, ...T('SEARCHING', 'read', '', { dots: true, below: true }) }] },
+  meeting: { hh: 14, mm: 5, states: [S('meet', 7.0, null, null, { away: TABLE, seats: TABLE })],
+    tags: [
+      // four lines on the score's beats (the chapter plays 7 s in 3: a beat is 7/6 s here), from its second second
+      { on: 'seat1', from: 2.333, to: 3.5, dy: -11, ...T("I'LL RUN IT", 'run') },
+      { on: 'seat2', from: 3.5, to: 4.667, ...T('READ IT ALL', 'read') },
+      { on: 'seat3', from: 4.667, to: 5.833, dy: -11, ...T('EDGE CASE?', 'think') },
+      { on: 'seat4', from: 5.833, ...T('TAB TAB TAB', 'edit') }] },
+  ask: { hh: 16, mm: 12, states: [S('ask', 4.6, T('WAITING ON YOU', 'ask', '', { dots: true, lift: 13 }), ['sweat', 1.6, -26], { tagAt: 1.1, tagTo: 2.3 })],
+    tags: [
+      { on: 'hero', from: 2.3, to: 3.1, dy: -13, ...T('WAITING', 'ask', '15 MIN') },
+      { on: 'hero', from: 3.1, to: 3.9, dy: -13, ...T('WAITING', 'ask', '30 MIN') },
+      { on: 'hero', from: 3.9, dy: -13, ...T('WAITING', 'ask', '45 MIN!') }] },
+  ship: { hh: 17, mm: 40, states: [
+    S('code', 1.4, T('EDIT', 'edit', 'CAPE-RIG.JS'), null, { tagAt: 0.9 }),
+    S('test', 1.1, T('NPM TEST', 'run', '', { dots: true })),
+    S('done', 1.6, T('24 PASSED!', 'done'), ['spark', 0.05])] },
+}
+// The waiting trailer (promo/boards.mjs waiting): Clawd's hand up since lunch (one state long enough for the close-up,
+// the pull-back and the wide shot after it, its sweat on), its tag held back till the pull-back (4.0 s, where the box
+// no longer says it) and there the wait's length, which helps find the hand among the desks; then answered: on it, the
+// tests, green
+export const WAIT_SCRIPT = {
+  hand: { hh: 14, mm: 10, states: [S('ask', 10.0, null, ['sweat', 1.4, -26])],
+    tags: [{ on: 'hero', from: 4.0, dy: -13, ...T('WAITING', 'ask', '1H 40M!') }] },
+  answer: { hh: 14, mm: 12, states: [
+    S('code', 1.0, T('ON IT!', 'done'), ['spark', 0.05]),
+    S('test', 0.8, T('NPM TEST', 'run', '', { dots: true })),
+    S('done', 1.0, T('24 PASSED!', 'done'), ['spark', 0.05])] },
+}
+// The employee-of-the-month countdown (promo/boards.mjs employee): the nominees at their desks at work, from the
+// fewest hours up, each with its own line as its tag (its shot's only tag), Caret with its interns hopping
+const rosterDesks = (desks) => {
+  const caret = desks.find((d) => d.title === WHO.caret)
+  caret.interns = [0, 1, 2].map((k) => ({ id: `ri${k}`, type: 'Explore', description: 'sprite sheets', state: 'working' }))
+}
+export const ROSTER = [['rok', 'HA HA!', 'chat'], ['mooni', 'EDGE CASE?', 'think'], ['caret', 'TAB TAB TAB', 'edit'], ['gem', 'READ IT ALL', 'read'], ['dex', "I'LL RUN IT", 'run']]
+export const ROSTER_SCRIPT = Object.fromEntries(ROSTER.map(([who, line, hue]) =>
+  [who, { hh: 15, mm: 0, desks: rosterDesks, states: [S('code', 2, null)], tags: [{ on: who, from: 0.6, ...T(line, hue) }] }]))
+// The crew trailer's close-ups (promo/boards.mjs crew): who's doing what, each AI at its desk at work, its tag what the
+// plugin says it is doing (its desk's activity), Caret with its interns hopping; Thursday 11:00, everyone in
+export const ACT = [['hero', T('EDIT', 'edit', 'CAPE-RIG.JS')], ['dex', T('NPM RUN BUILD', 'run', '', { dots: true })], ['gem', T('READ', 'read', 'SWATCHES.MD')],
+  ['caret', T('+3 INTERNS', 'think')]]
+export const ACT_SCRIPT = Object.fromEntries(ACT.map(([who, tag]) =>
+  [who, { hh: 11, mm: 0, desks: rosterDesks, states: [S('code', 2, null)], tags: [{ on: who, from: 0.55, ...tag }] }]))
+/** A shot's states in one of the v2 scripts: dv (the day v2), wt (waiting), ro (the roster), ac (the crew's close-ups). */
+export const v2States = (prefix, key) => scriptStates({ dv: DAY2_SCRIPT, wt: WAIT_SCRIPT, ro: ROSTER_SCRIPT, ac: ACT_SCRIPT }[prefix], prefix, key)
+
+/** The whole building at work but for one Clawd, its hand up under the big "?" since lunch (the story v2's "waiting on you"). */
+function oneAsking(f) {
+  everyoneWorking(f)
+  desk(f, DESK.asking, 'asking', { min: 38 })
+  return f
+}
+let v2Cache = null
+/**
+ * The v2 boards' drawings by name: the scripts' (dv_*, wt_*, ro_*), the day v2's walk in (Clawd in the frame from its
+ * first frame), the live building with one hand up (liveAsk); and places: the scripts' (places.dv / wt / ro, as
+ * dayScenes'), the asking desk in liveAsk (places.ask: its desk's top-left, in its art px).
+ */
+export function v2Scenes() {
+  if (v2Cache) return v2Cache
+  const svgs = {}, places = {}
+  for (const [prefix, script] of [['dv', DAY2_SCRIPT], ['wt', WAIT_SCRIPT], ['ro', ROSTER_SCRIPT], ['ac', ACT_SCRIPT]]) {
+    const out = scriptScenes(script, prefix)
+    Object.assign(svgs, out.svgs)
+    places[prefix] = out.places
+  }
+  const story = withFacade(renderTimelapse(timelapseFacts('week'), { width: NARROW.end * 2, idPrefix: 'ts' }), { fit: true })
+  svgs.dayIn2 = arrivals(story, 1, [['claude', false, 0, false, T('CLOCKING IN', 'run', '', { dots: true })]], { id: 'dj-', speed: 45 })
+  // out at dusk and on past the frame's edge (the day v2's end follows it out)
+  svgs.dayOut2 = arrivals(story, 1, [['claude', true, 0.6, true, T('LOGGING OFF', 'wait', '', { dots: true })]], { id: 'dq-', speed: 45, dist: 300 })
+  const base = cast(clone(SAMPLE))
+  desk(base, DESK.done, 'done', { min: 4 })
+  const raw = renderSvg(oneAsking(clone(base)), { view: 'live', width: NARROW.now * 2, animate: true, transparent: true, idPrefix: 'la' })
+  const title = clone(base).live.desks[DESK.asking].title.replace(/'/g, '&#39;')
+  const at = raw.match(new RegExp(`<g transform="translate\\(([\\d.]+) ([\\d.]+)\\)"><title>[^<]*${title.slice(0, 24).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+  places.ask = at && { x: Number(at[1]), y: Number(at[2]) }
+  svgs.liveAsk = onStreet(dressStill(raw, NARROW.now, { moon: [34, -24], roofs: roofsOver(raw, [242, 182]) }))
+  v2Cache = { svgs, places }
+  return v2Cache
 }
 
 /** Every drawing the storyboards cut their shots from, by name: an SVG string each. */
@@ -712,7 +865,12 @@ export function scenes() {
   }
   s.pMonth = withGround(pane(month(base), 'month', 'pn'))
   // the year, month after month: a calendar page each (pCal0 … pCal11)
-  YEAR.forEach(([ym, level], i) => { s[`pCal${i}`] = dressStill(pane(calendarMonth(base, ym, level), 'month', `pc${i}`), PORTRAIT / 2, { moon: [44, -30] }) })
+  // (without the LED clock over the page: the plugin hangs it only where the wall leaves room, so it came and went with
+  // the months that need a sixth week, the time jumping in and out of the middle as the pages flipped)
+  YEAR.forEach(([ym, level], i) => {
+    const page = renderSixWeeks(calendarMonth(base, ym, level), { view: 'month', width: PORTRAIT, animate: true, transparent: true, idPrefix: `pc${i}` })
+    s[`pCal${i}`] = dressStill(page, PORTRAIT / 2, { moon: [44, -30] }).replace(LED_CLOCK, '')
+  })
   // the story's now and its end: the building narrower than the frame (NARROW), from its sign down to its door, standing
   // on its street: the live floor with everyone at work under the video's night, and the week's timelapse under its own
   // sky stretched over the frame
@@ -725,6 +883,9 @@ export function scenes() {
   s.weekNow = onStreet(dressStill(nowWeek, NARROW.now, { moon: [40, -30], roofs: roofsOver(nowWeek, [188, 108]) }))
   const nowMonth = monthNow(base)
   s.monthNow = onStreet(dressStill(nowMonth, NARROW.now, { moon: [40, -30], roofs: roofsOver(nowMonth, [325, 255]) }))
+  // the same for the employee trailer's reveal: the gold frame's plate without its name (the plugin crowns the busiest
+  // project, harborledger, while the trailer's answer is the crew's top agent, carded where the name was)
+  s.monthEotm = s.monthNow.replace(/(<title>employee of the month:[^<]*<\/title>[\s\S]*?<text x="18\.5" y="35">[^<]*<\/text><\/g>)<text x="18\.5" y="41\.5"[^>]*>[^<]*<\/text>/, '$1')
   s.crewLine = crewLine(s.monthNow)
   const lapse = streetLight(renderTimelapse(timelapseFacts('week'), { width: NARROW.end * 2, idPrefix: 'te' }))
   s.lapseEnd = dressEnd(lapse, NARROW.end)
@@ -755,6 +916,8 @@ export function scenes() {
   s.memeDoze = live(desk(at(base, 23, 40), A, 'done', { min: 75 }), 'm6')
   // a day in the life: one Clawd's Thursday
   Object.assign(s, dayScenes().svgs)
+  // the v2 cuts and the new trailers
+  Object.assign(s, v2Scenes().svgs)
   // the sign's tired letter goes dark for a beat now and then: in a video that reads as a broken sign, so it stays lit
   for (const k of Object.keys(s)) s[k] = s[k].replace(/<g opacity="0"><use href="#[\w-]+-neon-f"[^>]*\/><animate[^>]*\/><\/g>/g, '')
   return s

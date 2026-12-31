@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ultra: https://ultra.localhost blob:; base-uri 'none'; form-action 'none'; object-src 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The Office</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div id="console" class="console">
+        <div id="deck-tabs" class="deck" role="navigation" aria-label="Views">
+          <img alt="" draggable="false" />
+          <div id="tabs" class="keys"></div>
+        </div>
+        <div id="deck-lapse" class="deck" hidden role="navigation" aria-label="Timelapse range">
+          <img alt="" draggable="false" />
+          <div id="lapse" class="keys"></div>
+        </div>
+        <div id="deck-strip" class="deck" hidden role="navigation" aria-label="Period">
+          <img alt="" draggable="false" />
+          <div id="strip" class="keys"></div>
+        </div>
+        <div id="deck-export" class="deck" hidden role="navigation" aria-label="Export Month">
+          <img alt="" draggable="false" />
+          <div id="export" class="keys"></div>
+        </div>
+      </div>
+
+      <div id="studio" class="studio">
+        <div class="studio-left">
+          <span class="dot" id="status-dot"></span>
+          <span class="badge" id="source-badge">loading…</span>
+          <label class="theme-pick" title="Season theme (t)">
+            Theme
+            <select id="theme-select">
+              <option value="auto">Auto</option>
+              <option value="classic">Classic</option>
+              <option value="christmas">Christmas</option>
+              <option value="nye">NYE</option>
+            </select>
+          </label>
+        </div>
+        <div class="studio-right">
+          <button id="recap-btn" type="button" title="Your Agent Recap (y on Live)">Your Agent Recap</button>
+          <button id="conv-toggle" type="button" aria-expanded="false" title="Conversations drawer (e)">Conversations</button>
+          <button id="refresh-btn" type="button" title="Refresh live facts (r)">Refresh</button>
+        </div>
+      </div>
+
+      <section id="conversations" hidden aria-label="Conversations"></section>
+
+      <div class="stage">
+        <div id="drawing" class="drawing" aria-label="The Office"></div>
+      </div>
+
+      <footer class="statusbar">
+        <span id="status-text">Initializing…</span>
+        <span class="muted">
+          <span id="blob-stat">blob: —</span>
+          ·
+          <span id="engine-info">ultra-host + office-core · 0 Node</span>
+        </span>
+      </footer>
+      <div id="notice" role="status" aria-live="polite"></div>
+    </main>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

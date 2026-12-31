@@ -3,24 +3,48 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { EDIT_TOOLS, KINDS, emptyActivity, kindOf, labelOf } from './activity.mjs'
-import { GAP_MS, addEdit, fnv1a, iso, localDay, readJson, readdirSafe, statSafe, topCwd, topKey, touch, touchedDay } from './buckets.mjs'
+import { GAP_MS, addEdit, addPrompt, fnv1a, iso, localDay, promptLength, readJson, readdirSafe, statSafe, topCwd, topKey, touch, touchedDay } from './buckets.mjs'
 import { pageBack, pageDays, pageLabel } from './period.mjs'
 import { clip, redact, safeText } from './format.mjs'
 import {
   ARCHIVE_EVERY_MS, COLD_EVERY_MS, COLD_MS, GIT_KEEP_MS, HOT_MS, REPO_MS, SAVE_BYTES, SAVE_EVERY_MS, bytesLeft, cacheFile, defaultCacheDir, emptyCache, keptSessions,
-  loadArchiveInto, loadCache, loadColdInto, loadKeptInto, loadWalks, pruneCache,
-  isNewFile, readTail, saveCache, saveWalks, sessionKey, syncFile, tierOf,
+  loadArchiveInto, loadCache, loadColdInto, loadKeptInto, loadWalks, projectDirectoryIndex, pruneCache,
+  fullBucket, isNewFile, readTail, rememberHot, saveCache, saveWalks, sessionKey, syncFile, tierOf,
 } from './cache.mjs'
 import { AGENT_IDS } from './cast.mjs'
-import { READERS, agentHomes, readOtherAgents } from './agents.mjs'
+import { DESK_SOURCE, READERS, agentHomes, prepareAgentHistory, readAgentHands, readOtherAgents } from './agents.mjs'
 import { VIEWS } from './model.mjs'
+import { historyPreview } from './history-preview.mjs'
 
 const execFileRaw = promisify(execFile)
 // windowsHide: a run started without a console (the desktop pane's) would flash a window on Windows for every git call
 const execFileP = (cmd, args, opts) => execFileRaw(cmd, args, { windowsHide: true, ...opts })
+const GIT_SAFE_ENV = () => ({
+  ...process.env,
+  GIT_NO_LAZY_FETCH: '1',
+  GIT_ALLOW_PROTOCOL: '',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_OPTIONAL_LOCKS: '0',
+})
+const GIT_SAFE_CONFIG = [
+  '-c', 'safe.bareRepository=explicit',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'log.showSignature=false',
+  '-c', 'gpg.program=false',
+  '-c', 'diff.external=',
+]
+function execGit(repo, args, opts = {}) {
+  if (typeof repo !== 'string' || !path.isAbsolute(repo)) return Promise.reject(new Error('Invalid repository path'))
+  return execFileP('git', [...GIT_SAFE_CONFIG, '-C', repo, ...args], { env: GIT_SAFE_ENV(), ...opts })
+}
+const ownAdd = (obj, k, n) => {
+  if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') return
+  obj[k] = (Object.hasOwn(obj, k) ? Number(obj[k]) || 0 : 0) + n
+}
 
 export const SPEC = 'theoffice/1'
 export { VIEWS }
@@ -38,12 +62,13 @@ const GIT_JOBS = 6
 const GIT_RETRY_MS = 30 * 60e3
 /**
  * Line stats are asked NUMSTAT_BATCH commits at a time: 400 of one repo's heavy commits took 14 to 20 s, past the 6 s a
- * batch may take, so they failed on every retry. A run of a range that reaches today spends at most NUMSTAT_BUDGET_MS a
- * repo on them, and a run of the pane none on a repo it lists for the first time, the rest left to its next runs; a
- * page of the past, read once with a long wait, gets them all.
+ * batch may take, so they failed on every retry. The pane can pick up unfinished stats on later runs.
+ * Its current Month shares a single window across repos so the first busy repo can finish even under
+ * load, while ten successive groups of slow repos cannot each spend the full allowance.
  */
 const NUMSTAT_BATCH = 50
 const NUMSTAT_BUDGET_MS = 3000
+const MONTH_NUMSTAT_MS = 5000
 /**
  * A page of the past is read once, behind the waiting room, and looks in every repo Claude Code was opened in (this
  * machine: 133 folders in 88 repos, a second or two of git for a first read): so many repos are asked at once, so many at
@@ -180,7 +205,7 @@ export function guarded(ctx, cmd, args) {
 
 /** A small file in a project folder (guarded), or null when it could not be read. */
 function projectFile(ctx, file) {
-  if (process.platform === 'darwin') return guarded(ctx, '/bin/cat', [file])
+  if (process.platform === 'darwin') return guarded(ctx, '/bin/cat', ['--', file])
   try { return fs.readFileSync(file, 'utf8') } catch { return null }
 }
 
@@ -195,7 +220,7 @@ function realpathSafe(p) {
 
 /** The folders in a folder, links to folders too (guarded). */
 function foldersIn(ctx, dir) {
-  if (process.platform === 'darwin') return (guarded(ctx, '/bin/ls', ['-1ApL', dir]) ?? '').split('\n').filter((n) => n.endsWith('/')).map((n) => n.slice(0, -1))
+  if (process.platform === 'darwin') return (guarded(ctx, '/bin/ls', ['-1ApL', '--', dir]) ?? '').split('\n').filter((n) => n.endsWith('/')).map((n) => n.slice(0, -1))
   return readdirSafe(dir).filter((x) => x.isDirectory() || (x.isSymbolicLink() && statSafe(path.join(dir, x.name))?.isDirectory())).map((x) => x.name)
 }
 
@@ -222,6 +247,19 @@ function contentText(c) {
   if (typeof c === 'string') return c
   if (Array.isArray(c)) return c.find((x) => x?.type === 'text')?.text ?? ''
   return ''
+}
+
+// A human turn may have a context reminder prepended by Claude Code.
+function humanLength(content) {
+  if (Array.isArray(content)) return content.reduce((n, part) => n + (part?.type === 'text' ? humanLength(part.text) : 0), 0)
+  if (typeof content !== 'string') return 0
+  const end = '</system-reminder>'
+  while (content.startsWith('<system-reminder>')) {
+    const i = content.indexOf(end)
+    if (i === -1) break
+    content = content.slice(i + end.length).trimStart()
+  }
+  return promptLength(content)
 }
 
 const B_ENV = Buffer.from('{"parentUuid"')
@@ -256,6 +294,12 @@ function replayed(e, o, ms, seen, ctl) {
   return false
 }
 
+function hasFewerKeys(obj, cap) {
+  let n = 0
+  for (const _ in obj) if (++n >= cap) return false
+  return true
+}
+
 function onEnvelope(e, o, seen, ctl) {
   // where the session runs (judgeGone): 1 the desktop app, on any of its lines, 0 anything else
   if (e.kind === 'main' && e.dt !== 1 && typeof o.entrypoint === 'string') e.dt = DESKTOP_ENTRYPOINTS.has(o.entrypoint) ? 1 : 0
@@ -266,10 +310,10 @@ function onEnvelope(e, o, seen, ctl) {
   const b = touch(e, ms)
   if (!b) return
   const day = touchedDay()
-  if (typeof o.cwd === 'string' && o.cwd && (e.cwds[o.cwd] != null || Object.keys(e.cwds).length < CWD_CAP)) e.cwds[o.cwd] = (e.cwds[o.cwd] ?? 0) + 1
+  if (typeof o.cwd === 'string' && o.cwd && (Object.hasOwn(e.cwds, o.cwd) || hasFewerKeys(e.cwds, CWD_CAP))) ownAdd(e.cwds, o.cwd, 1)
   if (typeof o.gitBranch === 'string' && o.gitBranch) e.branch = o.gitBranch
   if (t === 'user') {
-    if (isHumanPrompt(o)) b.p++
+    if (isHumanPrompt(o)) addPrompt(b, humanLength(o.message?.content))
     return
   }
   const msg = o.message
@@ -290,7 +334,7 @@ function onEnvelope(e, o, seen, ctl) {
     b.i += tin
     b.o += tout
     e.md = day
-    if (typeof msg.model === 'string' && msg.model) e.models[msg.model] = (e.models[msg.model] ?? 0) + 1
+    if (typeof msg.model === 'string' && msg.model) ownAdd(e.models, msg.model, 1)
   }
   e.mk = key
   e.mi = tin
@@ -304,6 +348,31 @@ function onEnvelope(e, o, seen, ctl) {
     if (EDIT_TOOLS.has(c.name)) addEdit(e, b, c.input?.file_path || c.input?.notebook_path)
   }
 }
+
+function toolTime(line, i) {
+  if (i === -1) return NaN
+  const start = i + B_TS.length
+  const q = line.indexOf(34, start)
+  return q > start && q - i < 60 ? Date.parse(line.toString('latin1', start, q)) : NaN
+}
+
+// Large results (often base64 images) can straddle many reads. Keep the
+// first timestamp, or the last 59 bytes if a marker or date may be split.
+function toolFragments(e) {
+  let ms
+  return (buf, end, complete) => {
+    if (ms === undefined) {
+      const line = buf.subarray(0, end)
+      const i = line.indexOf(B_TS)
+      if (!complete && (i === -1 || end - i < 60)) return 59
+      ms = toolTime(line, i)
+    }
+    if (complete) touch(e, ms)
+    return 0
+  }
+}
+
+const skipFragment = () => 0
 
 function onMeta(e, o) {
   if (o.type === 'custom-title' && o.customTitle) e.ct = clip(redact(o.customTitle), 80)
@@ -322,17 +391,13 @@ function onMeta(e, o) {
  */
 function lineHandler(e, ctl = { incremental: false, rescan: false }) {
   const seen = new Set()
-  return (buf, s, end) => {
+  const onLine = (buf, s, end) => {
     if (ctl.rescan) return
     if (hasPrefix(buf, s, end, B_ENV)) {
       const head = buf.subarray(s, Math.min(end, s + 400))
       if (head.indexOf(B_TOOL_RESULT) !== -1) {
         const line = buf.subarray(s, end)
-        const i = line.indexOf(B_TS)
-        if (i !== -1) {
-          const q = line.indexOf(34, i + 15)
-          if (q > i + 15 && q - i < 60) touch(e, Date.parse(line.toString('latin1', i + 15, q)))
-        }
+        touch(e, toolTime(line, line.indexOf(B_TS)))
         return
       }
       if (head.subarray(0, 200).indexOf(B_ATTACHMENT) !== -1) return
@@ -350,6 +415,14 @@ function lineHandler(e, ctl = { incremental: false, rescan: false }) {
       return
     }
   }
+  onLine.fragment = buf => {
+    // A full buffer is larger than the metadata limit. Preserve the same
+    // header checks and priority as the complete-line reader above.
+    if (ctl.rescan || !hasPrefix(buf, 0, buf.length, B_ENV)) return skipFragment
+    if (buf.subarray(0, 400).indexOf(B_TOOL_RESULT) !== -1) return toolFragments(e)
+    if (buf.subarray(0, 200).indexOf(B_ATTACHMENT) !== -1) return skipFragment
+  }
+  return onLine
 }
 
 // ---------------------------------------------------------------- project resolution
@@ -396,7 +469,9 @@ export function slugRoot(slug, platform = process.platform) {
 
 /** Decode a project slug against the filesystem (DFS from `/`, or from its drive on Windows; longest matching dir name first). */
 function pathFromSlug(ctx, slug) {
-  const dirs = new Map()
+  // Several new slugs often have the same parent. On macOS each guarded
+  // listing launches a separate process, so share it within this one read.
+  const dirs = ctx.slugDirs ??= new Map()
   const list = (d) => {
     if (!dirs.has(d)) dirs.set(d, foldersIn(ctx, d))
     return dirs.get(d)
@@ -433,7 +508,7 @@ function makeResolver(ctx) {
   const memo = new Map()
   const tops = new Map()
   // the families of throwaway folders seen so far (tempFamily), kept from run to run
-  const families = (ctx.cache.families ??= {})
+  const families = (ctx.cache.families ??= Object.create(null))
   const home = os.homedir()
   let known = null
   let knownGen = -1
@@ -455,20 +530,14 @@ function makeResolver(ctx) {
 
   function gitTop(dir) {
     if (!path.isAbsolute(dir)) return null   // a relative path would be resolved against the CLI's own cwd
-    let d = dir
-    // a root that is not there (a Windows drive or share gone: `E:\` is its own dirname) ends the walk
-    while (d && d !== '/' && !statSafe(d)) {
-      const up = path.dirname(d)
-      if (up === d) return null
-      d = up
-    }
+    // An absent directory has no .git either. Memoize missing ancestors
+    // along with existing ones instead of probing every path twice.
     const chain = []
     let found = null
-    for (let cur = d; cur && cur !== '/' && cur !== home; cur = path.dirname(cur)) {
+    for (let cur = dir; cur && cur !== '/' && cur !== home; cur = path.dirname(cur)) {
       if (tops.has(cur)) { found = tops.get(cur); break }
       chain.push(cur)
-      let st = null
-      try { st = fs.statSync(path.join(cur, '.git')) } catch {}
+      const st = statSafe(path.join(cur, '.git'))
       if (st?.isDirectory()) { found = { path: cur, worktree: null }; break }
       if (st?.isFile()) { found = linkedRepo(cur, st); break }
       if (path.dirname(cur) === cur) break
@@ -492,10 +561,13 @@ function makeResolver(ctx) {
   function slugOwner(slug) {
     const k = knownPaths().get(slug)
     if (k) return k
-    if (slug in ctx.cache.slugs) return ctx.cache.slugs[slug]
+    if (Object.hasOwn(ctx.cache.slugs, slug)) {
+      const cached = ctx.cache.slugs[slug]
+      return cached === null || typeof cached === 'string' ? cached : null
+    }
     const owner = pathFromSlug(ctx, slug)
     // a walk that stalled proves nothing: asked again next run, unlike a slug that matches no folder
-    if (owner || !ctx.stalled) {
+    if ((owner || !ctx.stalled) && slug !== '__proto__' && slug !== 'constructor' && slug !== 'prototype') {
       ctx.cache.slugs[slug] = owner
       ctx.dirty = true
     }
@@ -513,7 +585,7 @@ function makeResolver(ctx) {
     // one project whatever case its drive letter was typed in (`c:\app` from one shell, `C:\app` from another)
     const c = winDrive(String(cwd ?? '').replace(/[\\/]+$/, ''))
     const m = memo.get(c)
-    if (m && (!m.weak || m.gen === ctx.knownGen) && !(m.kin && families[m.kin])) return m
+    if (m && (!m.weak || m.gen === ctx.knownGen) && !(m.kin && Object.hasOwn(families, m.kin))) return m
     let r
     let wt = WORKTREE_RE.exec(c)
     if (wt && wt[1] === home) wt = null   // ~/.claude/worktrees/<x> is not a worktree of the home folder
@@ -527,12 +599,12 @@ function makeResolver(ctx) {
     } else {
       const top = gitTop(c)
       const fam = top ? null : tempFamily(c)
-      if (fam?.sure && !families[fam.path]) {
+      if (fam?.sure && fam.path !== '__proto__' && !Object.hasOwn(families, fam.path)) {
         families[fam.path] = 1
         ctx.dirty = true
       }
       if (top) r = { path: top.path, worktree: top.worktree, git: true }
-      else if (fam && families[fam.path]) r = { path: fam.path, name: fam.name, worktree: null, git: false, temp: true }
+      else if (fam && Object.hasOwn(families, fam.path)) r = { path: fam.path, name: fam.name, worktree: null, git: false, temp: true }
       // `kin`: the family it would be of, asked again once that family is known
       else r = { path: c, worktree: null, git: false, ...(fam ? { kin: fam.path } : {}) }
     }
@@ -580,8 +652,13 @@ function parseTail(text) {
   const notify = (s) => { for (const m of s.matchAll(/<task-id>([^<]{1,80})<\/task-id>/g)) info.notified.add(m[1].trim()) }
   let last = 'none'
   let end = null
-  for (const line of text.split('\n')) {
-    if (line.charCodeAt(0) !== 123) continue
+  let pos = 0
+  while (pos < text.length) {
+    let nl = text.indexOf('\n', pos)
+    if (nl === -1) nl = text.length
+    if (nl <= pos || text.charCodeAt(pos) !== 123) { pos = nl + 1; continue }
+    const line = text.slice(pos, nl)
+    pos = nl + 1
     if (line.startsWith('{"type":"bridge-session"')) continue
     let o
     try { o = JSON.parse(line) } catch { continue }
@@ -650,12 +727,12 @@ function parseTail(text) {
       end = null
       continue
     }
-    const text = contentText(content)
-    if (o.origin?.kind === 'task-notification' || text.startsWith('<task-notification>')) {
-      notify(text)
+    const bodyText = contentText(content)
+    if (o.origin?.kind === 'task-notification' || bodyText.startsWith('<task-notification>')) {
+      notify(bodyText)
       continue
     }
-    if (text.startsWith('[Request interrupted by user')) {
+    if (bodyText.startsWith('[Request interrupted by user')) {
       end = 'stopped'
       continue
     }
@@ -780,7 +857,7 @@ function sessionTitle(rec, tail, sAbs, projName) {
  * DONE_MS goes home all the same: its coat is in `left` for LEFT_MS, and `open` names every session alive, at a desk or
  * not. A stop, an error, a break or a hand up stays at its desk.
  */
-function collectLive(ctx, home) {
+function liveRecords(ctx, home) {
   const sessDir = path.join(home.dir, 'sessions')
   const bySid = new Map()
   for (const ent of readdirSafe(sessDir)) {
@@ -792,6 +869,11 @@ function collectLive(ctx, home) {
     const prev = bySid.get(r.sessionId)
     if (!prev || (r.updatedAt ?? 0) > (prev.updatedAt ?? 0)) bySid.set(r.sessionId, { ...r, pid })
   }
+  return bySid
+}
+
+function collectLive(ctx, home) {
+  const bySid = liveRecords(ctx, home)
   const desks = []
   const left = []
   for (const r of bySid.values()) {
@@ -807,6 +889,40 @@ function collectLive(ctx, home) {
   return { desks, left, open: [...bySid.keys()] }
 }
 
+// The menu-only client needs identities and a small amount of state for
+// refreshActivity. Do not open the historical cache or assemble a drawing.
+const claudeHands = new WeakMap()
+function collectHands(homes, nowMs, skipPid, entries, fresh, trayWatch) {
+  const notes = []
+  const { desks, watch } = readAgentHands(homes, nowMs, entries, fresh, notes, trayWatch)
+  const prior = claudeHands.get(entries)
+  const next = new Map()
+  for (const home of homes) {
+    if (home.agent !== 'claude') continue
+    for (const r of liveRecords({ skipPid }, home).values()) {
+      // Match buildDesk's precedence. Only busy/shell records may have an
+      // unanswered question recorded exclusively in their transcript.
+      if (r.status !== 'waiting') {
+        if (r.status !== 'busy' && r.status !== 'shell') continue
+        const tr = findTranscript(home, typeof r.cwd === 'string' ? r.cwd : '', r.sessionId)
+        if (!tr) continue
+        const { ino, size, mtimeMs } = tr.st
+        const cached = prior?.get(tr.abs)
+        const state = cached && ino === cached.ino && size === cached.size && mtimeMs === cached.mtimeMs
+          ? cached : { ino, size, mtimeMs, asking: scanTail(tr.abs, size).pending?.name === 'AskUserQuestion' }
+        if (next.size < 64) next.set(tr.abs, state)
+        if (!state.asking) continue
+      }
+      desks.push({ agent: 'claude', state: 'asking', [DESK_SOURCE]: { agent: 'claude', id: r.sessionId, home: home.dir } })
+    }
+  }
+  claudeHands.set(entries, next)
+  const counts = { desks: desks.length, busy: 0, waiting: 0, idle: 0 }
+  for (const desk of desks) counts[desk.state === 'asking' ? 'waiting' : desk.state === 'idle' ? 'idle' : 'busy']++
+  return { first_light: true, now: nowInfo(nowMs), live: { desks, counts }, notes, projects: [],
+    sources: { homes: homes.map(({ agent, dir }) => ({ agent, dir })), watch: watch.slice(0, 32) } }
+}
+
 function findTranscript(home, cwd, sid) {
   const first = path.join(home.projectsDir, enc(cwd), `${sid}.jsonl`)
   const st = cwd ? statSafe(first) : null
@@ -820,7 +936,7 @@ function findTranscript(home, cwd, sid) {
   return null
 }
 
-function buildDesk(ctx, home, r) {
+function buildDesk(ctx, home, r, knownProject) {
   const sid = r.sessionId
   const cwd = typeof r.cwd === 'string' ? r.cwd : ''
   const tr = findTranscript(home, cwd, sid)
@@ -828,7 +944,7 @@ function buildDesk(ctx, home, r) {
   const sAbs = path.join(home.projectsDir, tr?.pd ?? enc(cwd), sid)
   const interns = liveInterns(ctx, sAbs, tail)
   const meetings = liveMeetings(ctx, sAbs, tail)
-  const proj = ctx.resolver.resolve(cwd || tail.cwd || '')
+  const proj = knownProject ?? ctx.resolver.resolve(cwd || tail.cwd || '')
   const status = ['busy', 'idle', 'waiting', 'shell'].includes(r.status) ? r.status : 'idle'
   const p = tail.pending
   // helpers still at work wake their boss when they are done, whether or not the turn is over
@@ -878,7 +994,31 @@ function buildDesk(ctx, home, r) {
     meetings,
     ...(proj.temp ? { worker: true } : {}),
     _sid: sid,
+    ...(ctx.deskSources ? { [DESK_SOURCE]: {
+      agent: 'claude', id: sid, home: home.dir,
+      ...(tr && cwd ? { file: tr.abs, ino: tr.st.ino, size: tr.st.size, cwd, project: proj } : {}),
+    } } : {}),
   }
+}
+
+// A transcript append can raise a hand while the Claude record stays busy.
+// Rebuild just that desk with the same reader. Structural changes need the
+// full collection to reconcile project membership, helpers and recent exits.
+export function refreshClaudeDesk(desk, nowMs) {
+  const source = desk[DESK_SOURCE]
+  if (!source?.file || desk.interns.length || desk.meetings.length ||
+      (desk.status !== 'busy' && desk.status !== 'shell')) return null
+  const r = readJson(path.join(source.home, 'sessions', desk.pid + '.json'))
+  if (r?.sessionId !== source.id || r.status !== desk.status || r.cwd !== source.cwd ||
+      Number(r.pid) !== desk.pid || !pidAlive(desk.pid)) return null
+  const st = statSafe(source.file)
+  if (!st || st.ino !== source.ino || st.size <= source.size) return null
+  const home = { dir: source.home, label: desk.account, projectsDir: path.join(source.home, 'projects') }
+  const { _sid, ...next } = buildDesk({ nowMs, deskSources: true }, home, r, source.project)
+  if (next[DESK_SOURCE].file !== source.file || next[DESK_SOURCE].ino !== source.ino ||
+      next.interns.length || next.meetings.length) return null
+  next[DESK_SOURCE].projectIndex = source.projectIndex
+  return next
 }
 
 function recentlyLeft(ctx, mains, liveSids) {
@@ -908,7 +1048,7 @@ function recentlyLeft(ctx, mains, liveSids) {
  * start: a parent waiting on a background run past midnight writes nothing until the run ends. A workflow
  * run dir is only listed when its mtime is recent. (Dir mtimes move when files are created, not appended.)
  */
-function walkHistory(ctx, home) {
+function walkHistory(ctx, home, early) {
   const mains = []
   const files = []
   const wfs = []
@@ -918,19 +1058,93 @@ function walkHistory(ctx, home) {
   const join = (dir, name) => `${dir}${path.sep}${name}`
   const abs = (rel) => join(home.projectsDir, rel)
   const key = (rel) => home.prefix + rel
+  const entries = ctx.historyWatch?.forRoot(home.projectsDir, ctx.nowMs)?.entries
+  const warm = !!entries?.size
+  if (warm) ctx.reusedInventory = true
+  else if (ctx.makeProjectIndex) ctx.projectIndex ??= ctx.makeProjectIndex()
+  // A short-range walk can have seen a cleanup without loading its old
+  // sessions. Recheck just those folders before deciding what disappeared.
+  // Cache keys are hints only, never paths to open.
+  const verify = new Set()
+  if (warm && ctx.checkHistory) {
+    const names = new Map()
+    const check = (k) => {
+      if (!k.startsWith(home.prefix)) return
+      const rel = k.slice(home.prefix.length)
+      const pd = path.dirname(rel)
+      const known = entries.get(pd)?.list
+      if (!known || verify.has(pd)) return
+      // Compare names, since recent transcripts deliberately have no saved stat.
+      if (!names.has(pd)) names.set(pd, new Set(known.filter(x => x.isFile()).map(x => x.name)))
+      if (!names.get(pd).has(path.basename(rel))) verify.add(pd)
+    }
+    for (const k of Object.keys(ctx.cache.files)) {
+      const e = ctx.cache.files[k]
+      if (!e.ag && e.kept == null) check(k)
+    }
+    for (const k of Object.keys(ctx.cache.wf)) check(k)
+  }
+  const remember = (rel, field, value) => {
+    if (entries && value && (entries.size < 24_000 || entries.has(rel))) {
+      const item = entries.get(rel) ?? {}
+      item[field] = value
+      entries.set(rel, item)
+    }
+    return value
+  }
+  const listing = (rel, project = false) => {
+    const known = entries?.get(rel)?.list
+    if (known && !verify.has(rel)) return known
+    const result = project && ctx.projectIndex && !warm ? ctx.projectIndex.list(abs(rel), listDir) : listDir(abs(rel))
+    // Only fresh, successful listings may authorize pruning. A cached
+    // listing is sufficient to display a chart, never to delete an entry.
+    if (result) ctx.listed.add(key(rel))
+    else entries?.delete(rel)
+    return remember(rel, 'list', result)
+  }
+  const stat = (rel, live = false) => {
+    const known = entries?.get(rel)?.stat
+    if (known) {
+      // Another reader can advance a checkpoint before the watch event.
+      // Never roll it back using a stale size or an old inode.
+      const e = ctx.cache.files[key(rel)]
+      if (!live && (!e || (e.ino === known.ino && e.mtime === known.mtimeMs && e.size === known.size))) return known
+      delete entries.get(rel).stat
+    }
+    const st = statSafe(abs(rel))
+    // Always recheck recently written files, even before an event arrives.
+    if (!entries || !st || live || ctx.nowMs - st.mtimeMs <= 3600_000) return st
+    const { ino, size, birthtimeMs, mtimeMs } = st
+    return remember(rel, 'stat', { ino, size, birthtimeMs, mtimeMs })
+  }
+  // Show real sessions while the rest of the directory tree is still
+  // being listed. The ordered pass or worker pool will install these once.
+  let budget = 2 << 20
+  function addFile(f) {
+    files.push(f)
+    ctx.preview?.seedFile(f, ctx.cache)
+    if (!early || early.size >= 4 || f.kind !== 'main' || ctx.cache.files[f.key] ||
+        !f.st.size || f.st.size > Math.min(budget, 1 << 20)) return
+    budget -= f.st.size
+    const temp = { files: {} }
+    const result = syncClaude(temp, f, ctx.fromMs, undefined, ctx.readScratch)
+    if (!temp.files[f.key]) return
+    early.set(f, result)
+    ctx.preview.record(f, result.entry)
+  }
   const pushSub = (dirRel, name, sid, pd, runId) => {
     const rel = join(dirRel, name)
     ctx.seen.add(key(rel))
-    const st = statSafe(abs(rel))
+    const st = stat(rel)
     if (!st || st.mtimeMs < ctx.fromMs) return
-    files.push({ rel, key: key(rel), home, abs: abs(rel), st, kind: 'sub', sid, pd, runId, agent: name.slice(6, -6), dirAbs: abs(dirRel) })
+    addFile({ rel, key: key(rel), home, abs: abs(rel), st, kind: 'sub', sid, pd, runId, agent: name.slice(6, -6), dirAbs: abs(dirRel) })
   }
   const since = ctx.fromMs - 864e5
   const recentSubDirs = (subRel) => {
-    const st = statSafe(abs(subRel))
+    const st = stat(subRel)
     if (!st) return false
     if (st.mtimeMs >= since) return true
-    return (statSafe(abs(join(subRel, 'workflows')))?.mtimeMs ?? 0) >= since
+    return (stat(join(subRel, 'workflows'))?.mtimeMs ?? 0) >= since
   }
   // what went is told only by a listing that answered (judgeGone): `projects` has a home's folders when its projects were
   // listed, `listed` a folder when it was
@@ -939,9 +1153,9 @@ function walkHistory(ctx, home) {
   for (const pdEnt of pds ?? []) {
     if (!pdEnt.isDirectory()) continue
     const pd = pdEnt.name
-    const ents = listDir(abs(pd))
+    const ents = listing(pd, true)
     if (!ents) continue
-    ctx.listed.add(key(pd))
+    if (!ents.length) continue
     const sessDirs = new Set(ents.filter((x) => x.isDirectory()).map((x) => x.name))
     for (const ent of ents) {
       if (ent.name === INDEX_FILE && ent.isFile()) indexes.push({ home, pd, abs: abs(join(pd, ent.name)) })
@@ -949,9 +1163,9 @@ function walkHistory(ctx, home) {
       if (!ent.isFile() || !ent.name.endsWith('.jsonl')) continue
       const rel = join(pd, ent.name)
       ctx.seen.add(key(rel))
-      const st = statSafe(abs(rel))
-      if (!st) continue
       const sid = ent.name.slice(0, -6)
+      const st = stat(rel, ctx.liveSids?.has(sid))
+      if (!st) continue
       mains.push({ rel, key: key(rel), home, abs: abs(rel), st, sid, pd })
       const sRel = join(pd, sid)
       const subRel = join(sRel, 'subagents')
@@ -959,38 +1173,35 @@ function walkHistory(ctx, home) {
       // (nor a day: one cut in another zone, as the cold tier keeps them, may fall on the page all the same)
       const e = ctx.cache.files[key(rel)]
       if (ctx.range.back && begunAt(e, st) >= ctx.toMs && Object.keys(e.days).every((d) => d > ctx.range.days.at(-1))) continue
-      if (st.mtimeMs >= ctx.fromMs) files.push({ rel, key: key(rel), home, abs: abs(rel), st, kind: 'main', sid, pd })
+      if (st.mtimeMs >= ctx.fromMs) addFile({ rel, key: key(rel), home, abs: abs(rel), st, kind: 'main', sid, pd })
       if (!sessDirs.has(sid)) continue
       if (st.mtimeMs < ctx.fromMs && !ctx.liveSids?.has(sid) && !recentSubDirs(subRel)) continue
-      const subEnts = readdirSafe(abs(subRel))
-      if (subEnts.length) ctx.listed.add(key(subRel))
+      const subEnts = listing(subRel) ?? []
       const runsHere = new Set()
       for (const se of subEnts) {
         if (se.isFile() && se.name.startsWith('agent-') && se.name.endsWith('.jsonl')) pushSub(subRel, se.name, sid, pd, null)
         else if (se.isDirectory() && se.name === 'workflows') {
           const wRel = join(subRel, 'workflows')
-          for (const run of readdirSafe(abs(wRel))) {
+          for (const run of listing(wRel) ?? []) {
             if (!run.isDirectory() || !run.name.startsWith('wf_')) continue
             const rRel = join(wRel, run.name)
-            const rst = statSafe(abs(rRel))
+            const rst = stat(rRel)
             if (!rst || rst.mtimeMs < ctx.fromMs - 864e5) continue
-            ctx.listed.add(key(rRel))
             runsHere.add(run.name)
             runs.push({ runId: run.name, sid, pd, home, start: Math.min(rst.birthtimeMs || rst.mtimeMs, rst.mtimeMs), last: rst.mtimeMs })
-            for (const f of readdirSafe(abs(rRel))) {
+            for (const f of listing(rRel) ?? []) {
               if (f.isFile() && f.name.startsWith('agent-') && f.name.endsWith('.jsonl')) pushSub(rRel, f.name, sid, pd, run.name)
             }
           }
         }
       }
       const wfRel = join(sRel, 'workflows')
-      const wfEnts = readdirSafe(abs(wfRel))
-      if (wfEnts.length) ctx.listed.add(key(wfRel))
+      const wfEnts = listing(wfRel) ?? []
       for (const we of wfEnts) {
         if (!we.isFile() || !we.name.startsWith('wf_') || !we.name.endsWith('.json')) continue
         const wrel = join(wfRel, we.name)
         ctx.seen.add(key(wrel))
-        const wst = statSafe(abs(wrel))
+        const wst = stat(wrel)
         const runId = we.name.slice(0, -5)
         // a run dir we counted above takes its start from the json when there is one (dir birthtimes are not everywhere)
         if (wst && (wst.mtimeMs >= ctx.fromMs || runsHere.has(runId))) wfs.push({ rel: wrel, key: key(wrel), home, abs: abs(wrel), st: wst, sid, pd, runId })
@@ -1142,7 +1353,8 @@ function judgeGone(ctx, homes, { archiveLoaded, managed }) {
   }
   const dropped = new Set()
   let stamped = 0
-  for (const [k, e] of Object.entries(files)) {
+  for (const k in files) {
+    const e = files[k]
     if (e.ag || e.kind !== 'main' || Number.isFinite(e.kept) || ctx.seen.has(k) || !k.endsWith('.jsonl')) continue
     const at = placeOf(k)
     if (!at || `${at.s}.jsonl` !== k || !isGone(at)) continue
@@ -1201,7 +1413,8 @@ function keptFiles(ctx, homes, days) {
   const runs = []
   const kept = keptSessions(ctx.cache)
   if (!kept.size) return { files, runs }
-  for (const [k, e] of Object.entries(ctx.cache.files)) {
+  for (const k in ctx.cache.files) {
+    const e = ctx.cache.files[k]
     if (e.ag) continue
     const s = sessionKey(k)
     const home = s && kept.has(s) ? homeOfKey(homes, k) : null
@@ -1209,9 +1422,21 @@ function keptFiles(ctx, homes, days) {
     const rel = k.slice(home.prefix.length)
     const pd = rel.slice(0, rel.indexOf(path.sep))
     if (e.kind === 'main') for (const r of e.runs ?? []) runs.push({ runId: r.id, sid: e.sid, pd, home, start: r.start, end: r.end, name: r.name, agents: r.agents })
-    if (Object.keys(e.days).some((d) => days.has(d))) files.push({ f: { rel, key: k, home, pd, sid: e.sid, kind: e.kind }, e })
+    for (const d in e.days) if (days.has(d)) { files.push({ f: { rel, key: k, home, pd, sid: e.sid, kind: e.kind }, e }); break }
   }
   return { files, runs }
+}
+
+export function syncClaude(cache, f, fromMs, stale, scratch) {
+  return syncFile(cache, f.key, f.abs, f.st, { init: () => initEntry(f), handler: lineHandler, fromMs, stale, scratch })
+}
+
+/** A missing transcript only. The helper supplies complete rows and the final offset. */
+export function newClaudeRecord(f) {
+  const entry = initEntry(f)
+  entry.ino = f.st.ino
+  entry.off = 0
+  return { f, entry, parse: lineHandler(entry) }
 }
 
 /** `dt` -1: no line has said where the session runs yet (onEnvelope); an entry cached before it was read has none (entrypointOf). */
@@ -1249,11 +1474,12 @@ async function gitEmail(ctx, repo) {
   let email = ''
   let at = Date.now()
   try {
-    const { stdout } = await execFileP('git', ['-C', repo, 'config', 'user.email'], { timeout: 4000, encoding: 'utf8' })
+    const { stdout } = await execGit(repo, ['config', 'user.email'], { timeout: ctx.annual ? 1500 : 4000, encoding: 'utf8' })
     email = stdout.trim()
   } catch (err) {
     // no email set is an answer for the day; no answer (a stalled folder) keeps the last one, and is asked again soon
     if (err?.killed) {
+      if (ctx.annual) ctx.gitErrors++
       email = c?.email ?? ''
       at += STALL_RETRY_MS - 864e5
     }
@@ -1326,6 +1552,48 @@ function refFolders(repo) {
   return out
 }
 
+// The same commit can appear on a past page and on the current calendar.
+// Carry its counts in either direction, then ask only for missing stats.
+function missingStats(ctx, repo, commits, store, other) {
+  const known = new Map()
+  for (const list of [ctx.cache.git[other + '|' + repo]?.commits ?? [], store]) {
+    for (const cm of list) if (cm.stat) known.set(cm.sha, cm)
+  }
+  const need = []
+  for (const cm of commits) {
+    const k = known.get(cm.sha)
+    if (k) Object.assign(cm, { add: k.add, del: k.del, stat: true })
+    else need.push(cm)
+  }
+  return need
+}
+
+// Return the failure time used for retries, or zero when the counts are complete.
+async function lineStats(ctx, repo, need, until) {
+  for (let i = 0; i < need.length; i += NUMSTAT_BATCH) {
+    if (performance.now() >= until) {
+      // A slow repo can resume in a minute. A failing command waits the full retry interval.
+      if (until) ctx.gitStatsPartial = true
+      return Date.now() - GIT_RETRY_MS + 60e3
+    }
+    const batch = need.slice(i, i + NUMSTAT_BATCH)
+    try {
+      const { stdout } = await execGit(repo, ['-c', 'core.bigFileThreshold=256k', 'show', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--no-renames', '--numstat',
+        '--format=%x01%H', ...batch.map((cm) => cm.sha)], { timeout: 6000, maxBuffer: 32 << 20, encoding: 'utf8' })
+      const stats = parseNumstat(stdout)
+      for (const cm of batch) {
+        const st = stats.get(cm.sha)
+        if (st) Object.assign(cm, { add: st[0], del: st[1], stat: true })
+      }
+    } catch (err) {
+      ctx.log(`git numstat ${repo}: ${err?.message?.split('\n')[0]}`)
+      ctx.gitStatsPartial = true
+      return Date.now()
+    }
+  }
+  return 0
+}
+
 /**
  * Commits by the configured author in the range (`--branches --tags`: `--all` drags in stash/snapshot refs).
  * Two phases because one repo here takes 9 s for `--numstat` (huge generated files): the commit list is
@@ -1349,12 +1617,18 @@ async function gitLog(ctx, repo) {
   // a store saved before `kept` dropped the commits of its windows further back than REPO_MS: those answer for nothing
   const listed = c?.kept ? claimed : Object.fromEntries(Object.entries(claimed).filter(([from]) => Number(from) >= ctx.nowMs - REPO_MS))
   const wins = c?.toDay !== toDay ? {} : listed
-  if (Object.entries(wins).some(([from, at]) => Number(from) <= ctx.fromMs && Date.now() - at < ttl)) return pick(store)
+  // Deferred stats can be due before the list TTL. A Week refresh can also
+  // have finished its own retry while older Month commits still need stats.
+  const retryDue = c?.failedAt != null
+    ? Date.now() - c.failedAt >= GIT_RETRY_MS
+    : ctx.view === 'month' && store.some(cm => cm.stat === false && cm.ms >= ctx.fromMs && cm.ms <= ctx.nowMs)
+  if (!retryDue && Object.entries(wins).some(([from, at]) => Number(from) <= ctx.fromMs && Date.now() - at < ttl)) return pick(store)
   const refDirs = c?.refDirs ?? []
   const refs = refsStamp(repo, refDirs)
   const reaches = Object.keys(listed).filter((from) => Number(from) <= ctx.fromMs)
-  if (refs != null && refs === c?.refs && reaches.length && !(Date.now() - c.failedAt >= GIT_RETRY_MS)) {
+  if (refs != null && refs === c?.refs && reaches.length && !retryDue) {
     for (const from of reaches) listed[from] = Date.now()
+    c.at = Date.now()
     c.wins = listed
     c.toDay = toDay
     ctx.dirty = true
@@ -1373,8 +1647,8 @@ async function gitLog(ctx, repo) {
   }
   let commits
   try {
-    const { stdout } = await execFileP('git', ['-C', repo, 'log', '--branches', '--tags', '--no-merges', `--since=${iso(ctx.fromMs)}`,
-      `--until=${iso(ctx.nowMs)}`, `--author=${email}`, '--date=iso-strict', '--pretty=format:%x01%H%x1f%h%x1f%ad%x1f%s%x1f%ae'],
+    const { stdout } = await execGit(repo, ['log', '--branches', '--tags', '--no-merges', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--fixed-strings',
+      `--since=${iso(ctx.fromMs)}`, `--until=${iso(ctx.nowMs)}`, `--author=${email}`, '--date=iso-strict', '--pretty=format:%x01%H%x1f%h%x1f%ad%x1f%s%x1f%ae'],
     { timeout: 4000, maxBuffer: 16 << 20, encoding: 'utf8' })
     commits = parseGitList(stdout, email)
   } catch (err) {
@@ -1383,46 +1657,14 @@ async function gitLog(ctx, repo) {
     save(store.filter((cm) => cm.ms >= ctx.fromMs), Date.now())
     return pick(store)
   }
-  const known = new Map(store.filter((cm) => cm.stat).map((cm) => [cm.sha, cm]))
-  for (const cm of commits) {
-    const k = known.get(cm.sha)
-    if (k) Object.assign(cm, { add: k.add, del: k.del, stat: true })
-  }
-  // a numstat failure is not retried for 30 min: commits still count, their line stats stay 0
-  const recentFail = c?.failedAt && Date.now() - c.failedAt < GIT_RETRY_MS ? c.failedAt : 0
-  if (!recentFail) {
-    const need = commits.filter((cm) => !cm.stat)
-    const statsFrom = performance.now()
-    // in the pane's runs a repo listed for the first time (a new machine's first run: 60 repos, seconds of it) shows its
-    // commits at once and their line stats from a later run; a page of the past, read once, waits for them all
-    const budget = ctx.range.back ? Infinity : c || !ctx.series ? NUMSTAT_BUDGET_MS : 0
-    for (let i = 0; i < need.length; i += NUMSTAT_BATCH) {
-      const batch = need.slice(i, i + NUMSTAT_BATCH)
-      if (performance.now() - statsFrom >= budget) {
-        // the rest by a run a minute from now (the failure's retry, sooner), so a run of the pane stays within its wait
-        if (c) ctx.gitStatsPartial = true
-        save(commits, Date.now() - GIT_RETRY_MS + 60e3)
-        return pick(commits)
-      }
-      try {
-        const { stdout } = await execFileP('git', ['-C', repo, '-c', 'core.bigFileThreshold=256k', 'show', '--no-renames', '--numstat',
-          '--format=%x01%H', ...batch.map((cm) => cm.sha)], { timeout: 6000, maxBuffer: 32 << 20, encoding: 'utf8' })
-        const stats = parseNumstat(stdout)
-        for (const cm of batch) {
-          const st = stats.get(cm.sha)
-          if (st) Object.assign(cm, { add: st[0], del: st[1], stat: true })
-        }
-      } catch (err) {
-        ctx.log(`git numstat ${repo}: ${err?.message?.split('\n')[0]}`)
-        ctx.gitStatsPartial = true
-        save(commits, Date.now())
-        return pick(commits)
-      }
-    }
-  }
+  const need = missingStats(ctx, repo, commits, store, 'page')
+  // The pane's first repo listing returns the commits immediately. A later run fills in the line counts.
+  const until = !c && ctx.series ? 0 : ctx.monthStatsUntil ?? performance.now() + NUMSTAT_BUDGET_MS
+  const recentFail = !retryDue && c?.failedAt
+  const failedAt = recentFail || await lineStats(ctx, repo, need, until)
   // the list worked, so the folder can be listed: refs/heads may have new folders since
   const dirs = refs == null ? [] : refFolders(repo)
-  save(commits, recentFail, { refs: dirs.join() === refDirs.join() ? refs : refsStamp(repo, dirs), refDirs: dirs })
+  save(commits, failedAt, { refs: dirs.join() === refDirs.join() ? refs : refsStamp(repo, dirs), refDirs: dirs })
   return pick(commits)
 }
 
@@ -1441,45 +1683,26 @@ async function gitPage(ctx, repo) {
   const inPage = (cm) => cm.ms >= ctx.fromMs && cm.ms < ctx.toMs
   const store = c?.commits ?? []
   const page = c?.pages?.[win]
+  if (page && Date.now() - page.at < PAST_GIT_TTL) return store.filter(inPage)
   const refDirs = c?.refDirs ?? []
   const refs = refsStamp(repo, refDirs)
-  if (page && (Date.now() - page.at < PAST_GIT_TTL || (refs != null && refs === page.refs))) return store.filter(inPage)
+  if (page && refs != null && refs === page.refs) return store.filter(inPage)
   const email = await gitEmail(ctx, repo)
   if (!email) return []
   let commits
   try {
-    const { stdout } = await execFileP('git', ['-C', repo, 'log', '--branches', '--tags', '--no-merges', `--since=${iso(ctx.fromMs)}`,
-      `--author=${email}`, '--date=iso-strict', '--pretty=format:%x01%H%x1f%h%x1f%ad%x1f%s%x1f%ae'],
-    { timeout: 4000, maxBuffer: 16 << 20, encoding: 'utf8' })
+    const { stdout } = await execGit(repo, ['log', '--branches', '--tags', '--no-merges', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--fixed-strings',
+      `--since=${iso(ctx.fromMs)}`, `--author=${email}`, '--date=iso-strict', '--pretty=format:%x01%H%x1f%h%x1f%ad%x1f%s%x1f%ae'],
+    { timeout: ctx.annual ? 2500 : 4000, maxBuffer: (ctx.annual ? 4 : 16) << 20, encoding: 'utf8' })
     commits = parseGitList(stdout, email, (ms) => ms >= ctx.fromMs && ms < ctx.toMs)
   } catch (err) {
     ctx.log(`git log ${repo}: ${err?.message?.split('\n')[0]}`)
     ctx.gitErrors++
     return store.filter(inPage)
   }
-  const known = new Map([...(ctx.cache.git[`log|${repo}`]?.commits ?? []), ...store].filter((cm) => cm.stat).map((cm) => [cm.sha, cm]))
-  for (const cm of commits) {
-    const k = known.get(cm.sha)
-    if (k) Object.assign(cm, { add: k.add, del: k.del, stat: true })
-  }
-  let isPartial = false
-  const need = commits.filter((cm) => !cm.stat)
-  for (let i = 0; i < need.length && !isPartial; i += NUMSTAT_BATCH) {
-    const batch = need.slice(i, i + NUMSTAT_BATCH)
-    try {
-      const { stdout } = await execFileP('git', ['-C', repo, '-c', 'core.bigFileThreshold=256k', 'show', '--no-renames', '--numstat',
-        '--format=%x01%H', ...batch.map((cm) => cm.sha)], { timeout: 6000, maxBuffer: 32 << 20, encoding: 'utf8' })
-      const stats = parseNumstat(stdout)
-      for (const cm of batch) {
-        const st = stats.get(cm.sha)
-        if (st) Object.assign(cm, { add: st[0], del: st[1], stat: true })
-      }
-    } catch (err) {
-      ctx.log(`git numstat ${repo}: ${err?.message?.split('\n')[0]}`)
-      ctx.gitStatsPartial = true
-      isPartial = true
-    }
-  }
+  if (ctx.annual) return commits // only a count, never a year of git show
+  const need = missingStats(ctx, repo, commits, store, 'log')
+  const isPartial = await lineStats(ctx, repo, need, Infinity)
   // the pages listed in the last GIT_KEEP_MS stay, each with its commits, and this one replaces its own
   const now = Date.now()
   const dirs = refs == null ? [] : refFolders(repo)
@@ -1564,9 +1787,13 @@ function rankRepo(p) {
 
 /** `active`: repos with agent activity in the range win a shared sha over repos that are only remembered. */
 async function collectGit(ctx, repos, active = new Set(repos)) {
-  const isPage = !!ctx.range.back
-  const lists = await mapLimit(repos, isPage ? PAST_GIT_JOBS : GIT_JOBS, async (r) => {
+  const isPage = ctx.annual || !!ctx.range.back
+  if (!isPage && ctx.series && ctx.view === 'month') ctx.monthStatsUntil = performance.now() + MONTH_NUMSTAT_MS
+  const deadline = ctx.annual ? performance.now() + 12_000 : Infinity
+  const lists = await mapLimit(repos, isPage && !ctx.annual ? PAST_GIT_JOBS : GIT_JOBS, async (r) => {
+    if (ctx.annual && performance.now() > deadline) { ctx.gitErrors++; return [] }
     const list = await (isPage ? gitPage : gitLog)(ctx, r)
+    ctx.preview?.repo(list)
     ctx.progress?.advance(1)
     return list
   })
@@ -1626,15 +1853,19 @@ function mapNovi(ctx, stdout) {
  * armed only afterwards, because a timer cannot fire fairly while the event loop is busy parsing.
  * @returns {{ arm: (ms?: number) => void, result: Promise<{ status: string, list: object[] }> }}
  */
-function startNovi(ctx) {
-  const done = (r) => ({ arm() {}, result: Promise.resolve(r) })
-  if (!ctx.useNovi) return done({ status: 'absent', list: [] })
-  const arg = ctx.range.kind === 'month' ? 'month' : ctx.range.kind === 'week' ? 'week' : 'today'
-  const c = ctx.cache.novi[arg]
-  const ttl = ctx.view === 'live' ? 5 * 60e3 : NOVI_TTL
-  if (c && Date.now() - c.at < ttl) return done({ status: c.status, list: c.list })
+let noviPathMemo = { path: null, at: 0, bin: null }
+const noviMemo = new Map()
+const noviInFlight = new Map()
+function findNoviCached() {
+  const pathEnv = String(process.env.PATH ?? process.env.Path ?? '')
+  const now = Date.now()
+  if (noviPathMemo.path === pathEnv && now >= noviPathMemo.at && now - noviPathMemo.at < 60_000) return noviPathMemo.bin
   const bin = findOnPath('novi')
-  if (!bin) return done({ status: 'absent', list: [] })
+  noviPathMemo = { path: pathEnv, at: now, bin }
+  return bin
+}
+
+function spawnNovi(ctx, bin, arg) {
   let child = null
   let timer = null
   const raw = new Promise((resolve) => {
@@ -1643,6 +1874,7 @@ function startNovi(ctx) {
     try {
       // a .cmd shim runs only through cmd (Node refuses it otherwise); its quoted path and our three fixed words are all it gets
       const isCmd = /\.cmd$/i.test(bin)
+      if (isCmd && /["%&|<>^!\r\n]/.test(bin)) throw new Error('unsafe cmd shim path')
       child = spawn(isCmd ? `"${bin}"` : bin, [arg, '--facts', '--no-ingest'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, shell: isCmd })
     } catch (err) {
       resolve({ ok: false, err })
@@ -1666,11 +1898,46 @@ function startNovi(ctx) {
       ctx.log(`novi: ${err?.message?.split('\n')[0]}`)
       res = { status: 'error', list: [] }
     }
-    ctx.cache.novi[arg] = { at: Date.now(), ...res }
+    const entry = { at: Date.now(), ...res }
+    ctx.cache.novi[arg] = entry
+    noviMemo.set(arg, entry)
     ctx.dirty = true
     return res
   })
-  return { arm(ms = 5000) { timer ??= setTimeout(() => child?.kill('SIGKILL'), ms) }, result }
+  return { arm(ms = 5000) { timer ??= setTimeout(() => child?.kill('SIGKILL'), ms); timer.unref?.() }, result }
+}
+
+function startNovi(ctx) {
+  const done = (r) => ({ arm() {}, result: Promise.resolve(r) })
+  if (!ctx.useNovi) return done({ status: 'absent', list: [] })
+  const arg = ctx.range.kind === 'month' ? 'month' : ctx.range.kind === 'week' ? 'week' : 'today'
+  const ttl = ctx.view === 'live' ? 5 * 60e3 : NOVI_TTL
+  const c = ctx.cache.novi[arg]
+  if (c && Date.now() - c.at < ttl) return done({ status: c.status, list: c.list })
+  if (ctx.backgroundNovi) {
+    const m = noviMemo.get(arg)
+    if (m && Date.now() - m.at < ttl) {
+      ctx.cache.novi[arg] = m
+      return done({ status: m.status, list: m.list })
+    }
+    const bin = findNoviCached()
+    if (!bin) return done({ status: 'absent', list: [] })
+    if (!noviInFlight.has(arg)) {
+      const job = spawnNovi(ctx, bin, arg)
+      job.arm(5000)
+      const tracked = job.result.then((res) => {
+        noviInFlight.delete(arg)
+        try { ctx.onNovi?.(arg, res) } catch {}
+        return res
+      }, () => { noviInFlight.delete(arg) })
+      noviInFlight.set(arg, tracked)
+    }
+    const fallback = m ?? c
+    return done(fallback ? { status: fallback.status, list: fallback.list } : { status: 'absent', list: [] })
+  }
+  const bin = findNoviCached()
+  if (!bin) return done({ status: 'absent', list: [] })
+  return spawnNovi(ctx, bin, arg)
 }
 
 // ---------------------------------------------------------------- aggregation
@@ -1680,19 +1947,22 @@ function newProject(r) {
     name: r.name, path: r.path, git: !!r.git, worktrees: new Set(), lastTs: 0,
     live: { desks: 0, busy: 0, idle: 0, waiting: 0, interns: 0, meetings: 0 },
     sessions: new Set(), subagents: 0, workflows: new Set(), deskMs: 0, agentMs: 0, prompts: 0, tools: 0,
-    edits: new Set(), commits: [], tokIn: 0, tokOut: 0, activity: emptyActivity(), intern_types: {}, models: {},
-    days: {}, hours: new Array(24).fill(0), titles: new Map(), byAgent: {},
+    edits: new Set(), commits: [], tokIn: 0, tokOut: 0, activity: emptyActivity(),
+    intern_types: Object.create(null), models: Object.create(null),
+    days: Object.create(null), hours: new Array(24).fill(0), titles: new Map(), byAgent: Object.create(null),
   }
 }
 
 function dayRec(P, d) {
-  return (P.days[d] ??= { ms: 0, deskMs: 0, sessions: 0, subagents: 0, workflows: 0, prompts: 0, commits: 0 })
+  if (!Object.hasOwn(P.days, d)) P.days[d] = { ms: 0, deskMs: 0, sessions: 0, subagents: 0, workflows: 0, prompts: 0, commits: 0 }
+  return P.days[d]
 }
 
 function addBucket(P, d, b, isMain, agent = 'claude') {
+  b = fullBucket(b)
   const pd = dayRec(P, d)
   P.agentMs += b.a
-  P.byAgent[agent] = (P.byAgent[agent] ?? 0) + b.a
+  ownAdd(P.byAgent, agent, b.a)
   pd.ms += b.a
   if (isMain) {
     P.deskMs += b.a
@@ -1701,24 +1971,26 @@ function addBucket(P, d, b, isMain, agent = 'claude') {
     pd.prompts += b.p
   }
   P.tools += b.t
-  for (const [k, n] of Object.entries(b.k)) if (k in P.activity) P.activity[k] += n
+  for (const [k, n] of Object.entries(b.k)) if (Object.hasOwn(P.activity, k)) P.activity[k] += n
   for (const h of b.e) P.edits.add(h)
   P.tokIn += b.i
   P.tokOut += b.o
-  for (const [h, ms] of Object.entries(b.h)) P.hours[h] += ms
+  for (const [h, ms] of Object.entries(b.h)) if (Object.hasOwn(P.hours, h)) P.hours[h] += ms
 }
 
 const minutes = (ms) => Math.round(ms / 60_000)
 
 function addCounts(into, from) {
-  for (const [k, n] of Object.entries(from)) into[k] = (into[k] ?? 0) + n
+  for (const [k, n] of Object.entries(from)) ownAdd(into, k, n)
 }
 
 function cleanKeys(obj, n = 40) {
   const out = {}
   for (const [k, v] of Object.entries(obj)) {
     const c = clip(k, n)
-    if (c) out[c] = (out[c] ?? 0) + v
+    if (c && c !== '__proto__' && c !== 'constructor' && c !== 'prototype') {
+      out[c] = (Object.hasOwn(out, c) ? Number(out[c]) || 0 : 0) + v
+    }
   }
   return out
 }
@@ -1728,7 +2000,7 @@ function finishProject(P, days) {
   const wts = [...P.worktrees]
   const per_day = {}
   for (const d of days) {
-    const r = P.days[d]
+    const r = Object.hasOwn(P.days, d) ? P.days[d] : null
     per_day[d] = { minutes: minutes(r?.ms ?? 0), desk_minutes: minutes(r?.deskMs ?? 0), sessions: r?.sessions ?? 0, subagents: r?.subagents ?? 0, prompts: r?.prompts ?? 0, commits: r?.commits ?? 0 }
   }
   return {
@@ -2015,10 +2287,11 @@ const PROGRESS_BEAT_MS = 2000
 
 /**
  * How far a run of the pane has read, for the pane to show while it waits: `file` (scripts/office.mjs sharedRun's
- * `<key>.progress.json`, beside its shared answer) holds `{ v, began, at, step, steps, done, total }`. Step 1 is
+ * `<key>.progress.json`, beside its shared answer) holds `{ v, began, at, step, steps, done, total }` and optionally
+ * an aggregate-only preview for Month (including a Week scan it is waiting for). Step 1 is
  * Claude's sessions and 2 the other agents', in bytes left to read (the total grows as each home is walked and settles
- * as each file is read: one that turned out cached reads nothing), 3 is git, in repos. Rewritten at most every
- * PROGRESS_MS and once as each step ends, atomically, and every PROGRESS_BEAT_MS with nothing new (an unref'd timer: a
+ * as each file is read: one that turned out cached reads nothing), 3 is git, in repos. Published immediately on first
+ * activity, then every PROGRESS_MS and once as each step ends, atomically, and every PROGRESS_BEAT_MS with nothing new (an unref'd timer: a
  * step that reads nothing for a while, a slow repo, still reads as going); a write that fails costs the pane only its
  * numbers. `stop()` before the file is removed: nothing is written after it. Null without a file.
  */
@@ -2031,9 +2304,9 @@ export function progressOf(file) {
     const at = Date.now()
     if (stopped || (!isNow && at - p.at < PROGRESS_MS)) return
     p.at = at
-    const tmp = `${file}.${process.pid}.tmp`
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
     try {
-      fs.writeFileSync(tmp, JSON.stringify(p), { mode: 0o600 })
+      fs.writeFileSync(tmp, JSON.stringify(p), { flag: 'wx', mode: 0o600 })
       fs.renameSync(tmp, file)
     } catch {
       try { fs.unlinkSync(tmp) } catch {}
@@ -2042,6 +2315,14 @@ export function progressOf(file) {
   const beat = setInterval(() => write(true), PROGRESS_BEAT_MS)
   beat.unref?.()
   return {
+    beginPreview(days) {
+      delete p.preview
+      return historyPreview(days, (summary, immediate) => {
+        p.preview = summary
+        // The walk can still be listing folders on this same turn.
+        write(immediate)
+      })
+    },
     step(n, total = 0) {
       Object.assign(p, { step: n, done: 0, total })
       ended = false
@@ -2092,7 +2373,9 @@ export function progressOf(file) {
  * @param {{ view?: string, now?: Date|number|string, claudeDir?: string, home?: string, agents?: string|string[],
  *           cacheDir?: string|null|false, git?: boolean, novi?: boolean, project?: string, debug?: boolean,
  *           resetCache?: boolean, range?: 'yesterday'|'week'|'month', timeline?: boolean, back?: number, series?: boolean,
- *           stopsWithParent?: boolean, firstLight?: boolean, progress?: ReturnType<typeof progressOf>, managedSettings?: string|null }} [opts]
+ *           stopsWithParent?: boolean, firstLight?: boolean, deskSources?: boolean, freshSessions?: boolean, lightEntries?: Map, trayWatch?: object, historyWatch?: object,
+ *           progress?: ReturnType<typeof progressOf>, managedSettings?: string|null, annual?: object, parallelHistory?: boolean,
+ *           readerMemo?: object, historyIndex?: boolean, nativeHistory?: boolean }} [opts]
  */
 export async function collect(opts = {}) {
   const t0 = performance.now()
@@ -2104,26 +2387,42 @@ export async function collect(opts = {}) {
   const claudeDir = explicitClaude || path.join(os.homedir(), '.claude')
   const root = opts.home || env.THEOFFICE_HOME || (explicitClaude ? null : os.homedir())
   const cacheDir = opts.cacheDir === undefined ? defaultCacheDir(env) : opts.cacheDir || null
-  const range = LAPSE_SLOT_MIN[opts.range] ? resolveRange(opts.range, nowMs, 0, { lapse: true }) : resolveRange(view, nowMs, opts.back)
+  // The recap worker uses the same readers, local-day buckets, duplicate handling
+  // and project resolver, but skips live activity and never writes the shared cache.
+  const annual = opts.annual
+  const memo = !firstLight && !annual && opts.series && cacheDir ? opts.readerMemo : null
+  if (memo && opts.resetCache) memo.hot = memo.stamp = memo.pending = memo.walk = null
+  const range = annual?.range ?? (LAPSE_SLOT_MIN[opts.range] ? resolveRange(opts.range, nowMs, 0, { lapse: true }) : resolveRange(view, nowMs, opts.back))
   const lapse = opts.timeline === true && LAPSE_SLOT_MIN[range.kind] ? range.kind : null
+  // Only the disposable dashboard collector uses direct checkpoint reads.
+  // Replays, cache resets and recap exports need complete original records.
+  const pages = opts.historyIndex && opts.series && cacheDir && !annual && !firstLight && !lapse && !opts.resetCache
+    ? await import('./history-pages.mjs') : null
   const notes = []
   // `def`: Claude's folder of keys without a prefix, ~/.claude or the one given (its prefix may change below)
   const homes = agentHomes({ root, env, agents: pickAgents(opts.agents ?? env.THEOFFICE_AGENTS), claudeDir: explicitClaude })
     .map((h) => (h.agent === 'claude' ? { ...h, projectsDir: path.join(h.dir, 'projects'), def: h.prefix === '' } : h))
+  if (firstLight && opts.deskSources && opts.lightEntries && !opts.resetCache) {
+    return collectHands(homes, nowMs, envFlag(env.THEOFFICE_SKIP_PID_CHECK), opts.lightEntries, opts.freshSessions, opts.trayWatch)
+  }
   const claudeHomes = homes.filter((h) => h.agent === 'claude')
   const ctx = {
-    view, nowMs, claudeDir, range, notes,
+    view, nowMs, claudeDir, range, notes, firstLight, annual, deskSources: opts.deskSources === true,
+    nativeHistory: opts.nativeHistory === true && !firstLight && !annual,
     // a first light reads no history: of the other agents only the sessions recent enough to be at a desk
     fromMs: firstLight ? nowMs : Date.parse(range.from),
     toMs: Date.parse(range.to),
     skipPid: envFlag(env.THEOFFICE_SKIP_PID_CHECK),
     // novi answers for a range up to now: never for one that ended before today (yesterday's, a month back)
     useNovi: !firstLight && (opts.novi ?? true) && !envFlag(env.THEOFFICE_NO_NOVI) && opts.timeline !== true && range.days.at(-1) === localDay(nowMs),
-    cache: opts.resetCache ? emptyCache() : loadCache(cacheDir),
+    backgroundNovi: opts.backgroundNovi === true,
+    onNovi: opts.onNovi,
+    cache: annual?.cache ?? (opts.resetCache ? emptyCache() : loadCache(cacheDir, memo, pages)),
+    readScratch: {},
     dirty: !!opts.resetCache,
     /** Bytes of transcripts read this run, and whether any file moved: all a run may leave unsaved (SAVE_EVERY_MS). */
-    grew: 0,
-    changed: false,
+    grew: memo?.pending?.bytes ?? 0,
+    changed: !!memo?.pending,
     knownGen: 0,
     listed: new Set(),
     seen: new Set(),
@@ -2137,12 +2436,12 @@ export async function collect(opts = {}) {
     gitErrors: 0,
     log: opts.debug ? (m) => process.stderr.write(`[theoffice] ${m}\n`) : () => {},
     /** A cached entry to read again from scratch (syncFile `stale`, Claude's files and the other agents' alike). */
-    stale: lapse === 'yesterday' ? lacksQuarters(range.days[0]) : undefined,
+    stale: annual?.stale ?? (lapse === 'yesterday' ? lacksQuarters(range.days[0]) : undefined),
     /** One run of many, the pane's, with a cache the next ones read: what can wait for them does. */
     series: !!opts.series && !!cacheDir,
     progress: firstLight ? null : opts.progress ?? null,
-    walks: opts.series && cacheDir ? loadWalks(cacheDir, nowMs, Date.parse(range.from)) : null,
-    walked: opts.series && cacheDir ? {} : null,
+    walks: annual ? { homes: annual.walks } : opts.series && cacheDir && !opts.freshSessions && !opts.resetCache ? loadWalks(cacheDir, nowMs, Date.parse(range.from), opts.readerMemo) : null,
+    walked: annual?.walks ?? (opts.series && cacheDir ? {} : null),
   }
   // a cache started over takes back the kept sessions, of which it holds the only copy, and the folder of its keys
   if (opts.resetCache && cacheDir && !firstLight) {
@@ -2162,6 +2461,12 @@ export async function collect(opts = {}) {
     if (ctx.cache.claude !== real) def.prefix = `@claude=${fnv1a(real).toString(36)}/`
   }
   const useGit = !firstLight && (opts.git ?? true) && !envFlag(env.THEOFFICE_NO_GIT)
+  // A desktop session walk already enumerates the last two calendar months.
+  // Preserve those file stamps for the next tab. Parsing stays restricted to
+  // the requested dates. Never extend the lifetime or coverage of an old walk.
+  if (opts.historyWatch && ctx.walked && !ctx.walks && !range.back && !annual && !firstLight) {
+    ctx.walkFromMs = Math.min(ctx.fromMs, Date.parse(resolveRange('month', nowMs).from))
+  }
   // this range reaches further back than the hot tier holds
   const reachesCold = ctx.fromMs < nowMs - HOT_MS + 864e5
   // reset: the cold tier is not read, and only a range that reads as far rewrites it
@@ -2170,7 +2475,7 @@ export async function collect(opts = {}) {
   ctx.ensureCold = () => {
     if (coldAsked || !cacheDir) return
     coldAsked = true
-    coldLoaded = loadColdInto(cacheDir, ctx.cache) >= 0
+    coldLoaded = !!annual?.cache || loadColdInto(cacheDir, ctx.cache, pages) >= 0
   }
   // a page of the past further back than the cold tier holds reads the archive; a range of now never does
   const reachesArchive = ctx.fromMs < nowMs - COLD_MS + 864e5
@@ -2180,7 +2485,7 @@ export async function collect(opts = {}) {
     if (archiveAsked || !cacheDir) return
     ctx.ensureCold()
     archiveAsked = true
-    archiveLoaded = loadArchiveInto(cacheDir, ctx.cache) >= 0
+    archiveLoaded = !!annual?.cache || loadArchiveInto(cacheDir, ctx.cache, pages) >= 0
   }
   // what aged out of the hot tier moves to the cold one now and then, whatever the range, and what aged out of the
   // cold tier to the archive once a day
@@ -2192,11 +2497,12 @@ export async function collect(opts = {}) {
   // a first light writes nothing, so it has no upkeep to do
   if (!firstLight && (coldDue || reachesCold)) ctx.ensureCold()
   if (!firstLight && (archiveDue || reachesArchive)) ctx.ensureArchive()
+  annual?.prepare(ctx.cache)
   let checkpointAt = performance.now()
   let checkpointGrew = 0
   const parent = process.ppid
   ctx.checkpoint = () => {
-    if (!cacheDir || firstLight || performance.now() - checkpointAt < CHECKPOINT_MS) return
+    if (!cacheDir || firstLight || annual || performance.now() - checkpointAt < CHECKPOINT_MS) return
     if (ctx.grew > checkpointGrew) saveCache(cacheDir, ctx.cache, { nowMs })
     checkpointAt = performance.now()
     checkpointGrew = ctx.grew
@@ -2213,7 +2519,7 @@ export async function collect(opts = {}) {
   let desks = []
   const wentHome = []
   const openSids = new Set()
-  for (const home of claudeHomes) {
+  for (const home of annual ? [] : claudeHomes) {
     try {
       const live = collectLive(ctx, home)
       desks.push(...live.desks)
@@ -2227,12 +2533,28 @@ export async function collect(opts = {}) {
   // history: Claude's transcripts, every account
   const tHist = performance.now()
   const walk = { mains: [], files: [], wfs: [], runs: [], indexes: [] }
+  const otherHomes = homes.filter((h) => h.agent !== 'claude' && READERS[h.agent])
+  const prepared = new Map()
   let fromCache = 0
   const synced = []
+  if (!annual && !lapse && !range.back && !opts.project && (view === 'month' || view === 'all')) {
+    ctx.preview = ctx.progress?.beginPreview?.(range.days)
+  }
   ctx.progress?.step(1)
+  if (ctx.series && !firstLight && !annual && claudeHomes.length) {
+    ctx.makeProjectIndex = () => projectDirectoryIndex(cacheDir, !!opts.resetCache)
+    if (opts.resetCache || opts.freshSessions) opts.historyWatch?.clear?.()
+    else if (!ctx.range.back) ctx.historyWatch = opts.historyWatch
+    ctx.checkHistory = coldLoaded
+  }
+  // A first read of an old month can parse gigabytes. Give the server a
+  // chance to handle its sockets between files, with no timer on warm hits.
+  let yieldAt = performance.now() + 32
   for (const home of firstLight ? [] : claudeHomes) {
     try {
-      const w = walkHistory(ctx, home)
+      const early = ctx.preview && coldLoaded ? new Map() : undefined
+      const w = walkHistory(ctx, home, early)
+      if (annual) w.files.sort(annual.order)
       for (const k of Object.keys(walk)) walk[k].push(...w[k])
       // where a session cached before the collector kept it ran, read once while its transcript is there (judgeGone)
       for (const m of w.mains) {
@@ -2245,18 +2567,55 @@ export async function collect(opts = {}) {
         if (t) ctx.touched[t] = true
         ctx.dirty = true
       }
-      const left = w.files.map((f) => bytesLeft(ctx.cache, f.key, f.st))
-      for (const n of left) ctx.progress?.expect(n)
+      const left = ctx.progress ? w.files.map((f) => bytesLeft(ctx.cache, f.key, f.st)) : null
+      if (left) for (const n of left) ctx.progress.expect(n)
+      // Never race an incremental read or treat an unloaded tier as missing.
+      let rebuilt
+      if (opts.parallelHistory && coldLoaded && !annual && !ctx.stale && w.files.length >= 4) {
+        const missing = w.files.filter(f => !ctx.cache.files[f.key])
+        if (missing.length >= 4 && missing.reduce((sum, f) => sum + f.st.size, 0) >= 128 * 1024 * 1024) {
+          const { rebuildClaude } = await import('./claude-rebuild.mjs')
+          const cpus = os.availableParallelism()
+          const codex = ctx.nativeHistory && otherHomes.find(h => h.agent === 'codex')
+          const claude = rebuildClaude(ctx, missing, early)
+          // Start the other independent reads after dispatching the first
+          // Claude jobs. Bound the extra pools even with multiple accounts.
+          if (!prepared.size && cpus >= 8) {
+            const gemini = cpus >= 12 && otherHomes.find(h => h.agent === 'gemini')
+            ctx.parallelHistory = true
+            for (const h of [codex, gemini]) {
+              if (!h) continue
+              try {
+                const plan = prepareAgentHistory(ctx, h, 2)
+                if (plan) prepared.set(h, plan)
+              } catch { /* retry during the ordinary agent pass */ }
+            }
+          }
+          rebuilt = await claude
+        }
+      }
       for (const [i, f] of w.files.entries()) {
         // a file the hot tier does not know: a days-old session resumed today, unless it was only just born
         if (!ctx.cache.files[f.key] && !isNewFile(f.st, nowMs)) ctx.ensureCold()
-        const r = syncFile(ctx.cache, f.key, f.abs, f.st, { init: () => initEntry(f), handler: lineHandler, fromMs: ctx.fromMs, stale: ctx.stale })
-        ctx.progress?.advance(r.bytes, left[i])
-        ctx.grew += r.bytes
+        if (annual && !annual.read(f, ctx.cache.files)) continue
+        const ready = rebuilt?.get(f)
+        const primed = early?.get(f)
+        if (!ready && primed) ctx.cache.files[f.key] = primed.entry
+        const r = ready ?? primed ?? syncClaude(ctx.cache, f, ctx.fromMs, ctx.stale, ctx.readScratch)
+        if (annual && !r.cached) annual.record(f, r.entry)
+        if (!ready) {
+          if (ctx.cache.files[f.key] === r.entry) ctx.preview?.record(f, r.entry)
+          ctx.progress?.advance(r.bytes, left[i])
+          ctx.grew += r.bytes
+        }
         if (r.cached) fromCache++
         else ctx.changed = true
         synced.push({ f, e: r.entry })
         ctx.checkpoint()
+        if (ctx.series && r.bytes && performance.now() >= yieldAt) {
+          await new Promise(resolve => setImmediate(resolve))
+          yieldAt = performance.now() + 32
+        }
       }
     } catch (err) {
       ctx.log(`history: ${err?.stack ?? err}`)
@@ -2265,20 +2624,23 @@ export async function collect(opts = {}) {
       ctx.projects.delete(home.prefix)
     }
   }
+  if (!ctx.reusedInventory) ctx.projectIndex?.save()
+  ctx.projectIndex = null
   if (!firstLight && !claudeHomes.some((h) => statSafe(h.projectsDir))) notes.push(`no transcripts found under ${claudeDir}`)
   // what became of Claude's sessions whose transcript went, then the kept ones with a day in the range, counted as read
   if (coldLoaded && !firstLight) judgeGone(ctx, claudeHomes, { archiveLoaded, managed: opts.managedSettings === undefined ? MANAGED_SETTINGS : opts.managedSettings })
   const kept = firstLight ? { files: [], runs: [] } : keptFiles(ctx, claudeHomes, new Set(range.days))
   synced.push(...kept.files)
+  if (ctx.preview) for (const { f, e } of kept.files) ctx.preview.record(f, e)
 
   // the other agents (Codex, Gemini, Cursor, Kimi, Grok): their sessions into the same cache, the live ones at desks.
-  const otherHomes = homes.filter((h) => h.agent !== 'claude' && READERS[h.agent])
   let others = { synced: [], desks: [], left: [], watch: [], read: new Set() }
   if (otherHomes.length) {
     ctx.progress?.step(2)
+    ctx.parallelHistory = opts.parallelHistory && coldLoaded && !annual && !firstLight && !ctx.stale
     ctx.extraKnown = desks.map((d) => d.project_path)
     ctx.knownGen++
-    try { others = await readOtherAgents(ctx, otherHomes) } catch (err) { ctx.log(`agents: ${err?.stack ?? err}`); notes.push('other agents unreadable') }
+    try { others = await readOtherAgents(ctx, otherHomes, prepared) } catch (err) { ctx.log(`agents: ${err?.stack ?? err}`); notes.push('other agents unreadable') }
     desks.push(...others.desks)
     // a first light counts nothing: their sessions were read for their desks, and the week of them comes with Claude's
     if (firstLight) others.synced = []
@@ -2289,6 +2651,7 @@ export async function collect(opts = {}) {
 
   // projects
   const inRange = new Set(range.days)
+  const useIndex = opts.historyIndex && cacheDir && !annual && !firstLight && !lapse && range.days.length > 7
   const items = []   // { r: resolved project, ts: last activity ms, apply(P) }
   const mainBySid = new Map()
   for (const s of synced) {
@@ -2308,7 +2671,8 @@ export async function collect(opts = {}) {
   const cwdOfPd = (pdKey) => {
     if (!pdCwd) {
       pdCwd = new Map()
-      for (const [k, e] of Object.entries(ctx.cache.files)) {
+      for (const k in ctx.cache.files) {
+        const e = ctx.cache.files[k]
         if (e.kind !== 'main' || e.ag) continue
         const d = path.dirname(k)
         if (!pdCwd.has(d)) { const c = topCwd(e); if (c) pdCwd.set(d, c) }
@@ -2327,6 +2691,12 @@ export async function collect(opts = {}) {
     sidProject.set(sid, r)
     return r
   }
+function rangeDaysOf(days, inRange) {
+  const out = []
+  for (const d in days) if (inRange.has(d)) out.push(d)
+  if (out.length > 1) out.sort()
+  return out
+}
   // non-scratch first so scratchpad slugs can match the projects seen this run
   ctx.extraKnown = desks.map((d) => d.project_path)
   ctx.knownGen++
@@ -2334,17 +2704,22 @@ export async function collect(opts = {}) {
     // the same sessionId can exist in two project dirs as diverging copies (gotcha 5): per day keep the bigger bucket
     const primary = list.reduce((a, b) => (b.e.size > a.e.size ? b : a))
     const days = {}
-    for (const { e } of list) for (const [d, b] of Object.entries(e.days)) if (inRange.has(d) && (!days[d] || b.a > days[d].a)) days[d] = b
-    const dkeys = Object.keys(days).sort()
+    for (const { e } of list) for (const d in e.days) {
+      const b = e.days[d]
+      if (inRange.has(d) && (!days[d] || b.a > days[d].a)) days[d] = b
+    }
+    const dkeys = Object.keys(days)
     if (!dkeys.length) continue
+    if (dkeys.length > 1) dkeys.sort()
     const r = projectOfSid(sid, primary.f.pd, primary.f.home)
-    items.push({ r, ts: Math.max(...list.map((x) => x.e.lts ?? 0)), apply: (P) => {
+    items.push({ r, members: useIndex && list, ts: Math.max(...list.map((x) => x.e.lts ?? 0)), apply: (P) => {
       P.sessions.add(sid)
+      annual?.session(P, 'claude', true, days, dkeys)
       let ms = 0
       // per_day.sessions = sessions active that day (a 3-day session counts on all three), like the today view
       for (const d of dkeys) { dayRec(P, d).sessions++; addBucket(P, d, days[d], true); ms += days[d].a }
       const model = topKey(primary.e.models)
-      if (model) P.models[model] = (P.models[model] ?? 0) + 1
+      if (model) ownAdd(P.models, model, 1)
       const title = primary.e.ct || primary.e.at
       if (title) P.titles.set(title, (P.titles.get(title) ?? 0) + ms + 1)
       if (r.worktree) P.worktrees.add(r.worktree)
@@ -2352,12 +2727,13 @@ export async function collect(opts = {}) {
   }
   for (const { f, e } of synced) {
     if (e.kind !== 'sub') continue
-    const dkeys = Object.keys(e.days).filter((d) => inRange.has(d)).sort()
+    const dkeys = rangeDaysOf(e.days, inRange)
     if (!dkeys.length) continue
     const r = projectOfSid(e.sid, f.pd, f.home, topCwd(e))
-    items.push({ r, ts: e.lts ?? 0, apply: (P) => {
+    items.push({ r, members: useIndex && [{ f, e }], ts: e.lts ?? 0, apply: (P) => {
+      annual?.session(P, 'claude', false, e.days, dkeys)
       P.subagents++
-      P.intern_types[e.type] = (P.intern_types[e.type] ?? 0) + 1
+      ownAdd(P.intern_types, e.type, 1)
       for (const d of dkeys) { dayRec(P, d).subagents++; addBucket(P, d, e.days[d], false) }
     } })
   }
@@ -2365,13 +2741,15 @@ export async function collect(opts = {}) {
   // under its own agent (a project's `agents` says how much of its agent-time was whose); a subagent works in its
   // parent's project
   const otherMain = new Map(others.synced.filter((x) => x.e.kind === 'main').map((x) => [`${x.home.agent}:${x.e.sid}`, x.e]))
-  for (const { e, home } of others.synced) {
-    const dkeys = Object.keys(e.days).filter((d) => inRange.has(d)).sort()
+  for (const session of others.synced) {
+    const { e, home } = session
+    const dkeys = rangeDaysOf(e.days, inRange)
     if (!dkeys.length) continue
     const parent = e.kind === 'sub' && e.par ? otherMain.get(`${home.agent}:${e.par}`) : null
     const r = ctx.resolver.resolve(topCwd(parent ?? e) ?? topCwd(e) ?? '')
     const sid = `${home.agent}:${e.sid}`
-    items.push({ r, ts: e.lts ?? 0, apply: (P) => {
+    items.push({ r, members: useIndex && [session], ts: e.lts ?? 0, apply: (P) => {
+      annual?.session(P, home.agent, e.kind !== 'sub', e.days, dkeys)
       if (e.kind === 'sub') {
         P.subagents++
         P.intern_types['general-purpose'] = (P.intern_types['general-purpose'] ?? 0) + 1
@@ -2382,7 +2760,7 @@ export async function collect(opts = {}) {
       let ms = 0
       for (const d of dkeys) { dayRec(P, d).sessions++; addBucket(P, d, e.days[d], true, home.agent); ms += e.days[d].a }
       const model = topKey(e.models) ?? home.agent
-      P.models[model] = (P.models[model] ?? 0) + 1
+      ownAdd(P.models, model, 1)
       if (e.ct) P.titles.set(e.ct, (P.titles.get(e.ct) ?? 0) + ms + 1)
     } })
   }
@@ -2396,6 +2774,7 @@ export async function collect(opts = {}) {
   for (const s of indexed) {
     items.push({ r: s.r, ts: s.ts, apply: (P) => {
       P.sessions.add(s.sid)
+      annual?.session(P, 'claude', true, {}, [])
       for (const d of s.days) dayRec(P, d).sessions++
     } })
   }
@@ -2414,9 +2793,13 @@ export async function collect(opts = {}) {
     const r = projectOfSid(run.sid, run.pd, run.home)
     items.push({ r, ts: run.start, apply: (P) => { P.workflows.add(runId); dayRec(P, d).workflows++ } })
   }
+  // A displayed path can be redacted or rolled up to a parent project. Keep
+  // the actual membership for incremental updates after sorting the projects.
+  const liveBySource = new Map()
   for (const desk of desks) {
     const r = ctx.resolver.resolve(desk.project_path)
     items.push({ r, ts: nowMs, apply: (P) => {
+      if (desk[DESK_SOURCE]) liveBySource.set(desk[DESK_SOURCE], P.live)
       P.live.desks++
       // same split as live.counts: an asking desk is waiting on the user, not busy
       if (desk.state === 'idle') P.live.idle++
@@ -2428,19 +2811,48 @@ export async function collect(opts = {}) {
   }
 
   // a non-git cwd under a known project (deleted subdir, `output/…`) belongs to that project
-  const gitPaths = [...new Set(items.filter((i) => i.r.git).map((i) => i.r.path))]
+  const gitPaths = new Set(items.filter((i) => i.r.git).map((i) => i.r.path))
   const rollUp = (r) => {
     if (r.git) return r
-    const anc = gitPaths.filter((p) => r.path.startsWith(`${p}/`) || r.path.startsWith(`${p}${path.sep}`)).sort((a, b) => b.length - a.length)[0]
-    return anc ? { ...r, path: anc, name: path.basename(anc), git: true } : r
+    // First known ancestor is the longest prefix. A Month can include
+    // thousands of temporary paths and hundreds of unrelated repositories.
+    for (let i = r.path.length - 1; i > 0; i--) {
+      if (r.path[i] !== '/' && r.path[i] !== path.sep) continue
+      const anc = r.path.slice(0, i)
+      if (gitPaths.has(anc)) return { ...r, path: anc, name: path.basename(anc), git: true }
+    }
+    return r
   }
-  const projects = new Map()
+  let indexedHistory
+  if (useIndex && items.length >= 32) {
+    const { indexedProjects } = await import('./history-index.mjs')
+    const window = JSON.stringify([ctx.cache.tz, range.days[0], range.days.at(-1)])
+    indexedHistory = indexedProjects(cacheDir, window, items, rollUp, newProject, opts.resetCache)
+  }
+  const projects = indexedHistory ?? new Map()
   for (const it of items) {
+    if (indexedHistory && it.members) continue
     const r = rollUp(it.r)
+    if (annual && !annual.matches(r.name)) continue
     let P = projects.get(r.path)
     if (!P) projects.set(r.path, (P = newProject(r)))
     if (it.ts > P.lastTs) P.lastTs = it.ts
     it.apply(P)
+  }
+  // Release up to thousands of aggregation closures before git, timeline, and cache writes.
+  items.length = 0
+
+  if (annual) {
+    // Only projects represented in this year's selected logs. The dashboard can
+    // keep refreshing its own cache while this run reads the original snapshot.
+    let commits = null
+    if (useGit && !annual.partial()) {
+      const repos = [...projects.values()].filter((p) => p.git && path.isAbsolute(p.path)).sort((a, b) => b.agentMs - a.agentMs).map((p) => p.path)
+      if (repos.length > PAST_REPO_CAP) notes.push('git capped')
+      try { commits = (await collectGit(ctx, repos.slice(0, PAST_REPO_CAP))).length } catch { ctx.gitErrors++ }
+      if (ctx.gitErrors) notes.push('git partial')
+    }
+    return annual.finish(projects, commits, notes)
   }
 
   // git + novi (parallel)
@@ -2537,6 +2949,14 @@ export async function collect(opts = {}) {
   try { left = recentlyLeft(ctx, walk.mains, openSids) } catch (err) { ctx.log(`recently_left: ${err?.message}`) }
   left = [...left, ...wentHome, ...others.left].sort((a, b) => b._ms - a._ms).slice(0, 5).map(({ _ms, ...x }) => x)
   const shownDesks = desks.filter((d) => match(d.project)).map(({ _sid, ...d }) => d)
+  const shownProjects = all.slice(0, PROJECT_CAP)
+  if (liveBySource.size) {
+    const index = new Map(shownProjects.map((p, i) => [p.live, i]))
+    for (const d of shownDesks) {
+      const source = d[DESK_SOURCE]
+      if (source) d[DESK_SOURCE] = { ...source, projectIndex: index.get(liveBySource.get(source)) ?? -1 }
+    }
+  }
   const counts = { desks: shownDesks.length, busy: 0, idle: 0, waiting: 0, interns: 0, meetings: 0, meeting_agents: 0 }
   for (const d of shownDesks) {
     if (d.state === 'idle') counts.idle++
@@ -2603,8 +3023,14 @@ export async function collect(opts = {}) {
     // a tier whose entries were decided for good (judgeGone) is rewritten with them, or the next run would decide again
     const withArchive = coldLoaded && archiveLoaded && (!!opts.resetCache || archiveDue || isBig || ctx.touched.archive)
     const withCold = coldLoaded && (!!opts.resetCache || coldDue || isBig || withArchive || ctx.touched.cold)
-    if ((ctx.dirty || ctx.changed) && !canWait && !saveCache(cacheDir, ctx.cache, { withCold, withArchive, nowMs })) notes.push('cache not writable')
-    if (Object.keys(ctx.walked ?? {}).length) saveWalks(cacheDir, { at: ctx.walks?.at ?? nowMs, from: ctx.walks?.from ?? ctx.fromMs, homes: { ...ctx.walks?.homes, ...ctx.walked } })
+    if ((ctx.dirty || ctx.changed) && !canWait) {
+      const coldDirty = !!opts.resetCache || ctx.touched.cold
+      const archiveDirty = !!opts.resetCache || ctx.touched.archive
+      if (!saveCache(cacheDir, ctx.cache, { withCold, withArchive, coldDirty, archiveDirty, nowMs, memo, pages })) notes.push('cache not writable')
+    } else if (memo && !coldAsked) {
+      rememberHot(cacheDir, memo, ctx.cache, ctx.changed ? { bytes: ctx.grew } : null)
+    }
+    if (Object.keys(ctx.walked ?? {}).length) saveWalks(cacheDir, { at: ctx.walks?.at ?? nowMs, from: ctx.walks?.from ?? ctx.walkFromMs ?? ctx.fromMs, homes: { ...ctx.walks?.homes, ...ctx.walked } }, opts.readerMemo)
   } else if (!cacheDir) notes.push('cache disabled')
 
   // novi's visitors are the agents the office has no reader for (Aider, Amp, Cline…): one it reads itself is a tenant
@@ -2621,7 +3047,7 @@ export async function collect(opts = {}) {
     range,
     now: nowInfo(nowMs),
     live: { counts, desks: shownDesks, recently_left: left.filter((l) => match(l.project)) },
-    projects: all.slice(0, PROJECT_CAP),
+    projects: shownProjects,
     projects_more: Math.max(0, all.length - PROJECT_CAP),
     contractors,
     accounts: accountsOf(homes, synced, others, desks, inRange, pf ? match : null, ctx.resolver, indexed),

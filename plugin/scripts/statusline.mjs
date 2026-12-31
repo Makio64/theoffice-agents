@@ -18,10 +18,61 @@
 // The host's session JSON on stdin is not read: the line is the whole machine's. stdout carries the line only; the
 // exit code is always 0.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { defaultCacheDir } from '../lib/cache.mjs'
+
+// Inline defaultCacheDir to avoid importing cache.mjs (node:zlib + checkpoint validators) on every prompt tick.
+function defaultCacheDir(env = process.env) {
+  return env.THEOFFICE_CACHE_DIR || env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.cache', 'theoffice')
+}
+
+async function daemonStatus(env, timeoutMs = 150) {
+  const readyPath = path.join(env.THEOFFICE_CACHE_DIR || path.join(env.THEOFFICE_HOME || os.homedir(), '.cache', 'theoffice'), 'dashboard-ready.json')
+  try {
+    const st = fs.lstatSync(readyPath, { throwIfNoEntry: false })
+    if (!st?.isFile() || st.size > 4096 || (process.getuid && (st.uid !== process.getuid() || st.mode & 0o077))) return null
+    const { url, panelToken, pid, version } = JSON.parse(fs.readFileSync(readyPath, 'utf8'))
+    const m = typeof url === 'string' && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/\?token=([\w-]{32})$/.exec(url)
+    if (!m || Number(m[1]) > 65535 || version !== '6' || !Number.isInteger(pid) || pid < 1 || typeof panelToken !== 'string' || !/^[\w-]{32}$/.test(panelToken) || panelToken === m[2]) return null
+    try { process.kill(pid, 0) } catch (err) { if (err.code !== 'EPERM') return null }
+    const { get } = await import('node:http')
+    const raw = await new Promise((resolve) => {
+      const req = get(`http://127.0.0.1:${m[1]}/status?token=${panelToken}`, { agent: false, timeout: timeoutMs }, (res) => {
+        if (res.statusCode !== 200) { res.resume(); return resolve(null) }
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => { body += chunk; if (body.length > 16384) { req.destroy(); resolve(null) } })
+        res.once('error', () => resolve(null))
+        res.on('end', () => resolve(body))
+      })
+      req.once('timeout', () => { req.destroy(); resolve(null) })
+      req.once('error', () => resolve(null))
+    })
+    const parsed = raw ? JSON.parse(raw) : null
+    return parsed?.structuredContent?.counts ? parsed.structuredContent.counts : null
+  } catch { return null }
+}
+
+function formatCounts(c, width, ascii) {
+  const parts = []
+  if (c.asking) parts.push(`${c.asking} hand${c.asking === 1 ? '' : 's'} up`)
+  if (c.errors) parts.push(`${c.errors} error${c.errors === 1 ? '' : 's'}`)
+  if (c.working) parts.push(`${c.working} working`)
+  if (c.waiting) parts.push(`${c.waiting} waiting`)
+  if (c.interns) parts.push(`${c.interns} intern${c.interns === 1 ? '' : 's'}`)
+  const head = ascii ? '[office] ' : '🏢 '
+  if (!parts.length) return c.desks ? `${head}${c.desks} idle` : `${head}office empty`
+  let text = head + parts[0]
+  for (let i = 1; i < parts.length; i++) {
+    const next = `${text}${ascii ? ' | ' : ' · '}${parts[i]}`
+    if (next.length > width) break
+    text = next
+  }
+  return text
+}
 
 /** How old the shared answer may be before a refresh starts: the pane's own cadence while it is closed. */
 export const FRESH_MS = 60_000
@@ -83,13 +134,18 @@ function lockHeld(lock) {
  */
 export function startRefresh(file, now = Date.now(), { spawnRefresh = defaultSpawn } = {}) {
   if (lockHeld(`${file}.lock`)) return false
-  const marker = path.join(path.dirname(file), 'statusline.refresh')
+  const dir = path.dirname(file)
+  const marker = path.join(dir, 'statusline.refresh')
+  const tmp = `${marker}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   try {
-    const st = fs.statSync(marker, { throwIfNoEntry: false })
-    if (st && now - st.mtimeMs < RESTART_MS) return false
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(marker, `${process.pid}\n`, { mode: 0o600 })
+    const st = fs.lstatSync(marker, { throwIfNoEntry: false })
+    if (st && (!st.isFile() || now - st.mtimeMs < RESTART_MS)) return false
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    if (!fs.lstatSync(dir).isDirectory()) return false
+    fs.writeFileSync(tmp, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
+    fs.renameSync(tmp, marker)
   } catch {
+    try { fs.unlinkSync(tmp) } catch {}
     return false
   }
   try { spawnRefresh(now) } catch { return false }
@@ -112,7 +168,16 @@ export async function statusLine({ width = 80, ascii = false, env = process.env,
   const file = sharedAll(env)
   const shared = readShared(file)
   const stale = !shared || now - shared.at > FRESH_MS
-  if (stale) startRefresh(file, now, spawnRefresh ? { spawnRefresh } : undefined)
+  if (stale) {
+    const counts = await daemonStatus(env)
+    if (counts) {
+      return {
+        text: formatCounts(counts, width, ascii), at: now, stale: false,
+        desks: counts.desks, asking: counts.asking, errors: counts.errors, working: counts.working, interns: counts.interns,
+      }
+    }
+    startRefresh(file, now, spawnRefresh ? { spawnRefresh } : undefined)
+  }
   if (!shared) {
     const text = ascii ? '[office] reading your agents...' : '🏢 reading your agents…'
     return { text, at: null, stale: true, desks: 0, asking: 0, errors: 0, working: 0, interns: 0 }
@@ -122,12 +187,24 @@ export async function statusLine({ width = 80, ascii = false, env = process.env,
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  process.stdout.on('error', () => process.exit(0))
   const o = statusArgs(argv)
   if (o.refresh != null) return refresh(o.refresh)
-  // a host that writes its session JSON and waits for us to read it must not block: take it and drop it
-  if (!process.stdin.isTTY) { process.stdin.on('error', () => {});process.stdin.resume() }
+  // A host that writes its session JSON and waits for us to read it must not block or hit EPIPE if we exit first.
+  let stdinDrained = null
+  if (!process.stdin.isTTY) {
+    stdinDrained = new Promise((resolve) => {
+      const timer = setTimeout(resolve, 150)
+      const done = () => { clearTimeout(timer); resolve() }
+      process.stdin.once('end', done)
+      process.stdin.once('close', done)
+      process.stdin.once('error', done)
+      process.stdin.resume()
+    })
+  }
   const line = await statusLine(o)
-  process.stdout.write(o.json ? `${JSON.stringify(line)}\n` : `${line.text}\n`)
+  await new Promise((resolve) => process.stdout.write(o.json ? `${JSON.stringify(line)}\n` : `${line.text}\n`, resolve))
+  if (stdinDrained) await stdinDrained
   process.exit(0)
 }
 

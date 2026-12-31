@@ -45,10 +45,11 @@ function frontLights(svg) {
  */
 function streetLights(layer, front) {
   if (!layer || !front) return null;
-  const src = front.currentSrc || '';
+  const inline = front.dataset?.svgText || '';
+  const src = inline ? `inline:${inline.length}` : (front.currentSrc || '');
   if (src !== frontRead.src) {
-    frontRead = { src, art: null };
-    if (src && typeof fetch === 'function') {
+    frontRead = { src, art: inline ? frontLights(inline) : null };
+    if (!inline && src && typeof fetch === 'function') {
       fetch(src).then((response) => (response.ok ? response.text() : '')).then((svg) => {
         if (frontRead.src !== src) return;
         frontRead.art = frontLights(svg);

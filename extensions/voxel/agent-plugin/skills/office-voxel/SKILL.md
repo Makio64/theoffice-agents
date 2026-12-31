@@ -19,7 +19,7 @@ node "/absolute/path/to/theoffice-voxel-plugin/scripts/voxel.mjs" --open
 
 Replace the placeholder with the actual resolved plugin path. Its first stdout line is the private loopback capability URL. Open that URL in the host's browser preview if available, or provide the clickable local URL. Leave the process running while the user uses the office. Stop the owned process with SIGTERM when the user asks to close it.
 
-Add `--view today` (or `week`, `month`, `work`, `timelapse`) to open the office on that tab, as the pixel office's views: the live building is the default. Use `--demo` only if the user explicitly wants the illustrative sample office. Otherwise show the actual local activity, including an empty office when no sessions are active. Agent-time is combined measured active time; a session's age is not active time.
+The two tabs are Live and Timelapse. Add `--view timelapse` to open the replay. Choose Yesterday, Week or Month in its toolbar. Use `--demo` only if the user explicitly wants the sample office. Otherwise show actual local activity, including an empty office when no sessions are active. Report agent-time as combined measured active time.
 
 ## What the dashboard does
 

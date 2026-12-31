@@ -9,7 +9,7 @@ import { once } from 'node:events'
 import vm from 'node:vm'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { startDashboard, renderDashboard } from '../plugin/lib/dashboard.mjs'
+import { PAGE_MODULES, startDashboard, renderDashboard } from '../plugin/lib/dashboard.mjs'
 import { monthStats } from '../plugin/lib/month-stats.mjs'
 import { addressFor, dashboardArgs, detachDashboard, readyFile, runningDashboard } from '../plugin/scripts/dashboard.mjs'
 import { SAMPLE, clone, emptyFacts, monthFacts, timelapseFacts } from './helpers/facts.mjs'
@@ -171,6 +171,110 @@ test('all six views reuse the office renderers without collecting real machine a
   assert.equal(calls, 2)
 })
 
+test('/facts enforces capability auth, strips local home/cache paths, shares revision 204, and refuses frame tokens', async t => {
+  const facts = {
+    ...emptyFacts(),
+    sources: { claude_dir: '/secret/.claude', homes: [{ agent: 'claude', dir: '/secret/.claude' }], watch: ['/secret/w.jsonl'], cache_path: '/secret/cache.json', files_scanned: 3, files_from_cache: 2, git_repos: 1, novi: 'absent', ms: { total: 4 } },
+  }
+  const app = await startDashboard({ port: 0, frame: { token: 'f'.repeat(32), lan: false }, renderer: async () => ({ ...drawing('facts-1'), facts }) })
+  t.after(() => app.close())
+  const owner = new URL(app.url)
+  const factsUrl = new URL('/facts', owner)
+  factsUrl.searchParams.set('token', owner.searchParams.get('token'))
+  assert.equal((await fetch(new URL('/facts?token=bad', owner))).status, 403)
+  assert.equal((await fetch(new URL('/facts?token=' + 'f'.repeat(32), owner))).status, 403)
+  const res = await fetch(factsUrl)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+  assert.equal(res.headers.get('x-office-facts'), 'theoffice/1')
+  const rev = res.headers.get('x-office-revision')
+  const body = await res.json()
+  assert.ok(rev && rev.length > 0)
+  assert.equal(body.spec, 'theoffice/1')
+  assert.equal(body.sources.claude_dir, undefined)
+  assert.equal(body.sources.homes, undefined)
+  assert.equal(body.sources.watch, undefined)
+  assert.equal(body.sources.cache_path, undefined)
+  assert.equal(body.sources.files_scanned, 3)
+  assert.equal((await fetch(factsUrl, { headers: { 'X-Office-Revision': rev } })).status, 204)
+  assert.equal((await fetch(new URL('/?renderer=svg&token=' + owner.searchParams.get('token'), owner))).status, 200)
+  assert.equal((await fetch(new URL('/?renderer=invalid&token=' + owner.searchParams.get('token'), owner))).status, 400)
+})
+
+test('/facts with default renderer skips loading svg.mjs/ascii.mjs entirely and returns flat theoffice/1 JSON', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theoffice-facts-nosvg-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const app = await startDashboard({ port: 0, preferenceFile: null, watcher: null, collectFacts: async () => emptyFacts() })
+  t.after(() => app.close())
+  const owner = new URL(app.url)
+  const factsUrl = new URL('/facts?view=live&token=' + owner.searchParams.get('token'), owner)
+  const res = await fetch(factsUrl)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('x-office-facts'), 'theoffice/1')
+  const rev = res.headers.get('x-office-revision')
+  const body = await res.json()
+  assert.equal(body.spec, 'theoffice/1')
+  assert.equal((await fetch(factsUrl, { headers: { 'X-Office-Revision': rev } })).status, 204)
+})
+
+test('PAGE_MODULES has zero node:* imports, closes cleanly over svg-client.mjs, and gates svg-client on default renderer', async t => {
+  const libDir = new URL('../plugin/lib/', import.meta.url)
+  const allowed = new Set(PAGE_MODULES)
+  assert.equal(allowed.size, PAGE_MODULES.length, 'no duplicate PAGE_MODULES entries')
+  for (const name of PAGE_MODULES) {
+    const src = fs.readFileSync(new URL(name, libDir), 'utf8')
+    assert.doesNotMatch(src, /['"]node:[^'"]+['"]/, `${name} must not import node:*`)
+    for (const m of src.matchAll(/^[ \t]*(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/gm)) {
+      const spec = m[1]
+      assert.ok(spec.startsWith('./') && spec.endsWith('.mjs'), `${name} unexpected import ${spec}`)
+      const target = path.posix.normalize(spec)
+      assert.ok(allowed.has(target), `${name} imports ${target} which is missing from PAGE_MODULES`)
+    }
+    for (const m of src.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      const spec = m[1]
+      assert.ok(spec.startsWith('./') && spec.endsWith('.mjs'), `${name} unexpected dynamic import ${spec}`)
+      const target = path.posix.normalize(spec)
+      assert.ok(allowed.has(target), `${name} dynamically imports ${target} which is missing from PAGE_MODULES`)
+    }
+  }
+  const realApp = await startDashboard({ port: 0, preferenceFile: null, watcher: null, collectFacts: async () => emptyFacts() })
+  t.after(() => realApp.close())
+  for (const name of PAGE_MODULES) {
+    const res = await fetch(new URL(`/lib/${name}`, realApp.url))
+    assert.equal(res.status, 200, `/lib/${name}`)
+  }
+  const customApp = await startDashboard({ port: 0, preferenceFile: null, watcher: null, renderer: async () => drawing() })
+  t.after(() => customApp.close())
+  assert.equal((await fetch(new URL('/lib/svg-client.mjs', customApp.url))).status, 404)
+  const customToken = new URL(customApp.url).searchParams.get('token')
+  assert.equal((await fetch(new URL('/facts?token=' + customToken, customApp.url))).status, 404)
+})
+
+test('renderDashboard skips ASCII text when includeText is false and reuses unchanged/tool-only drawings without repainting', async () => {
+  const facts = {
+    ...emptyFacts(),
+    now: { iso: '2026-12-30T10:01:00.000Z', local_date: '2026-12-30', local_time: '10:01', hour: 10, weekday: 'Wed', is_night: false },
+    live: { counts: { desks: 1, busy: 1, idle: 0, waiting: 0, interns: 0, meetings: 0, meeting_agents: 0 }, desks: [{ id: 'd1', agent: 'claude', project: 'app', title: 'work', state: 'working', idle_reason: null, activity: { kind: 'coding', tool: 'Edit', label: 'a.mjs', since: '2026-12-30T10:00:00.000Z' }, started_at: '2026-12-30T10:00:00.000Z', last_seen: '2026-12-30T10:01:00.000Z', interns: [], meetings: [] }], recently_left: [] },
+    projects: [{ name: 'app', path: '/app', worktrees: [], live: { desks: 1, busy: 1, idle: 0, waiting: 0, interns: 0, meetings: 0 }, sessions: 1, subagents: 0, workflows: 0, desk_minutes: 1, agent_minutes: 1, agents: { claude: 1 }, prompts: 1, tool_calls: 2, files_edited: 1, commits: 0, additions: 0, deletions: 0, tokens_in: 10, tokens_out: 10, activity: { coding: 2 }, intern_types: {}, models: {}, per_day: {}, per_hour: Array(24).fill(0), titles: ['work'], top_commits: [] }],
+    totals: { projects: 1, sessions: 1, subagents: 0, workflows: 0, desk_minutes: 1, agent_minutes: 1, prompts: 1, tool_calls: 2, files_edited: 1, commits: 0, additions: 0, deletions: 0, tokens_in: 10, tokens_out: 10, activity: { coding: 2 }, intern_types: {}, models: {}, agents: { claude: 1 } },
+  }
+  const now = Date.parse('2026-12-30T10:01:00.000Z')
+  const first = await renderDashboard({ view: 'live', range: 'week', back: 0 }, { collectFacts: async () => facts, now, includeText: false })
+  assert.equal(first.text, '')
+  assert.match(first.svg, /^<svg /)
+  const sameWindow = { ...facts, generated_at: '2026-12-30T10:02:00.000Z', now: { ...facts.now, iso: '2026-12-30T10:02:00.000Z', local_time: '10:02' } }
+  assert.equal(await renderDashboard({ view: 'live', range: 'week', back: 0 }, { collectFacts: async () => sameWindow, previous: first, now: now + 90_000, includeText: false }), first)
+  const toolOnly = {
+    ...sameWindow,
+    live: { ...facts.live, desks: [{ ...facts.live.desks[0], activity: { kind: 'testing', tool: 'Bash', label: 'npm test', since: '2026-12-30T10:01:30.000Z' } }] },
+    projects: [{ ...facts.projects[0], tool_calls: 3, activity: { coding: 2, testing: 1 } }],
+    totals: { ...facts.totals, tool_calls: 3, activity: { coding: 2, testing: 1 } },
+  }
+  assert.equal(await renderDashboard({ view: 'live', range: 'week', back: 0 }, { collectFacts: async () => toolOnly, previous: first, now: now + 30_000, includeText: false }), first)
+  const asking = { ...toolOnly, live: { ...facts.live, desks: [{ ...facts.live.desks[0], state: 'asking' }] } }
+  assert.notEqual(await renderDashboard({ view: 'live', range: 'week', back: 0 }, { collectFacts: async () => asking, previous: first, now: now + 30_000, includeText: false }), first)
+})
+
 test('foreground startup prints the capability URL first and SIGTERM closes the server', async (t) => {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../plugin/scripts/dashboard.mjs', import.meta.url)), '--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'] })
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill() })
@@ -215,6 +319,91 @@ test('only a capability-protected same-origin POST can stop its own dashboard', 
   assert.equal(app.isClosed, true, 'the Stop route updates authoritative local state')
   await app.close()
   await assert.rejects(fetch(app.url))
+})
+
+test('browser Stop retires all work and keeps only an authenticated local restart', async t => {
+  let watches = 0, stops = 0, renders = 0
+  const scanning = Promise.withResolvers()
+  const app = await startDashboard({
+    renderer: async () => drawing(String(++renders)), preferenceFile: null,
+    watcher: () => { watches++;return { stop() { stops++ } } },
+    collectYear: ({ signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')))
+      scanning.resolve(signal)
+    }),
+  })
+  t.after(() => app.close())
+  const target = (path, params) => routeOf(app.url, path, params)
+  const post = { method: 'POST', headers: { Origin: new URL(app.url).origin } }
+  for (const route of ['/stop', '/restart']) {
+    const url = target(route)
+    assert.equal((await fetch(url, { headers: post.headers })).status, 405)
+    assert.equal((await fetch(url, { method: 'POST' })).status, 403)
+    assert.equal((await fetch(url, { method: 'POST', headers: { Origin: 'https://elsewhere.invalid' } })).status, 403)
+    assert.equal((await fetch(target(route, { token: 'other' }), post)).status, 403)
+    assert.equal((await fetch(url + '&token=duplicate', post)).status, 400)
+  }
+  const page = await listen(app.url)
+  const { revision } = await json(endpoint(app.url))
+  const story = fetch(target('/recap', { year: 2025 }))
+  const signal = await scanning.promise
+  const response = await fetch(target('/stop'), post)
+  assert.equal(response.status, 204)
+  const deadline = response.headers.get('X-Office-Restart-Until')
+  assert.ok(+deadline > Date.now() && +deadline <= Date.now() + 30 * 60_000)
+  assert.ok((await page.next(/event: stopped/)).includes(`data: ${deadline}`))
+  assert.equal(signal.aborted, true)
+  assert.equal((await story).status, 503)
+  assert.equal(app.listeners, 0)
+  assert.equal(stops, 1)
+  assert.match(await (await fetch(app.url)).text(), /<button id="stop" type="button">Restart server/)
+  assert.match(await (await fetch(target('/events'))).text(), /event: stopped/)
+  for (const route of ['/snapshot', '/recap', '/attention', '/preferences', '/export', '/player', '/waiting', '/conversation']) {
+    const response = await fetch(target(route))
+    assert.equal(response.status, 503, route)
+    assert.equal(response.headers.get('X-Office-Restart-Until'), deadline)
+  }
+  assert.equal(renders, 1)
+  assert.equal(watches, 1)
+  assert.equal((await fetch(target('/restart'), post)).status, 204)
+  const resumed = await listen(app.url)
+  assert.equal(watches, 2)
+  assert.notEqual((await json(endpoint(app.url))).revision, revision)
+  assert.equal((await fetch(target('/export', { revision }))).status, 410)
+  resumed.close()
+  assert.equal((await fetch(target('/stop'), post)).status, 204)
+  assert.equal((await fetch(target('/shutdown'), post)).status, 200)
+  await app.whenClosed
+})
+
+test('restarting rejects a late drawing from the retired run and preserves the idle deadline', async t => {
+  const started = Promise.withResolvers(), finish = Promise.withResolvers()
+  const app = await startDashboard({ idleMs: 300, renderer: async ({ back }) => {
+    if (back) { started.resolve();await finish.promise }
+    return drawing()
+  } })
+  t.after(() => { finish.resolve();return app.close() })
+  const post = path => fetch(routeOf(app.url, path), { method: 'POST', headers: { Origin: new URL(app.url).origin } })
+  const pending = fetch(endpoint(app.url, { view: 'week', back: 1 }))
+  await started.promise
+  await post('/stop')
+  await post('/restart')
+  finish.resolve()
+  assert.equal((await pending).status, 503)
+  assert.equal((await fetch(endpoint(app.url))).status, 200)
+  await post('/stop')
+  assert.ok(await until(() => app.isClosed))
+})
+
+test('browser lifecycle controls do not take over hosts or frames', async t => {
+  for (const options of [{ stoppable: false }, { hostTokens: ['a-managed-application-token'] }, { frame: { token: 'F'.repeat(32), lan: false } }]) {
+    const app = await startDashboard(options)
+    t.after(() => app.close())
+    for (const route of ['/stop', '/restart']) {
+      const url = routeOf(app.url, route)
+      assert.equal((await fetch(url, { method: 'POST', headers: { Origin: url.origin } })).status, 403)
+    }
+  }
 })
 
 test('the launcher rejects malformed ports and unsupported flags', () => {
@@ -572,4 +761,53 @@ test('two launches with --reuse share one server and its address stays private',
   assert.equal((await fetch(second)).status, 200)
   process.kill(ready.pid, 'SIGTERM')
   assert.ok(await until(() => !fs.existsSync(readyFile(dir)), 3000), 'a stopped server forgets its address')
+})
+
+test('matching revisions skip the body only for the authorized drawing, including the frame build header', async t => {
+  const token = 'f'.repeat(32)
+  const app = await startDashboard({ renderer: async selection => drawing(selection.view), frame: { token, lan: false } })
+  t.after(() => app.close())
+  const target = endpoint(app.url, { token, screen: '2360x1640' })
+  const first = await fetch(target)
+  const { revision } = await first.json()
+  const headers = { 'X-Office-Revision': revision }
+  const same = await fetch(target, { headers })
+  assert.equal(same.status, 204)
+  assert.equal(await same.text(), '')
+  assert.equal(same.headers.get('cache-control'), 'no-store')
+  assert.ok(same.headers.get('x-office-page'))
+  assert.equal(same.headers.get('x-office-page'), first.headers.get('x-office-page'))
+  assert.equal((await fetch(endpoint(target, { view: 'week' }), { headers })).status, 200)
+  assert.equal((await fetch(endpoint(target, { token: 'wrong' }), { headers })).status, 403)
+  const page = await fetch(new URL(app.framePath, app.url), { headers: { 'Accept-Encoding': 'gzip' } })
+  assert.equal(page.headers.get('content-encoding'), 'gzip')
+  assert.match(await page.text(), /id="stage"/)
+})
+
+test('Live panes share a collection across widths until an activity notification', async t => {
+  let nudge, reads = []
+  const app = await startDashboard({
+    watcher: ({ onChange }) => { nudge = onChange;return { stop() {} } },
+    collectFacts: async options => { reads.push(options.view);return emptyFacts() },
+    cacheMs: 60_000,
+  })
+  t.after(() => app.close())
+  const ctrl = new AbortController()
+  const events = new URL(app.url)
+  events.pathname = '/events'
+  await fetch(events, { signal: ctrl.signal })
+  t.after(() => ctrl.abort())
+  const snapshot = async query => {
+    const response = await fetch(endpoint(app.url, query))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const [small, wide] = await Promise.all([snapshot({ width: 460 }), snapshot({ width: 940, zoom: 1 })])
+  assert.notEqual(small.svg, wide.svg)
+  await snapshot({ view: 'today' })
+  await snapshot({ width: 940, quiet: 1 })
+  assert.deepEqual(reads, ['all', 'today'])
+  nudge('others')
+  await snapshot({ width: 460 })
+  assert.deepEqual(reads, ['all', 'today', 'all'])
 })

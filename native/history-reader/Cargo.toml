@@ -1,0 +1,12 @@
+[package]
+name = "office-history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "office-history"
+path = "main.rs"
+
+[dependencies]
+office-core = { path = "../office-core", features = ["zstd"] }

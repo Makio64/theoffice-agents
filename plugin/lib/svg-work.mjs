@@ -188,37 +188,40 @@ function globe(c) {
 // A results board (40 × 12 tile, board 27 wide): green ticks, a progress bar; the red crosses blink apart.
 const tick = (x, y) => [[x + 4, y, 1, 1], [x + 3, y + 1, 1, 1], [x, y + 2, 1, 1], [x + 2, y + 2, 1, 1], [x + 1, y + 3, 1, 1]].map((r) => [...r, ROLE.busy])
 
+const onceS = (fn) => { let v; return () => (v === undefined ? (v = fn()) : v) }
+const byAnim = (fn) => { const v = [undefined, undefined]; return (c) => { const i = c.animate ? 1 : 0; return v[i] === undefined ? (v[i] = fn(c)) : v[i] } }
+
 defineSprites({
   // server room: the wall of racks and its two LED rhythms; a console desk where a Clawd types commands
   'wk-racks': (c) => pattern(c, 'wk-racks', 16, 32, rackTile()) + pattern(c, 'wk-ledg', 32, 32, leds(false, ROLE.busy)) +
     pattern(c, 'wk-leda', 32, 32, leds(true, ROLE.accent)),
   // (the console carries the terminal hung over its operator, as the live desks' terminal screen looks: dim lines of
   // output, a green prompt, its cursor blinking, in a bezel on the rack wall)
-  'wk-con': (c) => paint([[0, 25, 30, 1, '#6a707a'], [0, 26, 30, 1, '#3a3f48'], [1, 27, 28, 9, '#2b2f36'], [3, 29, 9, 1, '#1b1e24'],
+  'wk-con': byAnim((c) => paint([[0, 25, 30, 1, '#6a707a'], [0, 26, 30, 1, '#3a3f48'], [1, 27, 28, 9, '#2b2f36'], [3, 29, 9, 1, '#1b1e24'],
     [3, 31, 9, 1, '#1b1e24'], [24, 29, 2, 1, ROLE.busy], [6, 24, 13, 1, '#d6d0c4'], [7, 24, 11, 1, '#a49d90/.5'],
     [6, 0, 18, 12, '#2b2f36'], [7, 0, 16, 1, '#454c57'], [21, 11, 1, 1, '#6a8a4a'], [7, 1, 16, 10, '#0b100b'], [8, 2, 8, 1, '#4d5a4d'],
-    [8, 4, 5, 1, '#4d5a4d'], ...pixRects('>', 8, 6, ROLE.busy)]) + rect(12, 10, 3, 1, ROLE.busy, aO(c, '1;0', 0.8)),
+    [8, 4, 5, 1, '#4d5a4d'], ...pixRects('>', 8, 6, ROLE.busy)]) + rect(12, 10, 3, 1, ROLE.busy, aO(c, '1;0', 0.8))),
   // one rack of the wall stands open: its door swung out, its servers' patch cables hanging in loops, its lights busy
-  'wk-rackopen': (c) => paint([[0, 0, 13, 32, '#1b1e24'], [1, 1, 11, 30, '#0d0f13'], ...[2, 7, 12, 17, 22, 27].map((y) => [1, y, 11, 3, '#353a44']),
+  'wk-rackopen': byAnim((c) => paint([[0, 0, 13, 32, '#1b1e24'], [1, 1, 11, 30, '#0d0f13'], ...[2, 7, 12, 17, 22, 27].map((y) => [1, y, 11, 3, '#353a44']),
     [3, 5, 1, 8, '#e07a61'], [3, 13, 3, 1, '#e07a61'], [6, 10, 1, 9, '#6f91dc'], [6, 19, 3, 1, '#6f91dc'], [9, 20, 1, 6, ROLE.busy],
-    [13, 1, 3, 30, '#454c57'], [15, 14, 1, 4, '#a4a9b0']]) + `<g>${paint([[10, 3, 1, 1, ROLE.busy], [10, 13, 1, 1, ROLE.busy]])}${aO(c, '1;0;1;1', 1.1)}</g>`,
+    [13, 1, 3, 30, '#454c57'], [15, 14, 1, 4, '#a4a9b0']]) + `<g>${paint([[10, 3, 1, 1, ROLE.busy], [10, 13, 1, 1, ROLE.busy]])}${aO(c, '1;0;1;1', 1.1)}</g>`),
   // QA lab: results boards (a red cross keeps coming back) and a lab bench with test tubes and a bubbling flask
   'wk-qabs': (c) => pattern(c, 'wk-qabs', 40, 12, paint([[0, 0, 27, 12, '#5d6168'], [1, 1, 25, 10, '#13201a'], [2, 8, 23, 2, '#2c3a33'],
     ...tick(2, 2), ...tick(8, 2), ...tick(14, 2), [2, 8, 15, 2, ROLE.busy]])) +
     pattern(c, 'wk-qax', 40, 12, paint([[20, 2, 1, 1], [23, 2, 1, 1], [21, 3, 2, 2], [20, 5, 1, 1], [23, 5, 1, 1]].map((r) => [...r, ROLE.ask]))),
-  'wk-qa': (c) => paint([
+  'wk-qa': byAnim((c) => paint([
     [0, 25, 31, 1, '#e6e1d6'], [0, 26, 31, 1, '#9c9689'], [1, 27, 2, 9, '#7a7468'], [28, 27, 2, 9, '#7a7468'], [3, 31, 25, 1, '#7a7468'],
     [2, 22, 9, 1, '#8a6a40'], [3, 16, 2, 3, GLASS], [7, 16, 2, 3, GLASS], [3, 19, 2, 6, ROLE.busy], [7, 19, 2, 6, '#e08fc0'],
     [24, 17, 2, 3, GLASS], [23, 20, 4, 1, GLASS], [22, 21, 6, 1, '#c678dd'], [21, 22, 8, 3, '#c678dd'],
-  ]) + `<g>${paint([[3, 21, 1, 1, '#ffffff/.8'], [24, 23, 1, 1, '#ffffff/.8']])}${aT(c, '0 0;0 -1;0 -2;0 -3', 1.2)}${aO(c, '1;1;1;0', 1.2)}</g>`,
+  ]) + `<g>${paint([[3, 21, 1, 1, '#ffffff/.8'], [24, 23, 1, 1, '#ffffff/.8']])}${aT(c, '0 0;0 -1;0 -2;0 -3', 1.2)}${aO(c, '1;1;1;0', 1.2)}</g>`),
   // library: bookcases, a rolling ladder, and one long reading table under green banker's lamps, where every reader
   // holds up an open leather-bound book (a gilt title, the pages' edges on top, a bookmark ribbon in its project's
   // color) and peers over it, turning a page now and then (turnPage); an empty seat has its book closed on the table
   'wk-shelves': (c) => pattern(c, 'wk-shelves', 27, 33, shelfTile()),
-  'wk-ladder': () => paint(BOOK_LADDER),
-  'wk-read': () => paint([...READ_TABLE, [6, 19, 14, 6, '#6e2a22'], [7, 19, 5, 1, PAPER], [14, 19, 5, 1, PAPER], [13, 20, 1, 5, '#4a1a15'],
-    [6, 20, 1, 5, '#8a3b2e'], [15, 21, 3, 1, '#f0c95a'], [15, 23, 3, 1, '#f0c95a'], [8, 22, 3, 1, '#c9a26b/.6']]) + paint([[10, 25, 1, 2, 'cur']]),
-  'wk-read0': () => paint([...READ_TABLE, [8, 23, 12, 2, '#6e2a22'], [9, 23, 10, 1, PAPER], [15, 24, 3, 1, '#f0c95a']]) + paint([[12, 25, 1, 2, 'cur']]),
+  'wk-ladder': onceS(() => paint(BOOK_LADDER)),
+  'wk-read': onceS(() => paint([...READ_TABLE, [6, 19, 14, 6, '#6e2a22'], [7, 19, 5, 1, PAPER], [14, 19, 5, 1, PAPER], [13, 20, 1, 5, '#4a1a15'],
+    [6, 20, 1, 5, '#8a3b2e'], [15, 21, 3, 1, '#f0c95a'], [15, 23, 3, 1, '#f0c95a'], [8, 22, 3, 1, '#c9a26b/.6']]) + paint([[10, 25, 1, 2, 'cur']])),
+  'wk-read0': onceS(() => paint([...READ_TABLE, [8, 23, 12, 2, '#6e2a22'], [9, 23, 10, 1, PAPER], [15, 24, 3, 1, '#f0c95a']]) + paint([[12, 25, 1, 2, 'cur']])),
   // typing pool: corkboards of code printouts, and a desk where every coder peers over a low screen of colored code
   // (its cursor blinking) above its keyboard, a paper stack (pages fly off) and a mug
   'wk-corks': (c) => pattern(c, 'wk-corks', 34, 11, paint([[0, 0, 18, 11, '#7d5f3c'], [1, 1, 16, 9, '#b08850'], [2, 2, 4, 6, PAPER],
@@ -233,81 +236,81 @@ defineSprites({
   ]) + rect(11, 23, 2, 1, '#ffffff', aO(c, '1;0', 0.8)) +
     `<g>${paint([[25, 19, 4, 2, PAPER]])}${aT(c, '0 0;0 -2;1 -4;2 -6', 2.4)}${aO(c, '1;1;.6;0', 2.4)}</g>` + use(c, 'mug', -1, 21),
   // internet café: the globe screen, and a café table with a laptop (a sticker in the project's color) and a coffee
-  'wk-globe': globe,
+  'wk-globe': byAnim(globe),
   'wk-cafe': (c) => paint([
     [1, 25, 26, 1, DESK[0]], [2, 26, 24, 1, DESK[1]], [13, 27, 2, 8, DESK[2]], [9, 35, 10, 1, '#4a3520'],
     [9, 19, 12, 6, '#a4a9b0'], [9, 19, 12, 1, '#c4c9d0'], [8, 24, 14, 1, '#8a8f96'],
   ]) + paint([[13, 21, 4, 2, 'cur']]) + use(c, 'mug', 2, 21),
   // gadget shop: pegboards of tools, and a workbench with a vise, a blinking gadget and parts bins
   'wk-pegs': (c) => pattern(c, 'wk-pegs', 30, 11, pegboard()),
-  'wk-shop': (c) => paint([
+  'wk-shop': byAnim((c) => paint([
     [0, 25, 30, 2, '#9a7b4f'], [0, 27, 30, 1, '#6f5636'], [1, 28, 3, 8, DESK[2]], [26, 28, 3, 8, DESK[2]], [4, 33, 22, 1, DESK[2]],
     [25, 21, 4, 4, '#5d6168'], [26, 20, 2, 1, '#8a8f96'], [8, 21, 9, 4, '#3a3f48'], [9, 22, 3, 2, '#7fd6e8'], [13, 22, 3, 1, '#a4a9b0'],
     [14, 18, 1, 3, '#a4a9b0'], [15, 30, 7, 3, '#3f7fb8'],
-  ]) + paint([[6, 30, 7, 3, 'cur']]) + rect(14, 17, 1, 1, ROLE.ask, aA(c, 'fill', `${ROLE.ask};${ROLE.busy}`, 1)),
+  ]) + paint([[6, 30, 7, 3, 'cur']]) + rect(14, 17, 1, 1, ROLE.ask, aA(c, 'fill', `${ROLE.ask};${ROLE.busy}`, 1))),
   // phone booth: the inside (a phone on the wall), the Clawd on the phone, the red frame and its glass in front
-  'wk-boothB': () => paint([[2, 6, 25, 29, '#2a1f1d'], [3, 8, 4, 6, '#3a3f48'], [4, 9, 2, 1, '#8a8f96'], [4, 11, 2, 1, '#8a8f96']]),
-  'wk-hook': () => paint([[2, 14, 2, 4, '#1b1b1f']]),
-  'wk-rcv': () => paint([[2, 20, 2, 5, '#1b1b1f'], [3, 14, 1, 6, '#1b1b1f']]),
-  'wk-boothF': () => paint([
+  'wk-boothB': onceS(() => paint([[2, 6, 25, 29, '#2a1f1d'], [3, 8, 4, 6, '#3a3f48'], [4, 9, 2, 1, '#8a8f96'], [4, 11, 2, 1, '#8a8f96']])),
+  'wk-hook': onceS(() => paint([[2, 14, 2, 4, '#1b1b1f']])),
+  'wk-rcv': onceS(() => paint([[2, 20, 2, 5, '#1b1b1f'], [3, 14, 1, 6, '#1b1b1f']])),
+  'wk-boothF': onceS(() => paint([
     [0, 1, 29, 2, '#9a3428'], [12, 0, 5, 1, '#9a3428'], [2, 3, 25, 3, PAPER],
     [0, 3, 2, 33, '#c8463a'], [27, 3, 2, 33, '#c8463a'], [2, 6, 25, 1, '#c8463a'], [2, 12, 25, 1, '#c8463a'], [2, 18, 25, 1, '#c8463a'],
     [14, 7, 1, 11, '#c8463a'], [2, 28, 25, 6, '#b03c31'], [3, 29, 11, 4, '#9a3428'], [15, 29, 11, 4, '#9a3428'], [0, 34, 29, 2, '#9a3428'],
     [0, 3, 1, 31, '#e0705f'],
     [7, 4, 15, 1, '#3a2a20'],
     [2, 7, 25, 11, '#cfe8ff/.1'],
-  ]),
-  'wk-say': (c) => paint([[1, 0, 11, 7, PAPER], [0, 1, 13, 5, PAPER], [1, 7, 2, 1, PAPER], [0, 8, 1, 1, PAPER], [3, 3, 2, 1, '#7a6f5c'], [6, 3, 2, 1, '#7a6f5c']]) +
-    `<g>${paint([[9, 3, 2, 1, '#7a6f5c']])}${aO(c, '0;1', 1)}</g>`,
+  ])),
+  'wk-say': byAnim((c) => paint([[1, 0, 11, 7, PAPER], [0, 1, 13, 5, PAPER], [1, 7, 2, 1, PAPER], [0, 8, 1, 1, PAPER], [3, 3, 2, 1, '#7a6f5c'], [6, 3, 2, 1, '#7a6f5c']]) +
+    `<g>${paint([[9, 3, 2, 1, '#7a6f5c']])}${aO(c, '0;1', 1)}</g>`),
   // management: the org chart on the wall (a boss box on top, three helper boxes below, plain head-and-shoulders
   // silhouettes in them: a chart, not more Clawds to count) with a task travelling down, and the boss's desk
-  'wk-org': (c) => {
+  'wk-org': byAnim((c) => {
     const r = [[12, 0, 11, 7, '#d4a94f'], [13, 1, 9, 5, '#2b2520'], [17, 7, 1, 3, '#a4977c'], [4, 10, 27, 1, '#a4977c'],
       [4, 11, 1, 2, '#a4977c'], [17, 11, 1, 2, '#a4977c'], [30, 11, 1, 2, '#a4977c']]
     for (const x of [0, 13, 26]) r.push([x, 13, 9, 7, ROLE.intern], [x + 1, 14, 7, 5, '#2b2520'])
     const who = (x, y) => [[x + 2, y, 3, 2, '#a4977c'], [x + 1, y + 2, 5, 2, '#a4977c']]
     return paint([...r, ...who(14, 2), ...[0, 13, 26].flatMap((x) => who(x + 1, 15))]) +
       `<g>${rect(16, 7, 2, 2, ROLE.accent)}${aT(c, '0 0;0 2;-6 2;-12 2;-12 4;-12 4', 2.4)}${aO(c, '1;1;1;1;1;0', 2.4)}</g>`
-  },
+  }),
   // the org chart small enough for any management room (23 × 12), on the wall over the bosses' heads: the boss box, a
   // helper box under it each side, a task travelling down to one of them
-  'wk-orgS': (c) => {
+  'wk-orgS': byAnim((c) => {
     const line = '#a4977c'
     const r = [[8, 0, 7, 4, '#d4a94f'], [9, 1, 5, 2, '#2b2520'], [11, 4, 1, 2, line], [2, 6, 19, 1, line], [2, 7, 1, 1, line], [11, 7, 1, 1, line],
       [20, 7, 1, 1, line]]
     for (const x of [0, 9, 18]) r.push([x, 8, 5, 4, ROLE.intern], [x + 1, 9, 3, 2, '#2b2520'])
     return paint(r) + `<g>${rect(11, 4, 1, 1, ROLE.accent)}${aT(c, '0 0;0 2;-9 2;-9 3;-9 3', 2.4)}${aO(c, '1;1;1;1;0', 2.4)}</g>`
-  },
-  'wk-boss': (c) => paint([
+  }),
+  'wk-boss': byAnim((c) => paint([
     [0, 25, 34, 1, DESK[1]], [0, 26, 34, 10, '#5a4129'], [0, 27, 34, 1, '#d4a94f'], [3, 29, 12, 5, '#4a3520'], [19, 29, 12, 5, '#4a3520'],
     [9, 23, 10, 2, '#d4a94f'], [10, 24, 8, 1, '#7a5a2a'], [27, 22, 6, 3, PAPER], [27, 24, 6, 1, INK],
-  ]) + `<g>${paint([[28, 20, 4, 2, PAPER]])}${aT(c, '0 0;3 -2;6 -3;9 -3', 2)}${aO(c, '1;1;.6;0', 2)}</g>`,
+  ]) + `<g>${paint([[28, 20, 4, 2, PAPER]])}${aT(c, '0 0;3 -2;6 -3;9 -3', 2)}${aO(c, '1;1;.6;0', 2)}</g>`),
   // art studio: framed paintings (a sunset, flowers in a vase), an easel whose canvas keeps changing, palette and brush
   'wk-arts': (c) => pattern(c, 'wk-arts', 32, 12, paint([
     [0, 0, 12, 10, '#d4a94f'], [1, 1, 10, 3, '#e08fc0'], [1, 4, 10, 2, '#eec96f'], [1, 6, 10, 3, '#3f7fb8'], [7, 3, 2, 2, '#f6d860'],
     [15, 1, 9, 9, DESK[1]], [16, 2, 7, 7, '#f4f1e8'], [18, 6, 3, 3, '#3f7fb8'], [19, 4, 1, 2, '#4f7f34'], [17, 3, 1, 1, '#e07a61'],
     [19, 2, 1, 2, '#eec96f'], [21, 3, 1, 1, '#c678dd'], [18, 5, 1, 1, '#4f7f34'], [20, 5, 1, 1, '#4f7f34'],
   ])),
-  'wk-easel': (c) => {
+  'wk-easel': byAnim((c) => {
     const cols = ['#e07a61', '#eec96f', '#6f91dc']
     return paint([[27, 16, 1, 20, '#9a7b4f'], [37, 16, 1, 20, '#9a7b4f'], [32, 14, 1, 3, '#9a7b4f'], [27, 31, 11, 1, '#9a7b4f'],
       [26, 17, 13, 11, '#e9e4d6'], [25, 28, 15, 1, DESK[2]], [31, 19, 3, 7, cols[1]], [34, 19, 3, 7, cols[2]], [6, 35, 2, 1, cols[0]],
       [14, 35, 1, 1, cols[2]], [30, 35, 2, 1, cols[1]]]) + rect(28, 19, 3, 7, cols[0], aA(c, 'fill', cols.join(';'), 2.4))
-  },
-  'wk-brush': () => paint([[-3, 28, 6, 2, '#c9a26b'], [-2, 27, 4, 1, '#c9a26b'], [-2, 30, 4, 1, '#c9a26b'], [-2, 28, 1, 1, '#e07a61'],
-    [0, 28, 1, 1, '#6f91dc'], [-1, 29, 1, 1, ROLE.busy], [1, 29, 1, 1, '#eec96f'], [24, 27, 2, 1, DESK[2]]]) + paint([[26, 27, 1, 1, 'cur']]),
+  }),
+  'wk-brush': onceS(() => paint([[-3, 28, 6, 2, '#c9a26b'], [-2, 27, 4, 1, '#c9a26b'], [-2, 30, 4, 1, '#c9a26b'], [-2, 28, 1, 1, '#e07a61'],
+    [0, 28, 1, 1, '#6f91dc'], [-1, 29, 1, 1, ROLE.busy], [1, 29, 1, 1, '#eec96f'], [24, 27, 2, 1, DESK[2]]]) + paint([[26, 27, 1, 1, 'cur']])),
   // a hallway at the end of a row: the lift (its arrow blinks, the call button beside it), a vending machine, a bench
-  'wk-vend': () => paint([[0, 8, 14, 28, '#3f7fb8'], [0, 8, 14, 1, '#6f91dc'], [13, 9, 1, 27, '#2f5f8a'], [2, 10, 8, 17, '#14100c'],
+  'wk-vend': onceS(() => paint([[0, 8, 14, 28, '#3f7fb8'], [0, 8, 14, 1, '#6f91dc'], [13, 9, 1, 27, '#2f5f8a'], [2, 10, 8, 17, '#14100c'],
     ...[0, 1, 2, 3].flatMap((r) => [[3, 11 + r * 4, 2, 2, ['#e07a61', '#eec96f', '#9ab86a', '#c678dd'][r]], [6, 11 + r * 4, 2, 2, ['#eec96f', '#6f91dc', '#e07a61', '#9ab86a'][r]]]),
-    [2, 10, 8, 17, '#ffffff/.06'], [11, 12, 2, 4, '#c9ced8'], [11, 18, 2, 1, ROLE.accent], [2, 29, 8, 3, '#0b0d10'], [1, 35, 13, 1, '#000/.4']]),
-  'wk-bench': () => paint([[0, 29, 26, 2, DESK[0]], [0, 31, 26, 1, DESK[1]], [2, 32, 2, 4, DESK[2]], [22, 32, 2, 4, DESK[2]],
-    [0, 23, 26, 1, DESK[1]], [1, 24, 1, 5, DESK[2]], [24, 24, 1, 5, DESK[2]]]),
-  'wk-lift': (c) => paint([[0, 8, 20, 28, '#5d6168'], [0, 8, 20, 1, '#8a8f96'], [2, 10, 8, 26, '#a4a9b0'], [10, 10, 8, 26, '#8a8f96'],
+    [2, 10, 8, 17, '#ffffff/.06'], [11, 12, 2, 4, '#c9ced8'], [11, 18, 2, 1, ROLE.accent], [2, 29, 8, 3, '#0b0d10'], [1, 35, 13, 1, '#000/.4']])),
+  'wk-bench': onceS(() => paint([[0, 29, 26, 2, DESK[0]], [0, 31, 26, 1, DESK[1]], [2, 32, 2, 4, DESK[2]], [22, 32, 2, 4, DESK[2]],
+    [0, 23, 26, 1, DESK[1]], [1, 24, 1, 5, DESK[2]], [24, 24, 1, 5, DESK[2]]])),
+  'wk-lift': byAnim((c) => paint([[0, 8, 20, 28, '#5d6168'], [0, 8, 20, 1, '#8a8f96'], [2, 10, 8, 26, '#a4a9b0'], [10, 10, 8, 26, '#8a8f96'],
     [3, 11, 1, 24, '#c4c9d0'], [11, 11, 1, 24, '#a4a9b0'], [5, 2, 10, 5, '#14100c'], [5, 7, 10, 1, '#000/.4'], [21, 21, 2, 4, '#3a3f48']]) +
-    `<g>${paint([[10, 3, 1, 1, ROLE.accent], [9, 4, 3, 1, ROLE.accent], [21, 22, 2, 1, ROLE.accent]])}${aO(c, '1;1;.3', 1.6)}</g>`,
+    `<g>${paint([[10, 3, 1, 1, ROLE.accent], [9, 4, 3, 1, ROLE.accent], [21, 22, 2, 1, ROLE.accent]])}${aO(c, '1;1;.3', 1.6)}</g>`),
   // a closed department: the sign on its door
-  'wk-closed': () => paint([[5, 0, 1, 2, '#8a8478'], [16, 0, 1, 2, '#8a8478'], [0, 2, 22, 7, '#2b2520'], [0, 8, 22, 1, '#000/.4']]) +
-    txt(11, 7, 'closed', 4.5, ROLE.night, ' text-anchor="middle"'),
+  'wk-closed': onceS(() => paint([[5, 0, 1, 2, '#8a8478'], [16, 0, 1, 2, '#8a8478'], [0, 2, 22, 7, '#2b2520'], [0, 8, 22, 1, '#000/.4']]) +
+    txt(11, 7, 'closed', 4.5, ROLE.night, ' text-anchor="middle"')),
 })
 
 // ---------------------------------------------------------------- rooms (each painted in its own box: x 0…w, y 0…36, floor at 36)

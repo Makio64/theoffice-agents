@@ -4,11 +4,33 @@
 
 <img src="https://raw.githubusercontent.com/Makio64/theoffice-agents/main/docs/images/hero.png" width="640" alt="The Office at night: a pixel-art building where each floor is a project and each desk an agent at work">
 
-A live dashboard of every coding agent you run, drawn as a pixel-art building where each one gets a desk, a character and a nameplate, right beside your chat in Claude Code. Spot the agent waiting on you, see which projects got the hours, and catch up on what got done today, this week or this month, across Claude Code, Codex, Gemini, Cursor and every account you use.
+A live dashboard of every coding agent you run, drawn as a pixel-art building where each one gets a desk, a character and a nameplate, beside your chat in Claude Code, Codex or Antigravity. Spot the agent waiting on you, see which projects got the hours, and catch up on what got done today, this week or this month, across Claude Code, Codex, Gemini, Cursor and every account you use.
 
 Ever wonder what your agents are actually up to? Peek in. Clawd is typing away in one project, three interns are squeezed onto Dex's bench, a workflow has taken over the meeting room again, and somebody has a hand up, waiting on *you*. Page back and the week turns into a tower, the month into a wall calendar, and the whole thing replays as a timelapse.
 
-It reads the files your agents already write. Nothing leaves your machine.
+It reads the files your agents already write. The dashboard runs on your computer.
+
+## Codex and Antigravity
+
+In a new chat, use `$theoffice` in Codex or `/theoffice` in Antigravity. The portable plugin adds a live panel and a standalone page in supported desktop apps. Ask for last month, yesterday’s replay, Quiet or Zoom. The CLI can use the dashboard’s private browser link.
+
+Ask *“How many agents are waiting on me?”* for a quick headcount. The `office_status` tool shares counts with the host and leaves project and session names out. Antigravity and Gemini appear together under Gemini. See the [host setup guide](https://github.com/Makio64/theoffice-agents/blob/main/docs/guide.md#cursor-antigravity-and-codex).
+
+Expand **Conversations** above the Live floor to browse by project and parent conversation. Projects with agents asking for input come first. Fold a project or its helpers to focus on one task.
+
+On macOS, click a Codex or Antigravity App desk or linked row in the Live panel or local browser dashboard to open its conversation. You can also Tab to a desk and press Return or Space. Antigravity requires its conversation to be visible in the sidebar and Accessibility permission for the app running The Office. For the live waiting count and native alerts, see the [macOS menu bar guide](https://github.com/Makio64/theoffice-agents/blob/main/integrations/macos/README.md).
+
+## The coworking floor
+
+Agents in the same project share a workbench. Look for the envelope when a helper joins, the whiteboard celebration as a workflow advances and the coffee toast when two breaks overlap. A cat sometimes visits a busy monitor.
+
+In **Live** on the local dashboard, use **Office style** to choose a season or let it follow the calendar. A decorated tree and waving snowman share the office through New Year’s Day. When the desks fill up, look for them in the lobby windows.
+
+The menu bar, browser, Codex and Antigravity share one local dashboard for your account. **Pause view** disconnects just that browser tab. Other views and menu bar alerts keep working. **Resume view** reconnects the tab.
+
+For a separate dashboard, specify an explicit port (`--port 0` chooses a free port). In that window, **Stop server** turns off activity tracking across tabs. **Restart server** brings the office back for up to 30 minutes after you stop, or less with a shorter idle timeout. After that, open The Office again.
+
+Open **Your Agent Recap** for a pixel-art story of your year: the busiest teams and projects, percentages by agent and kind of work, your busiest day with everyone who worked it, longest measured prompt, longest active session and work streaks. The recap reads local history on demand. It counts characters without displaying prompt text. **Save PNG** saves the current card, which can include project names.
 
 ## Meet the cast
 
@@ -76,25 +98,28 @@ Or by hand: **+** next to the prompt → **Plugins** → **Add** → **Add marke
 
 Then start a new session and type `/theoffice`.
 
+To check for a newer release, run `node scripts/office.mjs update --check` in the plugin folder. This fetches release metadata over HTTPS and compares versions locally. It sends no agent activity and installs nothing. See [how to update your installation](https://github.com/Makio64/theoffice-agents/blob/main/docs/guide.md#checking-for-updates).
+
 ## What you need
 
-- **Claude Code 2.1.308 or newer**: in a terminal, in the desktop app's Code tab, or in the VS Code chat panel.
-- **Node.js 24 or newer** on your `PATH`: the pane runs its collector with `node`. There is nothing to `npm install`.
+- **Node.js 24 or newer** on your `PATH`. There is nothing to `npm install` to run the plugin.
+- **For the Claude Code pane**, use Claude Code 2.1.308 or newer in a terminal, the desktop app's Code tab or the VS Code chat panel.
 
 ## What it does on your computer
 
-Everything The Office runs, reads and writes, so you can decide before you install it:
+The Claude Code plugin and the portable plugin share a collector. The Claude Code pane also has its own hooks and status line.
 
 - **Opens a pane** beside the chat (a desktop mod, `hooks/register.tsx`) and keeps a short headcount, such as `5 working · 1 hand up`, in the status line.
-- **Runs one local program**, `node scripts/office.mjs`, which reads your agents' activity and draws it. While a Claude Code session is open it runs about once a minute for the status line, more often while the pane is on screen, and when you ask Claude for a view (the `office` skill). Every session on the computer shares one run. The exact commands are listed below.
-- **Reads your agents' session files, read-only:** `~/.claude` and each `~/.claude-<name>` account (Claude Code), `~/.codex` (Codex), `~/.gemini` (Gemini CLI and Antigravity), `~/.cursor/projects` (Cursor), `~/.kimi-code` and `~/.kimi` (Kimi), `~/.grok` (Grok). It never opens a credential file (`auth.json`, OAuth tokens, `.key` files) or a database, and never changes your sessions or settings.
+- **Runs `node scripts/office.mjs`** to read your agents' activity and draw it. While a Claude Code session is open it runs about once a minute for the status line, more often while the pane is on screen, and when you ask Claude for a view (the `office` skill). Every session on the computer shares one run. The exact commands are listed below.
+- **Uses local helpers when available.** The portable plugin runs `scripts/mcp.mjs` for the host’s MCP connection. Builds with [native helpers](https://github.com/Makio64/theoffice-agents/blob/main/native/README.md) can use `office-mcp` for that connection, `office-daemon` for the shared dashboard and `office-history` for large history reads.
+- **Reads your agents' session files, read-only.** These include `~/.claude` and each `~/.claude-<name>` account (Claude Code), `~/.codex` (Codex), `~/.gemini` (Gemini CLI and Antigravity), `~/.cursor/projects` (Cursor), `~/.kimi-code` and `~/.kimi` (Kimi), `~/.grok` (Grok). The collector skips agent databases and credential files (`auth.json`, OAuth tokens, `.key` files) and leaves your sessions and settings unchanged.
 - **Runs `git`, read-only,** in the projects it finds (`git config user.email`, `git log`, `git show --numstat`) to count your own commits. `THEOFFICE_NO_GIT=1` turns it off.
 - **Asks [novibenolife](https://novibenolife.com), if you have it,** about the agents it has no reader for (`novi <range> --facts --no-ingest`). `THEOFFICE_NO_NOVI=1` turns it off.
-- **Writes only its own cache:** the plugin data folder Claude Code gives it (under `~/.claude/plugins/data/`), else `~/.cache/theoffice/`, readable by you only. Drawings and exports you ask for (a timelapse, a month calendar) go in that cache's `pixel/` folder.
+- **Keeps a private cache** in `$THEOFFICE_CACHE_DIR` if set, otherwise in the plugin data folder Claude Code provides (under `~/.claude/plugins/data/`) or `~/.cache/theoffice/`. Activity summaries can include titles, file paths and commit subjects, even after transcripts are removed. The dashboard can index them in its own SQLite file, `history-v1.sqlite`. Drawings and exports made with `--pixel` and `--export` go in the cache's `pixel/` folder. The `--html` option saves a page in the current directory or at the path you choose.
 - **Plays one sound**, a page turn, when you switch tabs or pages.
-- **Opens a browser page only when you ask** (`/theoffice browser`, the terminal pane's **⧉ Browser** key, an export with *open*, or the dashboard): a local server on `127.0.0.1` with a random access token. One such server runs per computer: while it runs its address is kept in the cache (`dashboard-ready.json`, readable by you only) so the next open reuses it, and it stops by itself half an hour after its last page closes. While a page is open, the server looks every second and a half at your Claude sessions' records (`~/.claude/sessions/*.json`, which say a session's status) and at the size and time of their transcripts and of the other agents' session files, to know when to redraw. It reads no transcript's contents for that.
+- **Opens a browser page only when you ask** (`/theoffice browser`, the terminal pane's **⧉ Browser** key, an export with *open*, or the dashboard): a local server on `127.0.0.1` with a random access token. The server stores its private address in your cache (`dashboard-ready.json`) and stops by default after 30 minutes without a client. The menu bar keeps its connection while its window is hidden. While a page is open, the server looks every second and a half at your Claude sessions' records (`~/.claude/sessions/*.json`, which say a session's status) and at the size and time of their transcripts and of the other agents' session files, to know when to redraw. It reads no transcript's contents for that.
 - **Listens on your network only if you turn a frame on yourself** (the Frame key's **Turn on**, `/theoffice frame on`, or `node scripts/dashboard.mjs --frame`; opening the Frame's panel only asks whether one runs, and nothing else ever starts it): a second server, on port 3375 or the next free one, that other devices on your network can reach, so a tablet or a picture frame can show the office. It answers one link, with a random token of its own kept in `~/.cache/theoffice/frame.json` (readable by you only; one place for the computer, so the pane, the skill and a terminal all find the same frame) so the screen's address stays good across restarts. That link only looks: it gets the frame's page, the drawings of now (project names, session titles, what each agent is doing) and the signal that they changed; it cannot turn the calendar's pages, export, change a setting or stop the server, and the browser page's own link is refused from any other device. The page travels over your network unencrypted, so anyone on it who has the link sees what the frame shows: use it on a network you trust, and `--frame --new-link` if the link got out. It runs until you stop it (`--frame --stop`) or the computer restarts.
-- **Sends nothing.** No network requests, no uploads, no telemetry.
+- **Local by default.** No telemetry. The host receives the local link or counts when you use its tools. Chat exports share the requested content. Only enable Frame on a trusted network as it shares over unencrypted HTTP. Update checks are opt-in.
 
 ### The programs the pane runs
 
@@ -117,13 +142,15 @@ The pane runs only `node`, on the plugin's own script, through Claude Code's `$.
 
 `office.mjs` itself runs `git` and `novi` as described above, and an export's `--open` hands the saved file to your system's opener (`open` on macOS, `xdg-open` on Linux, `start` on Windows), which shows it in your browser. `dashboard.mjs` starts the local server in the background (or finds the one already running), hands its page's address to the same opener, and prints that address. With `--frame` it starts, finds or stops the frame's server instead and answers where it stands in one line (whether it runs, and its addresses), which the pane checks before it draws any of it.
 
+On macOS, activating a supported desk uses `/usr/bin/open` for Codex or Antigravity. Antigravity also uses `/usr/bin/osascript` to select the exact conversation ID through Accessibility. Neither command runs in the background to monitor desks. A Frame link cannot open conversations.
+
 ### What goes where
 
-The mod reads local files with `$.fs.read` (its own cache and the times your session folders changed) and its only way out is `$.process.run`, which starts `node` on the plugin's own `scripts/office.mjs` (or `scripts/dashboard.mjs`, for the browser and the frame) with the commands above. Nothing it reads, and nothing from your conversation (its `prompt.submit` hook never reads the prompt), goes anywhere but that script, and the script sends nothing off your computer.
+The Claude Code mod starts the commands above through `$.process.run`. Its `prompt.submit` hook never reads the prompt.
 
 - **To its own script, nothing else:** the arguments above and, for a Month export with `--stdin`, the month's activity the pane already shows, on the script's standard input, so the file matches the screen. The script writes the export into the plugin's cache folder.
 - **Back to the pane:** the script's answer (activity counts, session titles, project names) as JSON on its standard output.
-- **Nowhere off your computer.** The browser pages (the dashboard, the exports) load only from the plugin's own server on `127.0.0.1`. The access token in their address is random, made fresh by the plugin each time; it is never read from your environment or from any credential. The one way out is a frame you start yourself (above): its page goes to the screens on your network that you gave its link to, and no further.
+- **To your browser.** The local dashboard uses `127.0.0.1` and a random access token generated when the server starts. Keep the link private. A Frame you enable uses a different token and can be viewed on your network by anyone with the link.
 
 The pane also reads, with Claude Code's own file calls (`$.fs`), the collector's answers in its cache folder and the modification times of your agents' session folders, so it can tell when to look again.
 
@@ -143,7 +170,7 @@ The pane also reads, with Claude Code's own file calls (`$.fs`), the collector's
 
 ## Privacy
 
-The office shows session titles, project names, tool names and counts. Titles pass through secret redaction first. Prompt text, file contents and account ids are never shown, and nothing leaves your machine.
+The Office measures prompts without displaying their text. Pictures and exports can include session titles, project names, tool labels and commit subjects. The Office filters common secrets from titles. Review the result before sharing.
 
 ## More
 

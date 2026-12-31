@@ -5,7 +5,7 @@
 **Your AI agents have an office now.**
 
 A pixel-art building where every coding agent gets a desk, a character and a nameplate,<br>
-open right beside your chat in Claude Code.
+open beside your chat in Codex, Antigravity or Claude Code.
 
 <img src="docs/images/hero.png" width="640" alt="The Office at night: a pixel-art building where each floor is a project and each desk an agent at work">
 
@@ -15,7 +15,7 @@ open right beside your chat in Claude Code.
 
 Ever wonder what your agents are actually up to? Peek in. Clawd is typing away in `island-tour-3d`, three interns are squeezed onto Dex's bench, a workflow has taken over the meeting room again, and somebody has a hand up, waiting on *you*. Scroll down and the week turns into a tower, the month into a wall calendar, and the whole thing replays as a timelapse.
 
-It reads the files your agents already write. Nothing leaves your machine.
+It reads the files your agents already write. The dashboard runs on your computer.
 
 ## Meet the cast
 
@@ -33,6 +33,21 @@ It reads the files your agents already write. Nothing leaves your machine.
 Subagents are **interns**, workflows hold **meetings**, and every account you use (`~/.claude`, `~/.claude-work`, `~/.codex`…) moves into the same building.
 
 ## Move in
+
+### Codex and Antigravity
+
+From this checkout with Node.js 24+, run `npm run package:plugin` once. Install the resulting folder in the host you use.
+
+| Host | Install | Open |
+| --- | --- | --- |
+| Codex | `codex plugin marketplace add ./dist/theoffice-plugin` then `codex plugin add theoffice@makio64` | Start a new chat and type `$theoffice`, or choose **The Office** in the sidebar or a thread |
+| [Antigravity](integrations/antigravity/README.md) | `agy plugin install ./dist/theoffice-plugin` | Use `/theoffice` in a new conversation, or open **The Office** from the App’s Plugins menu |
+
+Try *“Open last month in The Office”* or *“Show the live office with larger desks.”* For a quick check, ask *“How many agents need me?”* The `office_status` tool returns counts by agent without opening a pane. Gemini and Antigravity share one count.
+
+Upgrading from the Antigravity sidecar? The default package now uses MCP Apps. See the [switching instructions](docs/guide.md#cursor-antigravity-and-codex) before replacing the old package.
+
+### Claude Code
 
 In Claude Code in a terminal:
 
@@ -80,13 +95,34 @@ Then start a new session and type `/theoffice`. You need Node.js 24+ and Claude 
 
 `q` takes the words off (Quiet), `z` zooms in, and the ◀ ▶ strip pages back through the past, as far as you like. Or just ask Claude: *"what are my agents doing?"*, *"show me this week's tower"*.
 
-## Not on Claude Code?
+## Share a desk
 
-The same office runs in **Cursor**, **Antigravity** and **Codex** (build it with `npm run package:plugin`), as an editor pane (`npm run package:editor`), or in any browser:
+In **Live**, teammates share a long workbench under warm lamps and city windows. A helper catches an envelope, the meeting room cheers a completed task, and two agents on break clink mugs. Watch the cat pick a warm monitor for a nap.
 
-```bash
-npm run dashboard
-```
+In the local dashboard, **Office style** lets you choose Classic, Christmas, New Year’s Eve or the automatic seasonal decorations. The lit tree and waving snowman stay through New Year’s Day. Open **Your Agent Recap** and the cast carries your year into the building, box by box. Then take the lift through twelve pixel-art cards. Guess who worked the most, play your top genres on an arcade machine, meet everyone who came in on your busiest day and find out what kind of office you run. Every picture answers a tap, and you can save any card as a PNG. [How the recap counts activity](docs/guide.md#your-agent-recap)
+
+## Jump back to a conversation
+
+On macOS, click a **Codex** or **Antigravity App** desk in the local Live dashboard or MCP panel. You can also Tab to a desk and press Return or Space. Antigravity needs its project expanded in the sidebar and macOS Accessibility access for the app running The Office.
+
+Expand **Conversations** above the Live floor to see each project's conversations and their helpers. Projects and conversations with a raised hand come first. Click a linked row to open that conversation.
+
+Run `npm run tray` for a pixel robot in the macOS menu bar. The number beside it shows how many agents need your input. Choose **Show Conversations** to jump to the list, or enable **Notify When Agents Need Me** for clickable banners. [Menu bar setup](integrations/macos/README.md)
+
+To start just the counter at every login, quit the running copy and use `npm run tray -- --install-login`. Add `--enable-notifications` to request alert permission during setup. Remove automatic startup with `npm run tray -- --remove-login`.
+
+## Another screen
+
+| Screen | Run from this checkout |
+| --- | --- |
+| Desktop browser | `npm run dashboard` |
+| [macOS menu bar](integrations/macos/README.md) | `npm run tray` with the Xcode Command Line Tools installed |
+| iPad or Android tablet | `npm run frame`, scan the QR code on the same trusted network, then add the page to the Home Screen. Stop sharing with `npm run frame -- --stop` |
+| [Arduino-compatible CoreInk](integrations/coreink/README.md) | `npm run canvas` for a local preview. Use `npm run canvas -- --lan` for a 200 × 200 monochrome picture from the computer. Stop with Ctrl+C |
+
+Keep the computer awake. Frame and Canvas share over unencrypted HTTP. Anyone with the corresponding link and network access can view that display. Keep links and QR codes private.
+
+The [guide](docs/guide.md) also covers Cursor and the editor extension (`npm run package:editor`).
 
 It even plays in your terminal, Clawds typing and monitors flickering:
 
@@ -98,9 +134,9 @@ Setup for each host, every flag and export, and how the collector works: **[the 
 
 ## Privacy
 
-- **Read-only.** It never touches your sessions or settings, and never opens a credential file.
-- **Local.** No network, no uploads, no telemetry.
-- **Discreet.** It shows titles, project names and tool counts, with secrets redacted from titles. Prompts and file contents are never shown.
+- **Read-only on your sessions.** The collector reads agent activity without changing your sessions or opening credential files. It keeps a [local history cache](docs/guide.md#privacy).
+- **Local by default.** No telemetry. The app tool gives the host a private loopback link, and the headcount tool shares aggregate counts. A chat export shares the requested content. LAN sharing and [update checks](docs/guide.md#checking-for-updates) are opt-in.
+- **Before sharing.** Check project names, session titles and tool labels in your pictures and exports. The Office redacts common secrets from titles, but these details can still be private.
 
 ## Hack on it
 

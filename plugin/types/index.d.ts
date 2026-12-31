@@ -235,13 +235,28 @@ export type OfficeFacts = {
  */
 export type OfficeTab = 'all' | 'today' | 'week' | 'month' | 'work' | 'timelapse'
 
+/** Running counts for the Month calendar only. Unseen days are absent and Git may not have started. */
+export type OfficeMonthPreview = {
+  today: string
+  files: number
+  sessions: number
+  subagents: number
+  prompts: number
+  minutes: number
+  commits?: number
+  days: Record<string, number>
+}
+
 /**
  * How far a run of the collector has read, as the pane shows it while a tab waits: the shared answer it is for (`key`:
  * `all`, `today`, `month`, `month-2026-08-01`…), its step (1 Claude's sessions, 2 the other agents', in bytes; 3 git, in
  * repos) of `steps`, `done` of `total` in that step, when it began, when it last said so and when the pane last looked
  * (epoch ms: how long it has been going is `seen - began`).
  */
-export type OfficeProgress = { key: string; step: number; steps: number; done: number; total: number; began: number; at: number; seen: number }
+export type OfficeProgress = {
+  key: string; step: number; steps: number; done: number; total: number; began: number; at: number; seen: number
+  preview?: OfficeMonthPreview
+}
 
 /**
  * How a tab pages through the past (lib/period.mjs): Today by days, Week and What they did by Monday-to-Sunday weeks,
@@ -276,6 +291,8 @@ declare module 'claude-code' {
       today: OfficeFacts | null
       /** The last `month` facts (last month and this one so far), fetched only while the Month tab is on screen; null until then. */
       month: OfficeFacts | null
+      /** An older same-day result that can fill the calendar while it refreshes. Never exported. */
+      savedPreview: OfficeMonthPreview | null
       /** The tab the pane draws; a press sets it, and $.store keeps the person's pick across sessions. */
       tab: OfficeTab
       /**

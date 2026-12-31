@@ -24,15 +24,24 @@ function headcountItem(line) {
 }
 
 /** One headcount from the bundled status line script, or null. It never collects: it reads the shared answer. */
-function readHeadcount(nodePath, script, run = execFile) {
+function readHeadcount(nodePath, script, run = execFile, cwd = path.dirname(path.dirname(script))) {
   return new Promise(resolve => {
     try {
-      run(nodePath, [script, '--json', '--width', String(HEADCOUNT_WIDTH)], { timeout: HEADCOUNT_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout) => {
+      run(nodePath, [script, '--json', '--width', String(HEADCOUNT_WIDTH)], { cwd, timeout: HEADCOUNT_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout) => {
         if (error) return resolve(null)
         try { resolve(JSON.parse(String(stdout).trim().split(/\r?\n/).at(-1))) } catch { resolve(null) }
       })
     } catch { resolve(null) }
   })
+}
+
+function trustedNodePath(config) {
+  if (typeof config?.inspect === 'function') {
+    const info = config.inspect('nodePath')
+    const val = info?.globalRemoteValue ?? info?.globalLocalValue ?? info?.globalValue ?? info?.defaultValue
+    if (typeof val === 'string' && val.trim()) return val
+  }
+  return config.get('nodePath', 'node')
 }
 
 function parseOfficeUri(uri, scheme) {
@@ -57,7 +66,7 @@ function parseOfficeUri(uri, scheme) {
 }
 
 function page(message, heading = '') {
-  return `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:16px;font:13px/1.5 system-ui;color:var(--vscode-foreground);background:var(--vscode-editor-background)">${heading ? `<h2>${escapeHtml(heading)}</h2>` : ''}<p>${escapeHtml(message)}</p></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head><body style="margin:0;padding:16px;font:13px/1.5 system-ui;color:var(--vscode-foreground);background:var(--vscode-editor-background)">${heading ? `<h2>${escapeHtml(heading)}</h2>` : ''}<p>${escapeHtml(message)}</p></body></html>`
 }
 
 function activate(context) {
@@ -82,7 +91,7 @@ function activate(context) {
   function ensureServer() {
     if (server) return server
     const current = launchDashboard({
-      nodePath: vscode.workspace.getConfiguration('theoffice').get('nodePath', 'node'),
+      nodePath: trustedNodePath(vscode.workspace.getConfiguration('theoffice')),
       script: path.join(root, 'scripts', 'dashboard.mjs'), root,
       onExit: () => {
         if (server === current) server = undefined
@@ -227,12 +236,12 @@ function activate(context) {
   let reading = false
   const statusScript = path.join(root, 'scripts', 'statusline.mjs')
   const updateHeadcount = async () => {
-    if (disposed || reading || !vscode.window.state.focused) return
+    if (disposed || reading || !vscode.window.state.focused || vscode.workspace.isTrusted === false) return
     const config = vscode.workspace.getConfiguration('theoffice')
     if (!config.get('statusBarHeadcount', true) || !fs.existsSync(statusScript)) return showHeadcount(null)
     reading = true
     try {
-      const line = await readHeadcount(config.get('nodePath', 'node'), statusScript)
+      const line = await readHeadcount(trustedNodePath(config), statusScript, execFile, root)
       if (!disposed) showHeadcount(line)
     } finally { reading = false }
   }

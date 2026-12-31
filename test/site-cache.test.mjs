@@ -121,7 +121,7 @@ test('immutable rules name only existing final-byte hashes; fixed public URLs an
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
     assert.ok(name.includes(`.${hash}.`), `${name} is derived from the bytes actually served`);
   }
-  for (const name of ['/', '/index.html', '/alternative/', '/alternative/index.html', '/og.png', '/apple-touch-icon.png', '/install.md']) {
+  for (const name of ['/', '/index.html', '/alternative/', '/alternative/index.html', '/og.png', '/apple-touch-icon.png', '/install.md', '/releases.json']) {
     assert.equal(rules.get(name)?.['cache-control'], 'public, max-age=0, must-revalidate', `${name} keeps revalidating`);
   }
   for (const name of ['og.png', 'apple-touch-icon.png', 'install.md', 'build.mjs', 'serve.mjs', 'voxel/ignored.js']) {

@@ -2,11 +2,11 @@
 // layout of crops, a terminal and type), its time, move, captions and sound; and the HTML that draws a panel, shared by
 // the storyboard sheets (promo/storyboard.mjs) and the editor (promo/editor.mjs)
 import path from 'node:path'
-import { NARROW, size, terminalHtml, pluginSign, yearOfMonths, crewBox, storyStreet, dayScenes, dayStates } from './scenes.mjs'
+import { NARROW, size, terminalHtml, pluginSign, yearOfMonths, crewBox, storyStreet, dayScenes, dayStates, v2Scenes, v2States } from './scenes.mjs'
 import { PAST } from './finale.mjs'
 import { SITE_CSS, skyBackground, neonSvg } from './site.mjs'
-import { BOX, boxHtml, cardHtml, clockHtml, frameSvg, INK as BOX_INK } from './editor/box.js'
-import { VOICE, DAY_VOICE } from './voice.mjs'
+import { BOX, boxHtml, cardHtml, clockHtml, doneAt, frameSvg, letters as boxLetters, INK as BOX_INK } from './editor/box.js'
+import { VOICE, DAY_VOICE, V2_VOICE } from './voice.mjs'
 
 export const NIGHT = '#05091f', DAY = '#468cd8', GROUND = '#14120f', INK = '#0b0b12'
 export const REEL = [1080, 1920], SQUARE = [1080, 1080]
@@ -166,13 +166,22 @@ export const STORYBOARDS = {
 const SITE = 'site'
 const NOTE = { kind: 'note', text: '# Claude Code · ~/git/island-tour-3d' }
 const STERM = { x: 65, y: 760, w: 380, zoom: 2.5 }
-// typed in by 3.3 s, the caret blinking after, so the last line reads whole before the video ends
-const INSTALL = [
-  { kind: 'note', text: '# Claude Code 2.1.308+ · Node 24+ · No dependencies', show: 0.8 },
-  { kind: 'cmd', text: '/plugin marketplace add Makio64/theoffice-agents', show: 1.0, type: '1.0,50' },
-  { kind: 'cmd', text: '/plugin install theoffice@makio64', show: 2.0, type: '2.0,50' },
-  { kind: 'note', text: '# then, in a new session', show: 2.8 },
-  { kind: 'go', text: '/theoffice', show: 2.9, type: '2.9,25', caret: '3.4,0.5' },
+// Every end finishes on /theoffice, then the site: no install commands. The Office is on its own marketplace (the
+// plugin directory turned it down, 2026-11-07), and how it installs depends on the app: one /plugin command in a
+// terminal, a prompt to paste in the desktop app (site/install.md), where a typed /plugin only opens Settings. The site's
+// console carries both ways in, with copy buttons; a video carries the one command that opens the office (typed at `cps`
+// letters a second, the caret blinking after it) and the address to get it at, with the credit, from `at`.
+// The end card (endCardHtml): `boxed`, the creator's pick (2026-11-09) of three proposed (END_LAYOUT=guide|panel|card
+// draws one of the others)
+const END_LAYOUT = globalThis.process?.env?.END_LAYOUT || 'boxed'
+const endBox = (at, fx) => (END_LAYOUT
+  ? { installBox: { layout: END_LAYOUT, at }, ...(END_LAYOUT === 'card' ? {} : { fx }) }
+  : null)
+const SITE_END = (at, cps = 25) => [
+  { kind: 'note', text: '# in Claude Code & Desktop:', show: at },
+  { kind: 'go', text: '/theoffice', show: r2(at + 0.15), type: `${r2(at + 0.15)},${cps}`, caret: `${r2(at + 0.2 + 10 / cps)},0.5` },
+  { kind: 'note', text: '# free · local · get it at', show: r2(at + 0.85) },
+  { kind: 'link', text: 'theoffice.makio.io', aside: 'by Makio64', show: r2(at + 1.05) },
 ]
 // a caption that pops in (a stepped overshoot) a beat into its shot
 const say = (text, y, at = 0.1) => cap(text, y, { fx: `pop:${at}:0.3` })
@@ -224,9 +233,8 @@ STORYBOARDS.opening = {
       captions: [say('or this *month*!', 300)], shot: 'The month: the wall calendar, the crew beside it, down to the directory.', sound: '' },
     { t: '11.9–16.1', move: 'sign + terminal', frame: REEL, sky: SITE, fx: { in: 'mosaic', dur: MOSAIC },
       layers: [{ pluginSign: { w: 159, scale: 6, lines: SIGN_LINES }, fx: 'drop:0.15:0.5', x: 63, y: COLUMN.sign },
-        { siteTerm: { title: 'move in — claude', lines: INSTALL }, fx: 'blocks:0.5:0.35 pop:0.5:0.4', x: 64, y: COLUMN.term, w: 476, zoom: 2 },
-        { raw: '<div class="s-credit">by <b>Makio64</b></div>', fx: 'pop:3.4:0.3', x: 0, y: COLUMN.credit, w: 1080 }],
-      captions: [], shot: 'The plugin\'s own sign at night drops in with a stepped bounce, its neon glowing as on the roof, its bulbs chasing; the terminal assembles under it and types the install lines and /theoffice; by Makio64.', sound: 'A thud, keys, then the paper flip (sounds/page.mp3).' },
+        { installBox: { layout: END_LAYOUT, at: 1.0 }, fx: 'blocks:0.5:0.35', x: 65, y: COLUMN.term, w: 950, h: 316 }],
+      captions: [], shot: 'The plugin\'s own sign at night drops in with a stepped bounce, its neon glowing as on the roof, its bulbs chasing; the end card assembles under it: Welcome to /theoffice, a Claude Code plugin, the install address on its plaque, MIT · made by Makio64.', sound: 'A thud, keys, then the paper flip (sounds/page.mp3).' },
   ],
 }
 
@@ -237,6 +245,8 @@ STORYBOARDS.opening = {
 // to its own (220 → 1265): a shot under it puts what it is about in the middle of that, row `y` of the drawing at
 // frame row STAGE; a shot with no box, in the middle of the safe zone (MID).
 const STAGE = 740
+// the wide shots on the one raised hand (day v2, waiting): its desk's row, high enough to leave the roof out
+const WIDE_ROW = 340
 const MID = 860
 const over = (y, zoom, row = STAGE) => Math.round((y + (960 - row) / zoom) * 10) / 10
 // A page of the box typed with the narrator's line: from `at` (seconds of the shot), its letters done a little before
@@ -262,6 +272,7 @@ const NIGHT_T = 3.45
 const ARRIVE_ZOOM = 5.5
 // the door's row in the frame for the arrivals: low, so both floors of windows over it are in the safe zone
 const ARRIVE_ROW = 965
+const ARRIVE_Y = over(DOOR_ROW, ARRIVE_ZOOM, ARRIVE_ROW)
 const DAY_FROM = MORNING + 3 * ARRIVE_RATE
 const DAY_PEAK = 2.88
 // the building whole (the busy day, the night shot's opening) at 2.5×, as the end has its own: 1000 px of the frame,
@@ -375,9 +386,8 @@ const flipPanels = (start) => MONTHS.map((m, k) => {
 // running; the install console under it in a pixel box as wide as the building's walls (art 10–390), its foot on the
 // safe zone's. `top`: the frame row of the drawing's top
 const FINALE = { cx: 200, top: 232, zoom: 2.5, time: 2.425, rate: 0.4, dur: 5, box: { x: 65, y: 1166, w: 950, h: 316 } }
-// its console: the install lines (the opening's, its requirements line left out for room), then the site's address
-// with the credit at the line's end, in once /theoffice is typed
-const FINALE_LINES = [...INSTALL.slice(1), { kind: 'link', text: 'https://theoffice.makio.io', aside: 'by Makio64', show: 3.35 }]
+// its console: the end's /theoffice and the site, typed as the narrator says "available in Claude Code"
+const FINALE_LINES = SITE_END(1.0)
 
 STORYBOARDS.story = {
   title: 'What did your agents do?',
@@ -455,10 +465,10 @@ STORYBOARDS.story = {
     { t: span(WORK_END + NOW.dur + WEEK.dur + CREW_DUR + (MONTHS.length - 1) * FLIP + LAST, FINALE.dur), move: 'the week, replayed', frame: REEL, sky: SITE, rate: FINALE.rate,
       fx: { in: 'mosaic', dur: MOSAIC },
       layers: [full('lapseEnd', FINALE.cx, over(0, FINALE.zoom, FINALE.top), FINALE.zoom, { time: FINALE.time }),
-        { installBox: { lines: FINALE_LINES }, fx: 'blocks:0.5:0.35', ...FINALE.box }],
+        { ...(endBox(1.0, 'blocks:0.5:0.35') ?? { installBox: { lines: FINALE_LINES, center: true }, fx: 'blocks:0.5:0.35' }), ...FINALE.box }],
       captions: [],
       sounds: [vo('e', 0.6), sfx('office', 0, { dur: FINALE.dur, gain: -8, fadeIn: 0.3, fadeOut: 0.8 }), sfx('pop', 0.5, { gain: -14 })],
-      shot: 'The Timelapse: the week replayed in the tower, sign to door, on its street, the frame its sky. Thursday before dawn to Friday\'s dusk: the sky turns from night to day and back, the sun and the moon cross behind the sign, the rooms light up as the agents come in at the door and go dark as they leave, the sign\'s clock runs. The install console assembles under it and types the plugin\'s two lines and /theoffice.',
+      shot: 'The Timelapse: the week replayed in the tower, sign to door, on its street, the frame its sky. Thursday before dawn to Friday\'s dusk: the sky turns from night to day and back, the sun and the moon cross behind the sign, the rooms light up as the agents come in at the door and go dark as they leave, the sign\'s clock runs. The console assembles under it and types /theoffice, then the site\'s address.',
       sound: 'The busy office, a pop, the score\'s last chord. Narrator: "The Office plugin, available in Claude Code!"' },
   ],
 }
@@ -502,12 +512,12 @@ const DAY_CLOCK = { x: 50, y: SAFE.top + 30, day: 'THU', from: 8 * 60 + 55, to: 
  * the tags over them on the shot's own; the camera on (x, y) at `zoom`, drifting `drift` art px right (or to `to`
  * [x, y, zoom]); `focus` lit, the rest dimmed.
  */
-const statesShot = (key, [x, y], { zoom = DAY_ZOOM, drift = 4, focus, to, time = 2 } = {}) => {
-  const states = dayStates(key)
+const statesShot = (key, [x, y], { zoom = DAY_ZOOM, drift = 4, focus, to, time = 2, prefix = 'day' } = {}) => {
+  const states = prefix === 'day' ? dayStates(key) : v2States(prefix, key)
   return {
     dur: Math.round(states.at(-1).to * 100) / 100,
     layers: [...states.map((s, i) => full(s.scene, x, y, zoom, { time, ...(focus ? { focus } : {}), ...(i ? { show: s.from } : {}), ...(i < states.length - 1 ? { hide: s.to } : {}) })),
-      full(`day_${key}_tags`, x, y, zoom, { time: 0, own: 1 })],
+      full(`${prefix}_${key}_tags`, x, y, zoom, { time: 0, own: 1 })],
     keys: [{ t: 0, x: x - drift / 2, y, zoom, ease: 'inOut' }, { t: 'end', x: to?.[0] ?? x + drift / 2, y: to?.[1] ?? y, zoom: to?.[2] ?? zoom }],
   }
 }
@@ -596,17 +606,10 @@ const DAY_SHOTS = [
 // lines to read) at its own pace, cut to END_DUR: 25 s in all. The score is laid after, in the video's own seconds.
 const DAY_SPEED = 2
 const END_DUR = 4.15
-// its end card: the opening's (the sign, the install terminal, the credit), its setup lines typed fast one after the
-// other, /theoffice at its own pace (the one line that matters) and held, the caret blinking after it
-const DAY_INSTALL = [
-  { ...INSTALL[0], show: 0.75 },
-  { ...INSTALL[1], show: 0.85, type: '0.85,110' },
-  { ...INSTALL[2], show: 1.35, type: '1.35,110' },
-  { ...INSTALL[3], show: 1.75 },
-  { ...INSTALL[4], show: 1.85, type: '1.85,25', caret: '2.3,0.5' },
-]
-const DAY_END = { ...OUTRO, layers: OUTRO.layers.map((l) => (l.siteTerm ? { ...l, siteTerm: { ...l.siteTerm, lines: DAY_INSTALL } } : l.raw ? { ...l, fx: 'pop:2.4:0.3' } : l)),
-  shot: 'The plugin\'s own sign at night drops in, its bulbs chasing; the terminal assembles under it and types the setup lines quickly, then /theoffice at its own pace, held, the caret blinking; by Makio64.' }
+// its end card: the opening's (the sign, the terminal, the credit), its lines a little sooner
+const DAY_INSTALL = SITE_END(0.75)
+const DAY_END = { ...OUTRO, layers: OUTRO.layers.map((l) => (l.installBox ? { ...l, installBox: { ...l.installBox, at: 0.75 } } : l)),
+  shot: 'The plugin\'s own sign at night drops in, its bulbs chasing; the end card assembles under it: Welcome to /theoffice, a Claude Code plugin, the install address on its plaque, MIT · made by Makio64.' }
 /** Panel `p` (`dur` its seconds) played `k` times as fast: what runs in its seconds runs in 1/k of them. */
 function speedUp(p, k) {
   const s = (v) => Math.round((v / k) * 1000) / 1000
@@ -728,8 +731,9 @@ const STORY_MARGIN = 40
 const CAL_FOOT = 269
 const SUN_SKY = 40
 const FINALE_FOOT = (FINALE.box.y - FINALE.top) / FINALE.zoom
-function reframeStory(panels, [W, H]) {
+function reframeStory(panels, [W, H], v2 = false) {
   const boxTop = H - BOX.h - FULL.margin, room = [STORY_MARGIN, boxTop - 16]
+  const L = v2 ? winLayout([W, H]) : null
   const r2 = (v) => Math.round(v * 100) / 100
   const boxed = (r) => STORY_MARGIN + ((r - SAFE.top) * (boxTop - STORY_MARGIN)) / (BOX_TOP - SAFE.top)
   const open = (r) => STORY_MARGIN + ((r - SAFE.top) * (H - 2 * STORY_MARGIN)) / (SAFE.bottom - SAFE.top)
@@ -761,7 +765,21 @@ function reframeStory(panels, [W, H]) {
     // every camera of the shot by one screen distance: the Reel's row r to `to`
     const shift = (r, to) => cams((k) => ({ y: cam(k.y, k.zoom, r, to), zoom: k.zoom }))
     const scene = p.layers.find((l) => l.scene)?.scene ?? ''
-    if (p.move === 'they arrive') shift(ARRIVE_ROW, boxed(ARRIVE_ROW))
+    if (p.move === 'they arrive' || p.move === 'they go to work') shift(ARRIVE_ROW, boxed(ARRIVE_ROW))
+    // STORY v2's: the console on the walk-in's camera (the door at ARRIVE_ROW), the windows laid out again for the frame,
+    // the train's row where the frame has room over it, the office's top on the margin
+    else if (v2 && p.move === 'console under the door') {
+      shift(ARRIVE_ROW, boxed(ARRIVE_ROW))
+      out.layers = out.layers.map((l) => (l.installBox ? { ...l, y: boxTop } : l))
+    } else if (v2 && MONTAGE.some((m) => m.move === p.move)) {
+      const i = MONTAGE.findIndex((m) => m.move === p.move), m = MONTAGE[i]
+      out.layers = m.wins.flatMap(([who, o], k) => winLayers(who, k, { time: 5 + i, ...o }, L))
+      out.captions = m.cards.map(([title, text, color], k) => winCard(k, title, text, color, 0.05 + k * 0.35, L))
+    } else if (v2 && p.move === 'ride the train') {
+      shift(TRAIN_ROW, open(TRAIN_ROW))
+      const d = open(TRAIN_ROW) - TRAIN_ROW
+      out.captions = out.captions.map((c) => (c.card ? { ...c, y: Math.round(c.y + d) } : c))
+    } else if (v2 && p.move === 'the whole office') shift(SAFE.top, STORY_MARGIN)
     else if (p.move === 'a busy day' || p.move === 'into the night') cams(() => wide)
     // from the fitted façade in on the door, at the stage
     else if (p.move === 'push in') cams((k) => (k.t === 'end' ? { y: cam(k.y, k.zoom, STAGE, boxed(STAGE)), zoom: k.zoom } : wide))
@@ -783,7 +801,7 @@ function reframeStory(panels, [W, H]) {
       const to = { x: from.x, ...fit(0, CAL_FOOT, l.zoom) }
       cams(() => to)
       out.captions = out.captions.map((c) => (c.card ? pin(c, from, to) : c))
-    } else if (p.move === 'the week, replayed') {
+    } else if (p.move === 'the week, replayed' || p.move === 'the end') {
       // the console's foot where the box's is (7 px under it, as in the Reel), the building over it
       const box = { ...FINALE.box, y: boxTop + BOX.h + (FINALE.box.y + FINALE.box.h - BOX.y - BOX.h) - FINALE.box.h }
       const end = fit(-SUN_SKY, FINALE_FOOT, FINALE.zoom, [0, box.y])
@@ -800,10 +818,512 @@ const storyVariant = (title, frame) => ({ ...STORYBOARDS.story, title: `${STORYB
 STORYBOARDS.storyportrait = storyVariant('4:5', [1080, 1350])
 STORYBOARDS.storysquare = storyVariant('1:1', SQUARE)
 
+// ================================================================ the v2 cuts and two new trailers (2026-11-09)
+// A review panel of four (a short-form growth editor, a developer who runs agents all day, a pixel-art trailer director,
+// a story and copy lead) rated the story 5.75/10 and the day 6.25/10. What they agreed on, and what these boards do:
+// the question in the first 3 s and inside by 5 s (the story took 9.4 s to get in); the hand up for you, the reason to
+// install, in both; cards that name each AI and its tool; one changing text at a time; "free" and "local" said; one end
+// for all four, calm, busy and lit, the pixel console with its big /theoffice (the day's macOS terminal and full-width
+// sign go). Then two trailers three of them pitched: the agent waiting on you since lunch, and the employee of the
+// month. The narration is the same voice (promo/voice.mjs V2_LINES); the score is laid on bars from the cut it hits.
+const V2 = v2Scenes().places
+const vo2 = (line, at) => ({ name: `vo-${line}`, at, bus: 'voice' })
+// a page typed at least FAST letters a second (well ahead of the voice, so the chapter's first tag can follow it), from `at`
+const FAST = 80
+const voiceCps = (text, line) => Math.round((letters(text) / Math.max(0.4, V2_VOICE[line] - 0.4)) * 10) / 10
+const page = (text, line, at, o = {}) => ({ text, box: true, at, cps: Math.max(FAST, voiceCps(text, line)), ...o })
+// a page typed as its line is said, letter by letter (a reveal at its end: the employee of the month)
+const said = (text, line, at, o = {}) => ({ text, box: true, at, cps: voiceCps(text, line), ...o })
+// a hook's page: whole from the first frame, so a muted viewer reads it at once (`at` to type it in a blink instead)
+const hook = (text, o = {}) => ({ text, box: true, at: -9, cps: 140, ...o })
+// The end of all four: a building at work over the console (the story's box) and the site's end, from `at`
+const endLines = (at = 0.2) => SITE_END(at)
+function r2(v) { return Math.round(v * 100) / 100 }
+// the Timelapse building for an end (the story's, 400 art px at 2.5×, its foot on the console), from Thursday at `from`
+// on the timelapse's clock (2.65 = 08:00, an hour a 0.05) at `rate` of its pace: a working day, the sky turning slowly
+const endShot = (dur, from, rate, sounds, o = {}) => ({ dur, move: 'the end', frame: REEL, sky: SITE, rate, ...(o.fx ? { fx: o.fx } : {}),
+  layers: [full('lapseEnd', FINALE.cx, over(0, FINALE.zoom, FINALE.top), FINALE.zoom, { time: from }),
+    { ...(endBox(o.at ?? 0.2, 'blocks:0:0.3') ?? { installBox: { lines: endLines(o.at), center: true }, fx: 'blocks:0:0.3' }), ...FINALE.box }],
+  captions: [], sounds: [sfx('office', 0, { dur, gain: -10, fadeIn: 0.2, fadeOut: 0.6 }), sfx('pop', 0.02, { gain: -14 }), ...sounds],
+  shot: o.shot ?? 'The Timelapse building at work on a weekday, its sky turning slowly over the sign, agents at the door; the pixel console assembles under it and types a big /theoffice, then free, local, the site\'s address and by Makio64.',
+  sound: o.sound ?? '' })
+/** Panels with `dur` laid end to end: their sheet times (t) from 0, `dur` dropped. */
+const timeline = (panels) => {
+  let t = 0
+  return panels.map(({ dur, ...p }) => { const q = { ...p, t: span(t, dur) }; t += dur; return q })
+}
+
+// ---------------------------------------------------------------- the story, v2
+// The question over the shut door in its first frame, inside by 5 s on the groove's hit; the cast at work as two framed
+// windows a shot (the panel: 40–55% of the old montage was dark slab and dimmed floor, heads cut at the edges), each
+// card naming the agent and its tool; then four short lines, one a view, the first on a raised hand; the year flipped
+// under a page that holds still; the end busy and lit. On the score's bars: the groove at 5.0, its cuts on beats.
+const S2_INSIDE = 5.0
+// a window: one agent at its desk at 11× (98 × 46 art px of pWorking: 1078 × 506 px), centred on it (its desk's
+// top-left in pWorking, its figure a little right of the desk's middle), framed as the text box is
+const WIN = { zoom: 11, w: 98, h: 46, X: 1, top: [262, 846] }
+const PW = { clawd: [26, 102], dex: [85, 102], rok: [144, 102], mooni: [203, 102], caret: [176, 181], gem: [115, 260] }
+// the train's row in the frame when it is ridden: low, so the basement at work fills the frame over it (the panel: the
+// old train shots were half black)
+const TRAIN_ROW = 1080
+// in a layout L: { zoom, X, top } (the Reel's WIN, or winLayout's for a frame with no safe zone)
+const winLayers = (who, k, o = {}, L = WIN) => {
+  const [dx, dy] = PW[who], h = o.h ?? WIN.h
+  const src = [Math.max(0, Math.min(270 - WIN.w, dx + 26 - WIN.w / 2)), dy - 10 - (o.up ?? 0), WIN.w, h]
+  const X = L.X, Y = L.top[k], W = WIN.w * L.zoom, H = h * L.zoom, B = 15
+  return [{ raw: frameSvg(W + 2 * B, H + 2 * B), x: X - B, y: Y - B, w: W + 2 * B }, card('pWorking', src, X, Y, L.zoom, { time: o.time ?? 5 })]
+}
+const winCard = (k, title, text, color, at, L = WIN) => ({ card: true, big: true, title, text, color, x: L.X + 39, y: L.top[k] + 18, at })
+// The two windows in a frame [W, H] with no safe zone (STORY v2's 4:5 and 1:1): the Reel's 11× while the pair fits
+// between STORY_MARGIN top and bottom, else a whole zoom less (the square: 9×), centred across and the pair centred down,
+// as high as the tallest window (Caret's, its interns' bench under it) needs to keep the margin under it.
+const winLayout = ([FW, FH]) => {
+  const B = 15, tall = Math.max(...MONTAGE.flatMap((m) => m.wins.map(([, o]) => o?.h ?? WIN.h)))
+  for (let zoom = WIN.zoom; ; zoom--) {
+    const one = WIN.h * zoom + 2 * B, gap = 4 * zoom
+    const top = Math.min(Math.round((FH - 2 * one - gap) / 2) + B, FH - STORY_MARGIN - B - tall * zoom - one - gap)
+    if (top - B >= STORY_MARGIN || zoom <= 6) return { zoom, X: Math.round((FW - WIN.w * zoom) / 2), top: [top, top + one + gap] }
+  }
+}
+const MONTAGE = [
+  { move: 'Clawd · Dex', wins: [['clawd'], ['dex']], cards: [['Clawd · Claude', 'coding · 1h 42m', '#d77757'], ['Dex · Codex', 'terminal · 54m', '#7aa2f7']],
+    shot: 'Two framed windows on 5F: Clawd coding, the code typing itself on its screen; Dex in its terminal. Each card names the agent and its tool.' },
+  { move: 'Mooni · Rok', wins: [['mooni'], ['rok']], cards: [['Mooni · Kimi', 'tests · 2h 05m', '#6cb6ff'], ['Rok · Grok', 'docs · 23m', '#e8e8e8']],
+    shot: 'Mooni running the tests, the ticks going green; Rok reading the docs, the page loading.' },
+  { move: 'Gem · Caret', wins: [['gem'], ['caret', { h: 54 }]], cards: [['Gem · Gemini', 'reading · 1h 10m', '#b392f0'], ['Caret · Cursor', '3 sub-agents · 38m', '#8fd3dc']],
+    shot: 'Gem reading the whole repo; Caret coding, its three interns (sub-agents) hopping on the bench in front of it.' },
+]
+const montage = () => [...MONTAGE.map((m, i) => ({ dur: 1, move: m.move, frame: REEL, sky: SITE, ...(i === 0 ? { fx: { in: 'mosaic', dur: MOSAIC } } : {}),
+  layers: m.wins.flatMap(([who, o], k) => winLayers(who, k, { time: 5 + i, ...o })),
+  captions: m.cards.map(([title, text, color], k) => winCard(k, title, text, color, 0.05 + k * 0.35)),
+  sounds: m.cards.map((_, k) => sfx('pop', 0.05 + k * 0.35, { gain: -16 })),
+  shot: m.shot, sound: i === 0 ? 'The groove kicks in on the cut, the office hum under it; a pop a card.' : 'A pop a card.' })),
+  // the commits line, a beat: the camera riding with the train low in the frame, the basement at work over it
+  { dur: 1, move: 'ride the train', frame: REEL, sky: SITE,
+    layers: [full('pWorking', TRAIN.x, over(TRAIN.y, 10, TRAIN_ROW), 10, { time: TRAIN.time })],
+    keys: [{ t: 0, x: TRAIN.x, y: over(TRAIN.y, 10, TRAIN_ROW), zoom: 10, ease: 'linear' }, { t: 'end', x: r2(TRAIN.x + TRAIN.speed), y: over(TRAIN.y, 10, TRAIN_ROW), zoom: 10 }],
+    captions: [{ card: true, big: true, title: 'Commits line', text: 'a parcel a commit', color: '#6f91dc', x: 250, y: TRAIN_ROW + 170, at: 0.05 }],
+    sounds: [sfx('train', 0.05, { gain: -12 }), sfx('pop', 0.05, { gain: -16 })],
+    shot: 'Under the basement, the camera rides with the commits train: the Clawd-faced engine, its wagons of green parcels.', sound: 'Train rumble.' }]
+// the raised hand in the live building: its desk (liveAsk, v2Scenes), the room round it lit
+const ASK = { x: V2.ask.x + 26, y: V2.ask.y + 4, zoom: 6, box: [V2.ask.x - 22, V2.ask.y - 26, 92, 66] }
+// the calendar's flips under a page that holds still: typed in a blink on the first flip, held through the others
+const flips2 = () => MONTHS.map((m, k) => ({ dur: k === MONTHS.length - 1 ? LAST : FLIP, move: k ? m.label : `flip: ${m.label}`, frame: REEL, sky: SITE,
+  layers: [full(`pCal${k}`, 135, over(0, 4, SAFE.top), 4)],
+  captions: [k ? held('And month after month...\nno days *off*.') : hook('And month after month...\nno days *off*.', { at: 0.05 }),
+    { card: true, big: true, title: m.label, text: `${m.hours} h`, x: 772, y: 600, ...(k === MONTHS.length - 1 ? { at: 0 } : {}) }],
+  sounds: [sfx('page', 0, { gain: -8 }), ...(k === 0 ? [vo2('s7', 0.05)] : [])],
+  shot: k ? `${m.label}: ${m.hours} h.` : 'The wall calendar flipped a page a half-beat, November to October, its picture turning with the seasons; the line in the box holds still, only the month\'s card changes.',
+  sound: k ? '' : 'A paper flip a page. Narrator: "And month after month… no days off."' }))
+STORYBOARDS.storytwo = {
+  title: 'What did your agents do? (v2)',
+  meta: 'Story v2 · 23.5 s · Reels 9:16 · after the review panel and the creator: the six going to work under the question from the first frame, one command and inside by 5 s, the cast at work in framed windows with cards naming each AI\'s tool, "who\'s working, who\'s waiting on you" on a raised hand, the week, the crew, the year under a still page, a busy end and "free in Claude Code" · the same narrator, the 8-bit score from the cut inside',
+  blips: false,
+  panels: (() => {
+    const panels = [
+      { dur: 3.6, move: 'they go to work', frame: REEL, sky: SITE, rate: ARRIVE_RATE,
+        layers: [full('streetQuiet', STREET.x, ARRIVE_Y, ARRIVE_ZOOM, { time: MORNING, doors: [0.9, 1.3] }),
+          full('arrivals', STREET.x, ARRIVE_Y, ARRIVE_ZOOM, { time: 0, own: 2 })],
+        keys: [{ t: 0, x: STREET.x - 8, y: ARRIVE_Y, zoom: ARRIVE_ZOOM }, { t: 'end', x: STREET.x + 8, y: ARRIVE_Y, zoom: ARRIVE_ZOOM }],
+        captions: [hook('Your agents work all day\nbut what do they *DO*?')],
+        sounds: [vo2('s1', 0.05), sfx('music', 0, { dur: 5, gain: 0, fadeOut: 0.3, bus: 'music' }), sfx('street', 0, { dur: 5, gain: -10, fadeOut: 0.3 }),
+          sfx('door', 0.85, { gain: -6 })],
+        shot: 'Thursday morning at the office\'s door: Clawd, Dex, Gem, Mooni, Caret and Rok hurry up the sidewalk by turns from the left and the right and go in, the glass doors swinging. The question is in the box from the first frame.',
+        sound: 'The score\'s soft opening, the street, the door\'s bell. Narrator: "Your agents work all day… but what do they DO?"' },
+      { dur: 1.4, move: 'console under the door', frame: REEL, sky: SITE, rate: ARRIVE_RATE, fx: { out: 'mosaic', dur: MOSAIC },
+        layers: [full('streetQuiet', STREET.x + 8, ARRIVE_Y, ARRIVE_ZOOM, { time: r2(MORNING + 3.6 * ARRIVE_RATE) }),
+          full('arrivals', STREET.x + 8, ARRIVE_Y, ARRIVE_ZOOM, { time: 7.2, own: 2 }),
+          { installBox: { lines: [{ kind: 'note', text: '# one command:' }, { kind: 'go', text: '/theoffice', type: '0.2,24', caret: '0.65,0.5' }] }, fx: 'blocks:0:0.25', ...BOX }],
+        captions: [],
+        sounds: [vo2('s2', 0.15), vo2('s3', 1.25), sfx('pop', 0.02, { gain: -10 }), sfx('typing', 0.2, { gain: 4, dur: 0.45 }), sfx('glitch', 1.0, { gain: -10 })],
+        shot: 'Still at the door, the six inside, the box becomes the pixel console: "# one command:" and /theoffice typed in its big yellow type; Enter, and the picture breaks into big pixels.',
+        sound: 'A pop, keys, a glitch on the cut. Narrator: "One command… and you\'re in."' },
+      ...montage(),
+      { dur: 1, move: 'the whole office', frame: REEL, sky: SITE,
+        layers: [full('liveAsk', NOW.x, over(NOW.top, NOW.zoom, SAFE.top), NOW.zoom)],
+        keys: [{ t: 0, x: NOW.x, y: over(NOW.top, NOW.zoom, SAFE.top), zoom: NOW.zoom, ease: 'linear' }, { t: 'end', x: NOW.x, y: over(NOW.top, NOW.zoom, SAFE.top) + 25, zoom: NOW.zoom }],
+        captions: [page('Who\'s working.\nWho\'s *waiting on you*.', 's4', 0.1, { cps: voiceCps('Who\'s working.\nWho\'s *waiting on you*.', 's4'), fx: 'rise:0:0.25' })],
+        sounds: [vo2('s4', 0.05), sfx('pop', 0, { gain: -14 }), sfx('music', 0, { from: 14, gain: -4, fadeIn: 0.03, bus: 'music' })],
+        shot: 'The whole office live, its street under it: every desk at work at once, but one.', sound: 'Narrator: "Who\'s working."' },
+      { dur: 1, move: 'the raised hand', frame: REEL, sky: SITE,
+        layers: [full('liveAsk', ASK.x, over(ASK.y, ASK.zoom), ASK.zoom, { focus: ASK.box, dim: 0.55 })],
+        keys: [{ t: 0, x: ASK.x, y: over(ASK.y, ASK.zoom), zoom: ASK.zoom, ease: 'out' }, { t: 'end', x: ASK.x, y: over(ASK.y, 6.5), zoom: 6.5 }],
+        captions: [said('Who\'s working.\nWho\'s *waiting on you*.', 's4', -0.9)],
+        sounds: [sfx('pop', 0.05, { gain: -12 })],
+        shot: 'Cut in on the one desk that is not working, for a second: a Clawd with its hand up under the big "?", waiting on you; its room lit, the building dimmed round it.',
+        sound: 'The "hm?" blip. Narrator: "Who\'s waiting on you."' },
+      { dur: 2, move: 'up the week', frame: REEL, sky: SITE,
+        layers: [full('weekNow', WEEK.x, over(WEEK.foot, WEEK.zoom, BOX_TOP), WEEK.zoom)],
+        keys: [{ t: 0, x: WEEK.x, y: over(WEEK.foot, WEEK.zoom, BOX_TOP), zoom: WEEK.zoom, ease: 'out' }, { t: 1.5, x: WEEK.x, y: over(WEEK.top, WEEK.zoom, SAFE.top), zoom: WEEK.zoom },
+          { t: 'end', x: WEEK.x, y: over(WEEK.top, WEEK.zoom, SAFE.top), zoom: WEEK.zoom }],
+        captions: [page('What they built\nthis *week*.', 's5', 0.1)],
+        sounds: [vo2('s5', 0.12), sfx('sparkle', 1.5, { gain: -10 })],
+        shot: 'The week\'s tower, a floor a project, from its door up to the sign and the week\'s agent-time.', sound: 'A sparkle at the top. Narrator: "What they built this week."' },
+      { dur: 2, move: 'down to the crew', frame: REEL, sky: SITE,
+        layers: [full('monthEotm', CREW.x, over(CREW.row, CREW.zoom), CREW.zoom, { focus: CREW.box, dim: CREW.dim })],
+        keys: [{ t: 0, x: CREW.x, y: over(CREW.row, CREW.zoom) - 50, zoom: CREW.zoom, ease: 'out' }, { t: 0.8, x: CREW.x, y: over(CREW.row, CREW.zoom), zoom: CREW.zoom },
+          { t: 'end', x: CREW.box[0] + CREW.box[2] / 2, y: over(CREW.row + 20, 5.5), zoom: 5.5 }],
+        captions: [page('Who\'s pulling\ntheir *weight*...', 's6', 0.1)],
+        sounds: [vo2('s6', 0.05), sfx('sparkle', 0.8, { gain: -10 })],
+        shot: 'The month\'s building, dimmed but its crew beside the wall calendar; the camera comes down and pushes in, the crew centred: Clawd 1037 h · 50%, Dex 456 h, Gem 269 h, Caret 145 h, Mooni 103 h, Rok 62 h.', sound: 'Narrator: "Who\'s pulling their weight…"' },
+      ...flips2(),
+      endShot(4.45, 2.72, 0.04, [vo2('s8', 0.3)], { fx: { in: 'mosaic', dur: MOSAIC }, sound: 'The office hum, the score\'s last chord. Narrator: "Now you know. The Office: free in Claude Code."' }),
+    ]
+    // the score: its soft opening under the arrivals, its groove on the cut inside, two bars, then back to 14.0 (a bar)
+    // from the whole office so its last chord ends with the video (the cue in that shot's sounds)
+    let t = 0
+    for (const p of panels) { p.start = t; t += p.dur }
+    panels.find((p) => Math.abs(p.start - S2_INSIDE) < 1e-6).sounds.unshift(sfx('music', 0, { from: GROOVE, dur: 4, gain: -4, fadeOut: 0.03, bus: 'music' }), sfx('office', 0, { dur: 8, gain: -8, fadeOut: 0.5 }))
+    return timeline(panels.map(({ start, ...p }) => p))
+  })(),
+}
+
+// STORY v2 in X's shapes, 4:5 and 1:1, laid out as the story's (reframeStory) with v2's own shots
+const storyTwoVariant = (title, frame) => ({ ...STORYBOARDS.storytwo, title: `${STORYBOARDS.storytwo.title} (${title})`,
+  meta: `${STORYBOARDS.storytwo.meta} · ${title} for X: the box low, every shot laid out in the whole frame`, panels: reframeStory(STORYBOARDS.storytwo.panels, frame, true) })
+STORYBOARDS.storytwoportrait = storyTwoVariant('4:5', [1080, 1350])
+STORYBOARDS.storytwosquare = storyTwoVariant('1:1', SQUARE)
+
+// ---------------------------------------------------------------- the day, v2
+// Clawd in the frame from the first frame and named ("your Claude Code agent"); the morning told by the voice alone, a
+// word a state (read, think, code, test, fail… repeat), the tags the only words on screen; a page a chapter typed
+// fast, the chapter's first tag after it, no neighbour's tag; the coffee break as the plugin draws it (a long build:
+// the kitchen means something will start the next turn by itself), two tags; "the dreaded meeting", a line a beat;
+// the hand up held while the wait counts up, then the whole office round it; "one answer later… tests green" on the
+// pass; the commit home; out at dusk into the end: the building at dusk over the console (no full-width sign, no macOS
+// terminal), "Now meet yours. The Office: free in Claude Code." Cuts snapped to the score's beats.
+const DAY2_STREET = { zoom: 6.5 }
+DAY2_STREET.y = over(DOOR_ROW, DAY2_STREET.zoom, 965)
+// Clawd's figure in dayIn2 (promo/scenes.mjs): from the door's 90 art px left at 0 s, at the door at 2 s (45 px a second)
+const IN2 = { from: Math.floor(STREET.w / 2) - 12 - 90 + 8, to: Math.floor(STREET.w / 2) - 12 + 8 }
+const DAY2_SPEED = 2.2
+const DAY2_SHOTS = [
+  { dur: 2.8, move: 'walks in', sky: 'site:day', rate: 0.01,
+    layers: [full('streetQuiet', STREET.x, DAY2_STREET.y, DAY2_STREET.zoom, { time: DAY_STREET.morning, doors: [1.5, 1.9, 2.3, 2.7] }),
+      full('dayIn2', STREET.x, DAY2_STREET.y, DAY2_STREET.zoom, { time: 0, own: 1 })],
+    keys: [{ t: 0, x: IN2.from + 10, y: DAY2_STREET.y, zoom: DAY2_STREET.zoom, ease: 'inOut' }, { t: 2.0, x: IN2.to, y: DAY2_STREET.y, zoom: DAY2_STREET.zoom },
+      { t: 'end', x: IN2.to, y: DAY2_STREET.y, zoom: DAY2_STREET.zoom }],
+    narr: ['t1', 'Meet *Clawd*, your\nClaude Code agent.', 'hook'],
+    sounds: [sfx('street', 0, { gain: -10, fadeOut: 0.4 }), sfx('door', 1.5, { gain: -6 })],
+    shot: 'Thursday 08:55, the morning street: Clawd already mid-stride in the middle of the frame, "[CLOCKING IN...]" over its head, the camera walking with it to the door; the doors swing open and it goes in. Its name and what it is are in the box from the first frame.',
+    sound: 'The score\'s soft opening, the street, the door\'s bell. Narrator: "Meet Clawd, your Claude Code agent."' },
+  { move: 'read · think · grep', ...statesShot('morning', DESK_CAM, { prefix: 'dv', focus: HERO_ROOM, drift: 0, to: [DESK_CAM[0] + 4, over(HERO_DESK[1] - 2, 9), 9] }),
+    narr: [null, null, 'words'], speed: 1.9,
+    sounds: [vo2('t2r', 0.1), vo2('t2t', 1.55), sfx('office', 0, { dur: 40, gain: -10, fadeOut: 0.5 }), sfx('sparkle', 2.4, { gain: -14 }), sfx('typing', 3.0, { gain: -6, dur: 1.4 })],
+    shot: 'Up on 5F at its desk: Clawd reads the ticket ("[READING TICKET-42]"), thinks, a bulb ("[THINKING...]"), greps the repo ("[GREP \'ANCHOR\'...]"). No box: the voice says a word a state.',
+    sound: 'The groove comes in. Narrator: "Read." "Think."' },
+  { move: 'code · test · fail · think', ...statesShot('fix', DESK_CAM, { prefix: 'dv', focus: HERO_ROOM, zoom: 8 }),
+    sounds: [vo2('t2c', 0.1), vo2('t2s', 1.55), vo2('t2f', 2.75), vo2('t2p', 4.25), sfx('typing', 0.1, { gain: -2, dur: 1.4 }), sfx('thud', 2.62, { gain: -8 }), sfx('sparkle', 4.65, { gain: -14 })],
+    shot: 'It codes ("[EDIT CAPE-RIG.JS]"), runs the tests ("[NPM TEST...]"): 2 fail, a red "!" ("[2 FAILED!]"); it thinks ("[HMM...]") and the bulb lights.',
+    sound: 'Keys, a thud on the fail, a ping. Narrator: "Code." "Test." "Fail…" "Repeat."' },
+  { move: 'build · break', ...statesShot('up', DESK_CAM, { prefix: 'dv', focus: HERO_ROOM, drift: 10 }),
+    narr: ['t3', 'Long build?\n*Coffee break*.', 'page', 0.25], speed: 2.5,
+    sounds: [sfx('typing', 0.1, { gain: -8, dur: 0.6 })],
+    shot: 'Its build running ("[BUILD RUNNING...]" once the page is typed), it sits back ("[BREAK TIME!]"), gets up and walks off to the right ("[COFFEE...]"), its chair empty.', sound: 'Narrator: "Long build? Coffee break."' },
+  { move: 'coffee', ...statesShot('coffee', [KITCHEN.at[0], over(KITCHEN.at[1], KITCHEN.zoom)], { prefix: 'dv', zoom: KITCHEN.zoom, focus: KITCHEN.box }),
+    sounds: [sfx('pop', 0.9, { gain: -18 }), sfx('pop', 2.2, { gain: -18 })],
+    shot: 'The kitchen: Clawd walks in to the water cooler and makes its coffee ("[MAKING COFFEE...]", steam); Dex walks in from the counter\'s side ("[COFFEE?]"); a heart.', sound: 'Mugs under the groove.' },
+  { move: 'plan · delegate · wait', ...statesShot('team', [HERO_DESK[0] - 8, over(HERO_DESK[1] + 8, 10)], { prefix: 'dv', zoom: 10, focus: HERO_ROOM }),
+    narr: ['t4', 'Big job?\nIt hires *interns*.', 'page'], speed: DAY2_SPEED,
+    sounds: [sfx('sparkle', 1.7, { gain: -10 }), sfx('sparkle', 4.55, { gain: -12 })],
+    shot: 'Back at its desk: it plans ("[PLANNING...]"), and three mini Clawds, its interns (sub-agents), pop onto the bench ("[SPAWNING 3 AGENTS]"); it waits while they search; they report back ("[3 REPORTS IN]").', sound: 'Narrator: "Big job? It hires interns."' },
+  { move: 'along the table', ...(() => {
+    const y = over(MEET.row, MEET.zoom), s = statesShot('meeting', [MEET.from, y], { prefix: 'dv', zoom: MEET.zoom, drift: 0, focus: MEET.box, to: [MEET.to, y, MEET.zoom] })
+    s.keys = [{ t: 0, x: MEET.from, y, zoom: MEET.zoom, ease: 'linear' }, { t: 1.9, x: MEET.from, y, zoom: MEET.zoom, ease: 'inOut' }, { t: 'end', x: MEET.to, y, zoom: MEET.zoom }]
+    return s
+  })(),
+    narr: ['t5', 'Then... the dreaded\n*meeting*.', 'page'], speed: 2.2,
+    sounds: [2.333, 3.5, 4.667, 5.833].map((at) => sfx('pop', at, { gain: -18 })),
+    shot: 'The meeting room, the whole cast round the table: the camera holds on the whiteboard while the page is typed, then pans along as four say their piece on the beats, one at a time: Dex "[I\'LL RUN IT]", Gem "[READ IT ALL]", Mooni "[EDGE CASE?]", Caret "[TAB TAB TAB]", Rok "[HA HA!]".',
+    sound: 'A pop each. Narrator: "Then… the dreaded meeting."' },
+  { move: 'hand up · the wait', ...statesShot('ask', DESK_CAM, { prefix: 'dv', focus: HERO_ROOM, drift: 0, to: [HERO_DESK[0] - 6, over(HERO_DESK[1] - 4, 11), 11] }),
+    narr: ['t6', 'Stuck?\nIt asks *you*.', 'page'], speed: 2.0,
+    sounds: [sfx('pop', 1.1, { gain: -14 }), ...[2.3, 3.1, 3.9].map((at) => sfx('clock', at, { gain: -12, dur: 0.3 }))],
+    shot: 'Its hand goes up under the big "?" ("[WAITING ON YOU...]"), a bead of sweat; the push in goes on while the wait counts up: "[WAITING 15 MIN]", "30 MIN", "45 MIN!".',
+    sound: 'The "hm?" blip, a tick a count. Narrator: "Stuck? It asks you."' },
+  // (held 2 s; its hand's row high in the frame, so the roof and its sign, wordless here, stay above it, the busy floors under it)
+  { dur: 4.2, move: 'the one hand up', sky: 'site:day',
+    layers: [full('dv_ask_0_ask', 135, over(HERO_DESK[1], 4, WIDE_ROW), 4, { time: 2, focus: HERO_ROOM, dim: 0.5 }), full('dv_ask_tags', 135, over(HERO_DESK[1], 4, WIDE_ROW), 4, { time: 4.6, own: 1 })],
+    keys: [{ t: 0, x: 135, y: over(HERO_DESK[1], 4, WIDE_ROW), zoom: 4, ease: 'out' }, { t: 'end', x: 135, y: over(HERO_DESK[1], 4.4, WIDE_ROW), zoom: 4.4 }],
+    sounds: [],
+    shot: 'Cut wide: the whole office at work, every desk typing, and in the lit room the one hand up, "[WAITING 45 MIN!]".', sound: '' },
+  { move: 'code · test · pass', ...statesShot('ship', DESK_CAM, { prefix: 'dv', focus: HERO_ROOM }),
+    narr: ['t7a', 'One answer later...', 'page'], speed: 2.0,
+    sounds: [vo2('t7b', 2.45), sfx('typing', 0.9, { gain: -4, dur: 0.9 }), sfx('sparkle', 2.55, { gain: -8 })],
+    shot: 'Answered, it edits ("[EDIT CAPE-RIG.JS]"), runs the tests ("[NPM TEST...]") and sits back, a ✓ on its screen ("[24 PASSED!]"), a sparkle.',
+    sound: 'Keys, a sparkle. Narrator: "One answer later…" and on the pass "…tests green."' },
+  { dur: 2, move: 'ride the train', sky: SITE, layers: [full(v2States('dv', 'ship').at(-1).scene, RIDE.x, over(RIDE.y, 10, TRAIN_ROW), 10, { time: RIDE.time })],
+    keys: [{ t: 0, x: RIDE.x, y: over(RIDE.y, 10, TRAIN_ROW), zoom: 10, ease: 'linear' }, { t: 'end', x: RIDE.x + RIDE.speed * 2, y: over(RIDE.y, 10, TRAIN_ROW), zoom: 10 }],
+    narr: ['t7c', 'The commit\nrides *home*.', 'page', 0.15], speed: 1.2,
+    sounds: [sfx('train', 0.1, { gain: -12 })],
+    shot: 'Under the basement, the camera rides with the commits train, Clawd\'s parcel on it.', sound: 'Train rumble. Narrator: "The commit rides home."' },
+  { dur: 3.4, move: 'walks out · pull back', sky: 'site:dusk', rate: 0.018,
+    layers: [full('streetQuiet', STREET.x, DAY_STREET.y, DAY_STREET.zoom, { time: DAY_STREET.dusk, doors: [0.2, 0.6, 1.2, 1.6] }),
+      full('dayOut2', STREET.x, DAY_STREET.y, DAY_STREET.zoom, { time: 0, own: 1 })],
+    keys: [{ t: 0, x: STREET.x, y: DAY_STREET.y, zoom: DAY_STREET.zoom, ease: 'inOut' }, { t: 1, x: STREET.x + 12, y: DAY_STREET.y, zoom: DAY_STREET.zoom, ease: 'inOut' },
+      { t: 'end', x: STREET.x + 10, y: WIDE.y, zoom: WIDE.zoom }],
+    narr: ['t8', 'Same time *tomorrow*.', 'page'], speed: 2.0, noClock: true,
+    sounds: [sfx('door', 0.2, { gain: -6 }), sfx('street', 0, { gain: -10, fadeOut: 0.4 })],
+    shot: 'Dusk on the street, no clock over it: the doors open and Clawd walks out ("[LOGGING OFF...]") and off to the right; the camera pulls back to the whole building as the rooms go dark and "closed" comes up on the door.',
+    sound: 'The door, the evening street. Narrator: "Same time tomorrow."' },
+]
+STORYBOARDS.daytwo = {
+  title: 'A day in the life of Clawd (v2)',
+  meta: 'Day v2 · ~29 s · Reels 9:16 · after the review panel: Clawd and what it is from the first frame, the morning in single words, one changing text at a time, the coffee break as a long build, "the dreaded meeting" a line a beat, the hand up held while the wait counts up then the whole office round it, "one answer later… tests green", out at dusk, then the whole Thursday replayed as the Timelapse over the end console, "Now meet yours. The Office: free in Claude Code." · cuts on the score\'s beats',
+  blips: false,
+  panels: (() => {
+    const chapters = []
+    for (const shot of DAY2_SHOTS) {
+      if (shot.narr) chapters.push({ line: shot.narr, shots: [], speed: shot.speed })
+      chapters.at(-1).shots.push(shot)
+    }
+    // each chapter at its pace (DAY2_SPEED, or its own), slower when its line needs more room (its lead + line + TAIL)
+    const needs = chapters.map((c) => (c.line[0] && c.line[2] !== 'words' ? (c.line[3] ?? LEAD) + V2_VOICE[c.line[0]] + TAIL : 0))
+    const speeds = chapters.map((c, i) => {
+      const board = c.shots.reduce((a, q) => a + q.dur, 0)
+      return board / Math.max(needs[i], board / (c.speed ?? DAY2_SPEED))
+    })
+    const shots = chapters.flatMap((c, i) => c.shots.map((s, k) => ({ ...s, chapter: i, first: !k, speed: speeds[i] })))
+    // the cuts on the score's beats: from the first office shot (the groove's hit), every cut moved to the nearest half
+    // second (a beat at 120 bpm), each shot's pace changed to fit; a chapter's last cut never before its line is done
+    // (on the first beat after it)
+    const real = shots.map((s) => s.dur / s.speed)
+    const grid = (v, up = false) => real[0] + (up ? Math.ceil((v - real[0]) / 0.5 - 1e-9) : Math.round((v - real[0]) / 0.5)) * 0.5
+    const ends = []
+    let t = 0
+    shots.forEach((s, i) => {
+      t += real[i]
+      let e = i === 0 ? t : grid(t)
+      if (i && e - ends[i - 1] < 0.4) e = ends[i - 1] + 0.5
+      if (i && (i === shots.length - 1 || shots[i + 1].chapter !== s.chapter)) {
+        const start = ends[shots.findIndex((q) => q.chapter === s.chapter) - 1] ?? 0
+        if (e - start < needs[s.chapter]) e = grid(start + needs[s.chapter], true)
+      }
+      ends.push(e)
+    })
+    const panels = shots.map(({ dur, narr, speed, chapter, first, noClock, ...p }, i) => {
+      const video = ends[i] - (i ? ends[i - 1] : 0)
+      const fast = speedUp({ frame: REEL, sky: 'site:day', ...p, dur, captions: [] }, dur / video)
+      // (a chapter's line `lead` s into it: LEAD, or later where the line before it runs on)
+      const c = chapters[chapter], [line, text, kind, lead = LEAD] = c.line
+      fast.dur = Math.round(video * 1000) / 1000
+      // (a chapter's page types from its cut, its voice `lead` after: no empty box between chapters)
+      fast.captions = kind === 'words' || !line ? [] : !first ? [held(text)] : kind === 'hook' ? [hook(text)] : [page(text, line, 0.02, { fx: 'rise:0:0.2' })]
+      if (first && line && kind !== 'words') fast.sounds = [vo2(line, lead), ...fast.sounds]
+      fast.noClock = noClock
+      return fast
+    })
+    // the end: the whole of Thursday replayed as the plugin's Timelapse, 07:00 to 21:00 in the end's 4.2 s (the sky
+    // turning, the six arriving, the floors filling and emptying, the night), the console under it
+    panels.push(endShot(4.2, 2.6, 0.167, [vo2('t9', 0.3)], { at: 0.3, fx: { in: 'mosaic', dur: MOSAIC },
+      shot: 'The whole of Thursday again, as the plugin\'s Timelapse: from 07:00 to 21:00 in four seconds, the sky turning from dawn to night, the six arriving, the floors filling and emptying, the rooms going dark; the pixel console assembles under it and types a big /theoffice, then free, local, the site\'s address and by Makio64.',
+      sound: 'The groove, the office hum. Narrator: "Now meet yours. The Office: free in Claude Code."' }))
+    t = 0
+    for (const p of panels) { p.start = t; t += p.dur }
+    // the clock, at one pace, from 08:55 to 19:00 as Clawd walks out; gone from the walk out on (its sign has the hour)
+    const out = panels.find((p) => p.noClock), rate = (DAY_CLOCK.to - DAY_CLOCK.from) / out.start
+    for (const p of panels.filter((q) => q.start < out.start)) p.captions.unshift({ clock: true, x: DAY_CLOCK.x, y: DAY_CLOCK.y, day: DAY_CLOCK.day, from: Math.round((DAY_CLOCK.from + p.start * rate) * 1000) / 1000, rate: Math.round(rate * 1000) / 1000 })
+    // the score: its soft opening under the street, then the groove from the first office shot to the end
+    panels[0].sounds = [sfx('music', 0, { dur: panels[0].dur, gain: 0, fadeOut: 0.4, bus: 'music' }), ...panels[0].sounds]
+    loopMusic(panels, panels[1].start, t - panels[1].start)
+    return timeline(panels.map(({ start, noClock, ...p }) => p))
+  })(),
+}
+
+// ---------------------------------------------------------------- new: waiting on you
+// Three of the four reviewers pitched it: the agent that has been waiting on you since lunch. Clawd's hand up under the
+// big "?" close, the clock racing from lunch (by day: the frame's sky is the day's); the camera pulls back in
+// whole-pixel steps on the beats to the whole office, every other desk at work, the wait's length over the hand; its
+// room lit ("one look, and you'd have known"); then answered, on the groove: on it, the tests, green; the end. 15.6 s.
+const WT_DESK = [V2.wt.hand[0].hero.x + 22, V2.wt.hand[0].hero.y + 18]
+const WT_CLOSE = [WT_DESK[0] - 6, over(WT_DESK[1] - 4, 11)]
+const WT_WIDE = { x: 135, zoom: 4 }
+WT_WIDE.y = over(WT_DESK[1], WT_WIDE.zoom, WIDE_ROW)
+const wtHand = (time) => [full('wt_hand_0_ask', WT_CLOSE[0], WT_CLOSE[1], 11, { time: 2 + time }), full('wt_hand_tags', WT_CLOSE[0], WT_CLOSE[1], 11, { time, own: 1 })]
+STORYBOARDS.waiting = {
+  title: 'It\'s been waiting since lunch',
+  meta: 'New trailer · 15.6 s · Reels 9:16 · the agent waiting on you, close: the clock racing from lunch, a pull-back in whole-pixel steps to the whole office at work round the one raised hand, its room lit, then answered on the groove · the narrator, the end console',
+  blips: false,
+  panels: (() => {
+    const panels = [
+      { dur: 4.0, move: 'the raised hand', frame: REEL, sky: 'site:day', layers: wtHand(0),
+        keys: [{ t: 0, x: WT_CLOSE[0], y: WT_CLOSE[1], zoom: 10.5, ease: 'linear' }, { t: 'end', x: WT_CLOSE[0], y: WT_CLOSE[1], zoom: 11 }],
+        captions: [{ clock: true, x: DAY_CLOCK.x, y: DAY_CLOCK.y, day: 'THU', from: 12 * 60 + 30, rate: 25 },
+          hook('Your agent\'s been\nwaiting on you...', { hide: 2.55 }), page('...since *lunch*.', 'w2', 2.55, { show: 2.55 })],
+        sounds: [vo2('w1', 0.1), vo2('w2', 2.55), sfx('office', 0, { dur: 9, gain: -10, fadeIn: 0.1, fadeOut: 0.4 }), sfx('clock', 0, { dur: 3.8, gain: -9, fadeOut: 0.3 }), sfx('pop', 0.05, { gain: -12 })],
+        shot: 'Close on Clawd at its desk, hand up under the big "?", a bead of sweat; the small clock top left racing from 12:30 to 14:10.',
+        sound: 'The office hum, a clock ticking fast, the "hm?" blip. Narrator: "Your agent\'s been waiting on you… since lunch."' },
+      { dur: 3.2, move: 'pull back · steps', frame: REEL, sky: 'site:day', layers: wtHand(4.0),
+        keys: [{ t: 0, x: WT_CLOSE[0], y: WT_CLOSE[1], zoom: 11, ease: 'hold' }, { t: 0.5, x: WT_DESK[0] - 20, y: over(WT_DESK[1] + 10, 7), zoom: 7, ease: 'hold' },
+          { t: 1.0, x: WT_DESK[0] - 50, y: over(WT_DESK[1] + 30, 5), zoom: 5, ease: 'hold' }, { t: 1.5, x: WT_WIDE.x, y: WT_WIDE.y, zoom: WT_WIDE.zoom, ease: 'linear' },
+          { t: 'end', x: WT_WIDE.x, y: WT_WIDE.y + 6, zoom: WT_WIDE.zoom }],
+        captions: [{ clock: true, x: DAY_CLOCK.x, y: DAY_CLOCK.y, day: 'THU', from: 14 * 60 + 10, rate: 0 }, hook('...since *lunch*.', { hide: 0.3 }), page('You thought it\nwas *working*.', 'w3', 0.3, { show: 0.3 })],
+        sounds: [vo2('w3', 0.3), ...[0.5, 1.0, 1.5].map((at) => sfx('pop', at, { gain: -12 }))],
+        shot: 'The camera pulls back in three whole-pixel steps on the beats (11×, 7×, 5×, 4×): the whole office by day, every other desk at work, typing, testing, browsing, and in the middle of it the one raised hand, "[WAITING 1H 40M!]" over it now.',
+        sound: 'A pop a step. Narrator: "You thought it was working."' },
+      { dur: 2.4, move: 'its room lit', frame: REEL, sky: 'site:day',
+        layers: [full('wt_hand_0_ask', WT_WIDE.x, WT_WIDE.y + 6, WT_WIDE.zoom, { time: 9.2, focus: HERO_ROOM, dim: 0.55 }), full('wt_hand_tags', WT_WIDE.x, WT_WIDE.y + 6, WT_WIDE.zoom, { time: 7.2, own: 1 })],
+        keys: [{ t: 0, x: WT_WIDE.x, y: WT_WIDE.y + 6, zoom: WT_WIDE.zoom, ease: 'inOut' }, { t: 'end', x: WT_DESK[0] - 40, y: over(WT_DESK[1], 5, WIDE_ROW + 20), zoom: 5 }],
+        captions: [{ clock: true, x: DAY_CLOCK.x, y: DAY_CLOCK.y, day: 'THU', from: 14 * 60 + 10, rate: 0 }, hook('You thought it\nwas *working*.', { hide: 0.1 }), page('One look, and\nyou\'d have *known*.', 'w4', 0.1, { show: 0.1 })],
+        sounds: [vo2('w4', 0.1)],
+        shot: 'Its room lights up, the rest of the office dimmed round it; the camera eases in on the raised hand.', sound: 'Narrator: "One look, and you\'d have known."' },
+      { move: 'answered', ...statesShot('answer', [WT_DESK[0] - 20, over(WT_DESK[1], 9)], { prefix: 'wt', zoom: 9, focus: HERO_ROOM, drift: 6 }),
+        frame: REEL, sky: 'site:day',
+        captions: [{ clock: true, x: DAY_CLOCK.x, y: DAY_CLOCK.y, day: 'THU', from: 14 * 60 + 12, rate: 2 }],
+        sounds: [sfx('music', 0, { from: GROOVE, dur: 6.4, gain: -4, fadeOut: 1.2, bus: 'music' }), sfx('typing', 0.05, { gain: -4, dur: 0.9 }), sfx('pop', 0.05, { gain: -14 }), sfx('sparkle', 1.85, { gain: -8 })],
+        shot: 'Answered: the hand goes down, "[ON IT!]", it types; "[NPM TEST...]"; it sits back, a ✓ on its screen, "[24 PASSED!]", a sparkle. No box: the tags say it.',
+        sound: 'The groove kicks in on the cut, keys, a sparkle.' },
+      endShot(3.2, 2.80, 0.03, [vo2('w5', 0.3)], { sound: 'The groove, the office hum. Narrator: "The Office. Free in Claude Code."' }),
+    ]
+    return timeline(panels)
+  })(),
+}
+
+// ---------------------------------------------------------------- new: employee of the month
+// Two reviewers pitched it, a third a roster: six AIs, one office, who worked the most? The whole cast round the
+// meeting table; then the nominees from the fewest hours up, each at its desk at work at one scale (11×), a card with
+// its rank, its name and its tool and its hours on the beat, its line as its tag on the next, the narrator saying only
+// the tool's name (hear "Codex", see Dex); then the month's crew and its gold frame, the countdown's last card on it: Claude; the end. ~19 s.
+const NOMINEES = [['rok', '#6', 'Rok', 'Grok', 62, '#e8e8e8', 'e2'], ['mooni', '#5', 'Mooni', 'Kimi', 103, '#6cb6ff', 'e3'], ['caret', '#4', 'Caret', 'Cursor', 145, '#8fd3dc', 'e4'],
+  ['gem', '#3', 'Gem', 'Gemini', 269, '#b392f0', 'e5'], ['dex', '#2', 'Dex', 'Codex', 456, '#7aa2f7', 'e6']]
+const NOM = { zoom: 11, dur: 1.5 }
+// the crew column's gold frame (the employee of the month) and the top of its list, in monthNow's art px
+const EOTM = { x: CREW.box[0] + CREW.box[2] / 2, portrait: CREW.box[1] + 22, list: CREW.box[1] + 92, rok: CREW.box[1] + 174,
+  // the #1 card over the gold frame's plate (where the plugin names the busiest project): 449 px wide (Press Start 2P,
+  // 15 letters at 27 px + padding), centred on the portrait, under 'THE MONTH', over 'THE CREW'
+  card: { x: 314, y: 1032 } }
+STORYBOARDS.employee = {
+  title: 'Employee of the month',
+  meta: 'New trailer · 19.4 s · Reels 9:16 · six AIs, one office, who worked the most? The cast round the meeting table, then the nominees from the fewest hours up at their desks, a card and a line each on the beats, the narrator saying the tool\'s name; the month\'s crew and its gold frame: Claude · the end console',
+  blips: false,
+  panels: (() => {
+    const y = over(MEET.row, MEET.zoom), hookDur = r2(0.1 + V2_VOICE.e1 + 0.15)
+    const panels = [
+      { dur: hookDur, move: 'along the table', frame: REEL, sky: SITE,
+        layers: [full('day_meeting_0_meet', MEET.from, y, MEET.zoom, { time: 2, focus: MEET.box, dim: 0.5 })],
+        keys: [{ t: 0, x: MEET.from, y, zoom: MEET.zoom, ease: 'inOut' }, { t: 'end', x: MEET.to, y, zoom: MEET.zoom }],
+        captions: [hook('Six AIs. One office.\nWho worked the *most*?')],
+        sounds: [vo2('e1', 0.1), sfx('music', 0, { dur: hookDur, gain: 0, fadeOut: 0.3, bus: 'music' }), sfx('pop', 0.05, { gain: -12 })],
+        shot: 'The whole cast round the meeting table, Clawd, Dex, Gem, Mooni, Caret and Rok, the camera panning along it.',
+        sound: 'The score\'s soft opening. Narrator: "Six AIs. One office. Who worked the most?"' },
+      ...NOMINEES.map(([who, rank, name, tool, hours, color, line], i) => {
+        const p = V2.ro[who][0][who], cx = p.x + 26, cy = over(p.y + 12, NOM.zoom)
+        return { dur: NOM.dur, move: `${rank} ${name}`, frame: REEL, sky: SITE,
+          layers: [full(`ro_${who}_0_code`, cx, cy, NOM.zoom, { time: 2 + i }), full(`ro_${who}_tags`, cx, cy, NOM.zoom, { time: 0, own: 1 })],
+          keys: [{ t: 0, x: cx - 2, y: cy, zoom: NOM.zoom, ease: 'linear' }, { t: 'end', x: cx + 2, y: cy, zoom: NOM.zoom }],
+          captions: [{ card: true, big: true, title: `${rank}  ${name}`, text: `${tool} · ${hours} h`, color, x: 60, y: 300, at: 0.05 }],
+          sounds: [vo2(line, 0.15), sfx('pop', 0.05, { gain: -12 }), sfx('pop', 0.6, { gain: -18 }), ...(i === 0 ? [sfx('music', 0, { from: GROOVE, dur: 15, gain: -4, fadeOut: 1.2, bus: 'music' })] : [])],
+          shot: `${name} (${tool}) at its desk at work; a card pops on the beat, "${rank} ${name} · ${tool} · ${hours} h", then its line as its tag.`,
+          sound: `${i === 0 ? 'The groove kicks in. ' : ''}A pop, a pop. Narrator: "${tool}."` }
+      }),
+      { dur: 3.5, move: 'the gold frame', frame: REEL, sky: SITE,
+        layers: [full('monthEotm', EOTM.x, over(EOTM.portrait, 7), 7, { focus: CREW.box, dim: 0.6 })],
+        keys: [{ t: 0, x: EOTM.x, y: over(EOTM.rok, 7), zoom: 7, ease: 'inOut' }, { t: 2.2, x: EOTM.x, y: over(EOTM.portrait + 10, 7), zoom: 7, ease: 'hold' },
+          { t: 'end', x: EOTM.x, y: over(EOTM.portrait + 10, 7), zoom: 7 }],
+        captions: [{ card: true, big: true, title: '#1  Clawd', text: 'Claude · 1037 h', color: '#f2c14e', ...EOTM.card, at: 2.5 }],
+        sounds: [vo2('e7', 0.41), sfx('sparkle', 2.5, { gain: -6 }), sfx('pop', 0.05, { gain: -14 })],
+        shot: 'The month\'s crew beside the wall calendar, close: the camera tilts up the crew list from Rok to the employee of the month\'s gold frame, Clawd in it, and settles; on the name, the bar\'s downbeat, the countdown\'s last card pops where the plate\'s name was (the plugin names the busiest project there): "#1 Clawd · Claude · 1037 h".',
+        sound: 'A sparkle on the name. Narrator: "And employee of the month… Claude."' },
+      endShot(4, 2.80, 0.03, [vo2('e8', 0.2)], { sound: 'The groove, the office hum. Narrator: "Who\'s on your crew? The Office: free in Claude Code."' }),
+    ]
+    return timeline(panels)
+  })(),
+}
+
+// ---------------------------------------------------------------- new: meet your crew
+// The creator's own angle (2026-11-09): the product is who's doing what, where it all goes and the game in it, not
+// which agent is waiting. The whole office at work by day; four close-ups on the beats, each AI named on a card, its
+// tag what the plugin says it is doing (Claude coding, Codex building, Gemini reading everything, Cursor with its
+// interns); the coffee break; where it all goes: the week's tower, a floor a project (the busiest crowned), then the
+// crew's hours; the game: the longest shift's trophy, the employee of the month; the end. "Where it all goes", never
+// tokens: the plugin shows agent-time. The score's groove from the first close-up, back to 14.0 on the bar at 13.0 so
+// its last chord ends with the video (27.45 s).
+const CREW_CAST = [['hero', 'Clawd · Claude', '#d77757', 'c2', 'Clawd (Claude) at its desk, the code typing itself on its screen; "[EDIT CAPE-RIG.JS]".'],
+  ['dex', 'Dex · Codex', '#7aa2f7', 'c3', 'Dex (Codex) in its terminal; "[NPM RUN BUILD...]".'],
+  ['gem', 'Gem · Gemini', '#b392f0', 'c4', 'Gem (Gemini) reading, page after page on its screen; "[READ SWATCHES.MD]".'],
+  ['caret', 'Caret · Cursor', '#8fd3dc', 'c5', 'Caret (Cursor) coding, its three interns hopping on the bench in front of it; "[+3 INTERNS]".']]
+const CREW_WIDE = { x: 135, zoom: 4 }
+CREW_WIDE.y = over(V2.ac.hero[0].hero.y, CREW_WIDE.zoom, WIDE_ROW)
+const beatUp = (v) => Math.ceil(v * 2 - 1e-9) / 2
+// the trophy on the longest shift's monitor (Caret's, in the plugin's own pick), in its desk's art px
+const TROPHY = { x: V2.ac.caret[0].caret.x + 12.5, y: V2.ac.caret[0].caret.y + 6 }
+STORYBOARDS.crew = {
+  title: 'Meet your crew',
+  meta: 'New trailer · 27.5 s · Reels 9:16 · the creator\'s angle: who\'s doing what (each AI at its desk, its tag what it is doing), the coffee break, where it all goes (the week\'s floors, the crew\'s hours), the game in it (the longest shift\'s trophy, the employee of the month) · the narrator, the end console',
+  blips: false,
+  panels: (() => {
+    const panels = [
+      { dur: 3, move: 'the whole office', frame: REEL, sky: 'site:day',
+        layers: [full('ac_hero_0_code', CREW_WIDE.x, CREW_WIDE.y, CREW_WIDE.zoom, { time: 1 })],
+        keys: [{ t: 0, x: CREW_WIDE.x, y: CREW_WIDE.y, zoom: CREW_WIDE.zoom, ease: 'linear' }, { t: 'end', x: CREW_WIDE.x, y: CREW_WIDE.y + 6, zoom: 4.3 }],
+        captions: [hook('Your AI agents have\nan *office* now.')],
+        sounds: [vo2('c1', 0.05), sfx('music', 0, { dur: 3, gain: 0, fadeOut: 0.3, bus: 'music' }), sfx('office', 0, { dur: 30, gain: -10, fadeIn: 0.1, fadeOut: 0.6 }), sfx('pop', 0.05, { gain: -12 })],
+        shot: 'Thursday morning, the whole office at work by day: every desk busy, the screens lit, Caret\'s interns hopping on their bench. The line is in the box from the first frame.',
+        sound: 'The score\'s soft opening, the office hum. Narrator: "Your AI agents have an office now."' },
+      ...CREW_CAST.map(([who, name, color, line, shot], i) => {
+        const p = V2.ac[who][0][who], cx = p.x + 26, cy = over(p.y + 12, 11)
+        return { dur: beatUp(0.15 + V2_VOICE[line] + 0.2), move: name, frame: REEL, sky: 'site:day',
+          layers: [full(`ac_${who}_0_code`, cx, cy, 11, { time: 2 + i }), full(`ac_${who}_tags`, cx, cy, 11, { time: 0, own: 1 })],
+          keys: [{ t: 0, x: cx - 2, y: cy, zoom: 11, ease: 'linear' }, { t: 'end', x: cx + 2, y: cy, zoom: 11 }],
+          captions: [{ card: true, big: true, title: name, color, x: 60, y: 300, at: 0.05 }],
+          sounds: [vo2(line, 0.15), sfx('pop', 0.05, { gain: -12 }), sfx('pop', 0.55, { gain: -18 })],
+          shot: `${shot} Its card pops on the cut, its tag on the next beat.`, sound: `A pop, a pop. Narrator: "${['Claude\'s coding.', 'Codex runs the build.', 'Gemini reads… everything.', 'Cursor hires interns.'][i]}"` }
+      }),
+      { move: 'coffee', ...speedUp({ ...statesShot('coffee', [KITCHEN.at[0], over(KITCHEN.at[1], KITCHEN.zoom)], { prefix: 'dv', zoom: KITCHEN.zoom, focus: KITCHEN.box }), frame: REEL, sky: 'site:day', captions: [],
+        sounds: [vo2('c6', 0.13), sfx('pop', 0.68, { gain: -14 }), sfx('pop', 1.3, { gain: -14 })] }, 2),
+        shot: 'The kitchen: Clawd walks in to the water cooler and makes its coffee ("[MAKING COFFEE...]", steam); Dex walks in from the counter\'s side ("[COFFEE?]"); a heart.',
+        sound: 'Mugs, the groove under them. Narrator: "And yes… coffee breaks."' },
+      { dur: 2.5, move: 'up the week', frame: REEL, sky: SITE,
+        layers: [full('weekNow', WEEK.x, over(WEEK.foot, WEEK.zoom, BOX_TOP), WEEK.zoom)],
+        keys: [{ t: 0, x: WEEK.x, y: over(WEEK.foot, WEEK.zoom, BOX_TOP), zoom: WEEK.zoom, ease: 'out' }, { t: 1.9, x: WEEK.x, y: over(WEEK.top, WEEK.zoom, SAFE.top), zoom: WEEK.zoom },
+          { t: 'end', x: WEEK.x, y: over(WEEK.top, WEEK.zoom, SAFE.top), zoom: WEEK.zoom }],
+        captions: [page('See where it\nall *goes*...', 'c7', 0.1)],
+        sounds: [vo2('c7', 0.1), sfx('sparkle', 1.9, { gain: -10 })],
+        shot: 'The week\'s tower, a floor a project, as big as its share of the week: from its door up to the busiest floor, crowned, and the sign with the week\'s agent-time.',
+        sound: 'A sparkle on the crown. Narrator: "See where it all goes… project by project…"' },
+      { dur: 2, move: 'the crew\'s hours', frame: REEL, sky: SITE,
+        layers: [full('monthEotm', CREW.x, over(CREW.row, CREW.zoom), CREW.zoom, { focus: CREW.box, dim: CREW.dim })],
+        keys: [{ t: 0, x: CREW.x, y: over(CREW.row, CREW.zoom) - 50, zoom: CREW.zoom, ease: 'out' }, { t: 0.7, x: CREW.x, y: over(CREW.row, CREW.zoom), zoom: CREW.zoom },
+          { t: 'end', x: CREW.box[0] + CREW.box[2] / 2, y: over(CREW.row + 20, 5.5), zoom: 5.5 }],
+        captions: [page('Project by project,\n*AI by AI*.', 'c7', 0.05)],
+        sounds: [],
+        shot: 'The month\'s building, dimmed but its crew beside the wall calendar; the camera comes down and pushes in on the crew\'s hours: Clawd 1037 h · 50%, Dex 456 h, Gem 269 h, Caret 145 h, Mooni 103 h, Rok 62 h.',
+        sound: 'Narrator: "…AI by AI."' },
+      { dur: 2.5, move: 'the trophy', frame: REEL, sky: 'site:day',
+        layers: [full('ac_caret_0_code', V2.ac.caret[0].caret.x + 26, over(V2.ac.caret[0].caret.y + 12, 11), 11, { time: 5 })],
+        keys: [{ t: 0, x: V2.ac.caret[0].caret.x + 26, y: over(V2.ac.caret[0].caret.y + 12, 11), zoom: 11, ease: 'inOut' },
+          { t: 1.4, x: TROPHY.x, y: over(TROPHY.y, 16, 700), zoom: 16, ease: 'hold' }, { t: 'end', x: TROPHY.x, y: over(TROPHY.y, 16, 700), zoom: 16 }],
+        captions: [page('The longest shift\nwins a *trophy*.', 'c8', 0.1)],
+        sounds: [vo2('c8', 0.1), sfx('sparkle', 1.45, { gain: -6 })],
+        shot: 'Back at Caret\'s desk, the camera pushes in on the gold cup on its monitor: the longest shift on the floor wins it, as the plugin awards it.',
+        sound: 'A sparkle on the cup. Narrator: "The longest shift wins a trophy."' },
+      { dur: 3, move: 'the employee of the month', frame: REEL, sky: SITE,
+        layers: [full('monthEotm', EOTM.x, over(EOTM.portrait + 4, 6), 6, { focus: CREW.box, dim: 0.6 })],
+        keys: [{ t: 0, x: EOTM.x, y: over(EOTM.portrait + 4, 6), zoom: 6, ease: 'inOut' }, { t: 'end', x: EOTM.x, y: over(EOTM.portrait + 8, 7.5), zoom: 7.5 }],
+        captions: [page('And every month... an\n*employee of the month*.', 'c9', 0.1)],
+        sounds: [vo2('c9', 0.1), sfx('sparkle', 1.55, { gain: -6 })],
+        shot: 'The month\'s gold frame on the wall by the calendar, the employee of the month flexing in it, a rosette on the frame, sparkles round it; the camera pushes in.',
+        sound: 'A sparkle on "employee". Narrator: "And every month… an employee of the month."' },
+      endShot(3.95, 2.72, 0.04, [vo2('c10', 0.25)], { sound: 'The groove\'s last chord, the office hum. Narrator: "Meet your crew. The Office: free in Claude Code."' }),
+    ]
+    // the score: the groove from the first close-up (12.0 of the file), back to 14.0 on the bar at 13.0, its last chord
+    // ending with the video
+    let t = 0
+    for (const p of panels) { p.start = t; t += p.dur }
+    const cue = (at, o) => { const p = panels.findLast((q) => q.start <= at + 1e-6); p.sounds = [...(p.sounds ?? []), sfx('music', r2(at - p.start), { gain: -4, bus: 'music', ...o })] }
+    cue(3, { from: GROOVE, dur: 10, fadeOut: 0.03 })
+    cue(13, { from: 14, fadeIn: 0.03 })
+    return timeline(panels.map(({ start, ...p }) => p))
+  })(),
+}
+
 /** The site's terminal (site/index.html #install), `w` site px wide scaled by `zoom`: its title bar and its lines. */
 function siteTerm(l) {
   const t = l.siteTerm
-  const line = (q) => `<div class="s-line${q.kind === 'note' ? ' s-note' : q.kind === 'go' ? ' s-go' : ''}"${q.show != null ? ` data-show="${q.show}"` : ''}>` +
+  const line = (q) => q.kind === 'link'
+    ? `<div class="s-line"${q.show != null ? ` data-show="${q.show}"` : ''}><code class="s-cmd" style="color:#92b0f0;border-bottom:2px solid #92b0f0;line-height:1.15">${esc(q.text)}</code>` +
+      `<code class="s-cmd" style="margin-left:auto;color:#76809a">${esc(q.aside ?? '')}</code></div>`
+    : `<div class="s-line${q.kind === 'note' ? ' s-note' : q.kind === 'go' ? ' s-go' : ''}"${q.show != null ? ` data-show="${q.show}"` : ''}>` +
     `${q.kind === 'note' ? '' : '<span class="s-pr">&gt;</span>'}<code class="s-cmd"${q.type ? ` data-type="${q.type}"` : ''}>${esc(q.text)}</code>` +
     `${q.caret ? `<i class="s-caret" data-blink="${q.caret}"></i>` : ''}</div>`
   return `<div class="s-at"${l.fx ? ` data-fx="${l.fx}"` : ''} style="left:${l.x}px;top:${l.y}px"><div class="s-term"${t.pop ? ` data-pop="${t.pop}"` : ''}${t.dither ? ` data-dither="${t.dither}"` : ''} style="width:${l.w}px;zoom:${l.zoom}">` +
@@ -819,6 +1339,7 @@ function siteTerm(l) {
  * setting, so it goes after each), or "ff" folds into one cell.
  */
 function installBox(l) {
+  if (l.installBox.layout) return endCardHtml(l)
   const pad = 30, LINK = '#92b0f0'
   const face = (q) => `font:${q.kind === 'go' ? "40px 'Press Start 2P'" : '40px VT323'};font-variant-ligatures:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0`
   const line = (q) => {
@@ -835,7 +1356,75 @@ function installBox(l) {
       `${q.caret ? `<i data-blink="${q.caret}" style="display:inline-block;width:25px;height:40px;margin-left:-14px;background:${BOX_INK.key}"></i>` : ''}</div>`
   }
   return `<div${l.fx ? ` data-fx="${l.fx}"` : ''} style="position:absolute;left:${l.x}px;top:${l.y}px;width:${l.w}px;height:${l.h}px">${frameSvg(l.w, l.h)}` +
-    `<div style="position:absolute;left:${pad}px;right:${pad}px;top:${pad - 4}px;-webkit-font-smoothing:none">${l.installBox.lines.map(line).join('')}</div></div>`
+    `<div style="position:absolute;left:${pad}px;right:${pad}px;${l.installBox.center ? 'top:0;bottom:0;display:flex;flex-direction:column;justify-content:center' : `top:${pad - 4}px`};-webkit-font-smoothing:none">${l.installBox.lines.map(line).join('')}</div></div>`
+}
+
+/**
+ * The end card, in the site's own pieces from its foot (site/footer.js, site/dialogue.css): what it is and where to get
+ * it, in the end console's rectangle, from `at` (seconds of the shot).
+ *   guide  the guide's box with its THE OFFICE tab (the story's text box), its three lines typed in as the guide types,
+ *          the ▼ after; under it the site's plaque, MIT · made by Makio64, on the station's navy
+ *   panel  the "Move in." panel: the welcome, what it is, and the install row on its Claude Code ink bar; the plaque
+ *   card   no box: the lines centred on the ground, the address on the plaque, the credit small under it
+ *   boxed  the card in the panel's box, its "Move in." tab on the frame: the creator's pick, the card on its own board so
+ *          it holds over any ground (the square's end ran its credit into the street's rail)
+ */
+const END_TEXT = { welcome: 'Welcome to */theoffice*,', what: 'a *Claude Code* plugin.', site: 'theoffice.makio.io' }
+const PS = "'Press Start 2P',monospace", NOLIGA = "font-variant-ligatures:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0"
+const at$ = (show) => (show != null ? ` data-show="${show}"` : '')
+const lit = (text) => esc(text).replace(/\*([^*]+)\*/g, `<span style="color:${BOX_INK.key}">$1</span>`)
+// the site's --fr-station, in `px`-px pixels: an ink rim with its corners cut, lit top and left, shaded bottom and right
+function plaqueSvg(w, h, px = 5) {
+  const W = w / px, H = h / px, r = (list, fill) => list.map(([x, y, a, b]) => `<rect x="${x}" y="${y}" width="${a}" height="${b}" fill="${fill}"/>`).join('')
+  return `<svg viewBox="0 0 ${W} ${H}" width="${w}" height="${h}" shape-rendering="crispEdges" style="position:absolute;left:0;top:0">` +
+    r([[1, 0, W - 2, 1], [1, H - 1, W - 2, 1], [0, 1, 1, H - 2], [W - 1, 1, 1, H - 2]], '#070a14') + r([[1, 1, W - 2, H - 2]], '#16203e') +
+    r([[1, 1, W - 3, 1], [1, 2, 1, H - 4]], '#2b3a66') + r([[2, H - 2, W - 3, 1], [W - 2, 2, 1, H - 3]], '#0b1022') + '</svg>'
+}
+// a plaque `w` × `h` with `html` in it, centred on its row, from `show` (`fx` a pop)
+const plaque = (w, h, html, { show, fx, size = 32 } = {}) => `<div${at$(show)}${fx ? ` data-fx="${fx}"` : ''} style="position:relative;width:${w}px;height:${h}px;margin:0 auto">${plaqueSvg(w, h)}` +
+  `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:${size}px/${size}px VT323,monospace;${NOLIGA};color:#f3ead0;white-space:pre">${html}</div></div>`
+const CREDIT = `MIT · made by <span style="color:#ffcf2e;text-shadow:5px 5px 0 #0d1428">Makio64</span>`
+// a tab on a box's top edge, as the site's guide names its box (.office-dialogue-name) and its panel its title
+const tab = (text, color) => `<div style="position:absolute;left:45px;top:-22px;padding:4px 15px;background:${BOX_INK.edge};color:${color};font:24px/36px ${PS};${NOLIGA};white-space:pre">${esc(text)}</div>`
+function endCardHtml(l) {
+  const { layout, at = 0.2 } = l.installBox, { w, h } = l
+  const wrap = (html) => `<div${l.fx ? ` data-fx="${l.fx}"` : ''} style="position:absolute;left:${l.x}px;top:${l.y}px;width:${w}px;height:${h}px;-webkit-font-smoothing:none">${html}</div>`
+  if (layout === 'guide') {
+    const BH = 250, F = 32, LH = 52
+    const page = { text: `${END_TEXT.welcome}\n${END_TEXT.what}\nInstall *${END_TEXT.site}*`, at: r2(at + 0.1), cps: 46 }
+    const done = r2(doneAt(page))
+    const text = boxLetters(page).map((q) => (q.ch === '\n' ? '<br>' : `<span${q.key ? ` style="color:${BOX_INK.key}"` : ''}>${q.ch === ' ' ? '&nbsp;' : esc(q.ch)}</span>`)).join('')
+    const more = `<svg viewBox="0 0 7 5" width="35" height="25" shape-rendering="crispEdges"><path fill="${BOX_INK.key}" d="M0 0h7v1H0zM1 1h5v1H1zM2 2h3v1H2zM3 3h1v1H3z"/></svg>`
+    return wrap(`<div style="position:absolute;left:0;top:0;width:${w}px;height:${BH}px">${frameSvg(w, BH)}${tab('THE OFFICE', BOX_INK.key)}` +
+      `<div data-reveal="${page.at},${page.cps}" style="position:absolute;left:40px;right:40px;top:40px;font:${F}px/${LH}px ${PS};${NOLIGA};color:${BOX_INK.text};white-space:nowrap">${text}</div>` +
+      `<div data-show="${done}" data-blink="${done},0.6" style="position:absolute;right:30px;bottom:20px;line-height:0">${more}</div></div>` +
+      `<div style="position:absolute;left:0;right:0;top:${BH + 18}px">${plaque(520, 64, CREDIT, { show: r2(done + 0.1) })}</div>`)
+  }
+  if (layout === 'panel') {
+    const BH = 236
+    return wrap(`<div style="position:absolute;left:0;top:0;width:${w}px;height:${BH}px">${frameSvg(w, BH)}${tab('Move in.', BOX_INK.text)}` +
+      `<div style="position:absolute;left:40px;right:40px;top:38px">` +
+      `<div${at$(at)} style="font:32px/52px ${PS};${NOLIGA};color:${BOX_INK.text};white-space:pre">${lit('Welcome to */theoffice*')}</div>` +
+      `<div${at$(r2(at + 0.35))} style="font:40px/46px VT323,monospace;${NOLIGA};color:#aba08d;white-space:pre"># a Claude Code plugin</div>` +
+      `<div${at$(r2(at + 0.7))} style="display:flex;align-items:center;gap:26px;height:68px;margin:8px -15px 0;padding:0 25px;background:${BOX_INK.lit};box-shadow:inset 5px 0 0 #d77757;font:44px/44px VT323,monospace;${NOLIGA};white-space:pre">` +
+      `<span style="color:#d77757">Install</span><span style="color:${BOX_INK.key}">${esc(END_TEXT.site)}</span></div></div></div>` +
+      `<div style="position:absolute;left:0;right:0;top:${BH + 16}px">${plaque(520, 64, CREDIT, { show: r2(at + 1.0) })}</div>`)
+  }
+  if (layout === 'boxed') {
+    return wrap(`<div style="position:absolute;inset:0">${frameSvg(w, h)}${tab('Move in.', BOX_INK.text)}` +
+      `<div style="position:absolute;inset:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px">` +
+      `<div data-fx="pop:${at}:0.35" style="font:40px/56px ${PS};${NOLIGA};color:${BOX_INK.text};white-space:pre">${lit('Welcome to */theoffice*')}</div>` +
+      `<div data-fx="pop:${r2(at + 0.35)}:0.35" style="font:48px/48px VT323,monospace;${NOLIGA};color:#c9b99f;white-space:pre">a Claude Code plugin</div>` +
+      `<div data-fx="pop:${r2(at + 0.7)}:0.4" style="margin-top:4px">${plaque(640, 84, `Install  <span style="color:#ffcf2e;text-shadow:5px 5px 0 #0d1428">${esc(END_TEXT.site)}</span>`, { size: 44 })}</div>` +
+      `<div${at$(r2(at + 1.0))} style="font:32px/34px VT323,monospace;${NOLIGA};color:#8f8576;white-space:pre">${CREDIT}</div></div></div>`)
+  }
+  // card: no box
+  const shade = 'text-shadow:5px 5px 0 #0b0a09'
+  return wrap(`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px">` +
+    `<div data-fx="pop:${at}:0.35" style="font:40px/56px ${PS};${NOLIGA};color:${BOX_INK.text};${shade};white-space:pre">${lit('Welcome to */theoffice*')}</div>` +
+    `<div data-fx="pop:${r2(at + 0.35)}:0.35" style="font:48px/50px VT323,monospace;${NOLIGA};color:#c9b99f;${shade};white-space:pre">a Claude Code plugin</div>` +
+    `<div data-fx="pop:${r2(at + 0.7)}:0.4" style="margin-top:6px">${plaque(640, 84, `Install  <span style="color:#ffcf2e;text-shadow:5px 5px 0 #0d1428">${esc(END_TEXT.site)}</span>`, { size: 44 })}</div>` +
+    `<div${at$(r2(at + 1.0))} style="font:32px/36px VT323,monospace;${NOLIGA};color:#8f8576;${shade};white-space:pre">${CREDIT}</div></div>`)
 }
 
 /** The site's neon sign (site/index.html .sign): its marquee, THE OFFICE in neon, the rail, a title and a lede. */
@@ -938,7 +1527,7 @@ export const captionHtml = (c) => c.clock ? clockHtml(c) : c.card ? cardHtml(c) 
 const END = `<div class="end">
       <div class="kicker">a Claude Code plugin</div>
       <div class="big">a pixel-art office<br>for your <b>coding agents</b></div>
-      <div class="cmd">/plugin install theoffice</div>
+      <div class="cmd">theoffice.makio.io</div>
       <div class="small">Claude · Codex · Gemini · Cursor · Kimi · Grok<br>runs on your machine. nothing leaves it.</div></div>`
 export const FONTS = 'https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Silkscreen:wght@400;700&display=block'
 /** The panel's own styles: captions, the end card, the site's sign and terminal (promo/site.mjs). */

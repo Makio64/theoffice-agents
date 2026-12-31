@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Browser host for Claude Code's terminal, Cursor, Antigravity, Codex and a regular browser. The first stdout line is
 // always the ready URL.
-// `--reuse` keeps one server for the machine: its address is kept in the cache (dashboard-ready.json, private) while it
-// runs, and a second `--reuse` that finds it answering hands back that address on the tab asked for instead of starting
-// another. A server started with it stops itself once no page has been open for IDLE_MINUTES (`--idle N` sets another).
+// Local launchers share one server by default, with each caller getting its own tab selection. An explicit --port
+// (including 0) starts a standalone server unless --reuse is given. Shared servers stop themselves once no page has
+// been open for IDLE_MINUTES (`--idle N` sets another).
 // `--frame` is The Office on a screen of its own (lib/frame-page.mjs): a server of its own that also listens on the
 // network, so a tablet or a picture frame opens the office full screen from an address and a QR code. Its link only
 // looks. Its port and token are kept in ~/.cache/theoffice (frame.json, private), so the address a screen was given stays good
@@ -13,15 +13,18 @@
 // frame stands; `--json` answers in one line a program reads (the pane's Frame key, hooks/register.tsx) instead of words.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { dashboardSelection, dashboardSelectionParams, startDashboard } from '../lib/dashboard.mjs'
-import { FRAME_VIEWS } from '../lib/frame-page.mjs'
-import { qrTerminal } from '../lib/qr.mjs'
-import { defaultCacheDir } from '../lib/cache.mjs'
+import { ACTIONS_VERSION, readyFile, sharedDashboard } from '../lib/shared-dashboard.mjs'
+import { FRAME_VIEWS } from '../lib/frame-views.mjs'
 
+export { readyFile }
+
+// A detached launch from an MCP client should only load the collector in the child.
+const require = createRequire(import.meta.url)
 const IDLE_MINUTES = 30
 const SELECTION_KEYS = ['view', 'range', 'back', 'quiet', 'zoom']
 /** A frame's port, DESK on a phone's keys, and how many after it are tried when another program holds it. */
@@ -74,8 +77,9 @@ export function dashboardArgs(argv) {
       options.port = Number(raw)
     } else throw new Error(USAGE)
   }
+  if (!frame.on && !argv.includes('--port')) options.reuse = true
   if (options.reuse && !argv.includes('--idle')) options.idleMs = IDLE_MINUTES * 60_000
-  if (selection.size) options.selection = dashboardSelection(selection)
+  if (selection.size) options.selection = require('../lib/dashboard.mjs').dashboardSelection(selection)
   if (frame.on) {
     // a frame is the drawing alone, of now, and its server one of its own that stays
     const { view = 'live', ...others } = options.selection ?? {}
@@ -88,24 +92,19 @@ export function dashboardArgs(argv) {
   return options
 }
 
-/** Where a `--reuse` server keeps its address while it runs: the plugin's private cache. */
-export function readyFile(dir = defaultCacheDir()) {
-  return path.join(dir, 'dashboard-ready.json')
-}
-
 /** The running server's address, when the ready file names one that answers; else null. */
 export async function runningDashboard(file = readyFile(), { timeoutMs = 1500 } = {}) {
   let ready
   try {
     const stat = fs.lstatSync(file)
-    if (!stat.isFile() || stat.size > 4096) return null
+    if (!stat.isFile() || stat.size > 4096 || (process.getuid && stat.uid !== process.getuid())) return null
     ready = JSON.parse(fs.readFileSync(file, 'utf8'))
     const url = new URL(ready?.url)
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/' || !/^[\w-]{32}$/.test(url.searchParams.get('token') ?? '')) return null
   } catch { return null }
   try {
-    const answer = await fetch(ready.url, { method: 'HEAD', signal: AbortSignal.timeout(timeoutMs) })
-    return answer.ok ? ready.url : null
+    const answer = await fetch(ready.url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
+    return answer.ok && answer.headers.get('X-Office-Actions') === ACTIONS_VERSION ? ready.url : null
   } catch { return null }
 }
 
@@ -113,20 +112,18 @@ export async function runningDashboard(file = readyFile(), { timeoutMs = 1500 } 
 export function addressFor(url, selection = null) {
   const target = new URL(url)
   for (const key of SELECTION_KEYS) target.searchParams.delete(key)
-  if (selection) for (const [key, value] of dashboardSelectionParams(selection)) target.searchParams.set(key, value)
+  if (selection) for (const [key, value] of require('../lib/dashboard.mjs').dashboardSelectionParams(selection)) target.searchParams.set(key, value)
   return target.href
 }
 
 /** A small private file of the cache, written whole or not at all. */
-function keepPrivate(file, value) {
+export function keepPrivate(file, value) {
   const dir = path.dirname(file)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const temporary = `${file}.${process.pid}.tmp`
-  try { fs.writeFileSync(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600 });fs.renameSync(temporary, file) } finally { try { fs.unlinkSync(temporary) } catch {} }
-}
-
-function keepReady(file, url) {
-  keepPrivate(file, { url, pid: process.pid })
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error('Invalid private cache directory')
+  if (dir === path.join(os.homedir(), '.cache', 'theoffice')) try { fs.chmodSync(dir, 0o700) } catch {}
+  const temporary = `${file}.${randomBytes(8).toString('hex')}.tmp`
+  try { fs.writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });fs.renameSync(temporary, file) } finally { try { fs.unlinkSync(temporary) } catch {} }
 }
 
 function forgetReady(file) {
@@ -143,12 +140,16 @@ function openBrowser(url) {
 
 export async function detachDashboard(port = 0, initialSelection = null, { reuse = false, idleMs = 0, frame = false, newLink = false, local = false, timeoutMs = 10_000 } = {}) {
   const args = [fileURLToPath(import.meta.url), '--port', String(port), '--child']
+  // The long-lived local child can return a large heap after its last
+  // drawing and keeps V8's young generation L2-resident (cuts peak footprint ~70 MiB).
+  if (reuse && !frame) args.unshift('--expose-gc', '--max-semi-space-size=8')
   if (frame) args.push('--frame')
   if (frame && newLink) args.push('--new-link')
   if (frame && local) args.push('--local')
   if (reuse) args.push('--reuse')
   if (reuse || idleMs) args.push('--idle', String(Math.round(idleMs / 60_000)))
   if (initialSelection != null) {
+    const { dashboardSelection, dashboardSelectionParams } = require('../lib/dashboard.mjs')
     const selected = dashboardSelection(dashboardSelectionParams(initialSelection))
     for (const field of ['view', 'range', 'back']) args.push(`--${field}`, String(selected[field]))
     if (selected.quiet) args.push('--quiet')
@@ -173,7 +174,7 @@ export async function detachDashboard(port = 0, initialSelection = null, { reuse
       try {
         const url = new URL(message?.url)
         if (message?.type !== 'ready' || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.pathname !== '/' || !/^[\w-]{32}$/.test(url.searchParams.get('token') ?? '')) throw new Error()
-        dashboardSelection(url.searchParams)
+        if (url.searchParams.size > 1) require('../lib/dashboard.mjs').dashboardSelection(url.searchParams)
         if (frame) {
           if (!Number.isInteger(message.frame?.port) || !/^\/frame\?token=[\w-]{32}$/.test(message.frame?.path ?? '')) throw new Error()
           framed = { port: message.frame.port, path: message.frame.path }
@@ -207,7 +208,7 @@ export function frameReadyFile(dir = frameDir()) {
 export function readFrameLink(file = frameFile()) {
   try {
     const stat = fs.lstatSync(file)
-    if (!stat.isFile() || stat.size > 4096) return null
+    if (!stat.isFile() || stat.size > 4096 || (process.getuid && stat.uid !== process.getuid())) return null
     const { token, port } = JSON.parse(fs.readFileSync(file, 'utf8'))
     return /^[\w-]{32}$/.test(token ?? '') && Number.isInteger(port) && port > 0 && port <= 65535 ? { token, port } : null
   } catch { return null }
@@ -227,7 +228,7 @@ export function frameAddresses(port, framePath, { interfaces = os.networkInterfa
 }
 
 /** What `--frame` prints: the address alone on the first line, as every launch prints its own, then how to use it. */
-export function frameWords(urls, { local, onLan = true, qr = qrTerminal } = {}) {
+export function frameWords(urls, { local, onLan = true, qr = require('../lib/qr.mjs').qrTerminal } = {}) {
   if (!onLan) return `${local}\n\nThe Office's frame is running on this computer only (--local): open the address above here to see what a screen will show.\nRun --frame without --local to put it on your network, for a tablet or a picture frame.\n`
   if (!urls.length) return `${local}\n\nThe Office's frame is running, but this computer is on no network: only this computer can open it, at the address above.\nJoin the network your screen is on, then run --frame again for the address to give it.\n`
   const [first, ...others] = urls
@@ -241,9 +242,11 @@ export function frameWords(urls, { local, onLan = true, qr = qrTerminal } = {}) 
     '',
     qr(first),
     '',
-    "On an iPad: scan the code, then Share → Add to Home Screen hides Safari's bars. Set Auto-Lock to Never to keep it lit.",
+    'On iPad, open in Safari and use Share → Add to Home Screen → Open as Web App.',
+    'On Android, open in Chrome and create a home screen shortcut. Tap Full screen in the office when available.',
     `A tap on the screen brings up its tabs. Add &view=week to open on one (${FRAME_VIEWS.join(', ')}), &rotate=5 to turn them every 5 minutes, &smooth=1 for gliding animation.`,
     "Anyone on this network who has the link sees your projects' names and what your agents are doing.",
+    'Use trusted Wi-Fi only. HTTP sends the link and drawings unencrypted.',
     'If your computer asks whether node may accept incoming connections, allow it. The frame shows Closed while this computer sleeps.',
     'It runs until this computer restarts. To stop it: --frame --stop. To replace the link: --frame --new-link.',
     '',
@@ -275,6 +278,7 @@ function readyOnLan(file) {
 }
 
 async function startFrame(port, kept, lan) {
+  const { startDashboard } = await import('../lib/dashboard.mjs')
   const token = kept?.token ?? randomBytes(24).toString('base64url')
   // the port asked for, or the one this link was first given (a screen has its address), or the first free one after ours
   const ports = port ? [port] : kept?.port ? [kept.port] : Array.from({ length: FRAME_PORTS }, (_, i) => FRAME_PORT + i)
@@ -337,38 +341,44 @@ async function frameMain(options) {
   process.once('SIGTERM', stop)
 }
 
-export async function main(argv = process.argv.slice(2)) {
-  const options = dashboardArgs(argv)
-  if (options.frame) return frameMain(options)
-  if (options.reuse && !options.child) {
-    const running = await runningDashboard()
-    if (running) {
-      const url = addressFor(running, options.selection)
-      process.stdout.write(`${url}\n`)
-      if (options.open) openBrowser(url)
-      return
-    }
-  }
-  if (options.detach) {
-    const { url } = await detachDashboard(options.port, options.selection, { reuse: options.reuse, idleMs: options.idleMs })
-    process.stdout.write(`${url}\n`)
-    if (options.open) openBrowser(url)
-    return
-  }
-  const dashboard = await startDashboard({ port: options.port, initialSelection: options.selection, idleMs: options.idleMs })
+async function startLocal(options) {
+  const { startDashboard } = await import('../lib/dashboard.mjs')
+  const panelToken = options.reuse ? randomBytes(24).toString('base64url') : undefined
+  const dashboard = await startDashboard({
+    port: options.port, initialSelection: options.reuse ? null : options.selection,
+    idleMs: options.idleMs, sharedToken: panelToken,
+  })
   if (options.reuse) {
     const file = readyFile()
-    try { keepReady(file, dashboard.url.split('&')[0]) } catch {}
+    try { keepPrivate(file, { url: dashboard.url, pid: process.pid, panelToken, version: ACTIONS_VERSION }) } catch (error) {
+      await dashboard.close()
+      throw error
+    }
     dashboard.whenClosed.then(() => forgetReady(file))
     process.once('exit', () => forgetReady(file))
   }
-  if (options.child) process.send({ type: 'ready', url: dashboard.url })
-  else process.stdout.write(`${dashboard.url}\n`)
-  if (options.open) openBrowser(dashboard.url)
   let stopping = false
   const stop = async () => { if (stopping) return;stopping = true;await dashboard.close() }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  return dashboard.url
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const options = dashboardArgs(argv)
+  if (options.frame) return frameMain(options)
+  let url
+  if (options.reuse) {
+    const shared = await sharedDashboard({
+      port: options.port, idleMs: options.idleMs, start: options.detach ? undefined : () => startLocal(options),
+    })
+    url = addressFor(shared.url, options.selection)
+  } else if (options.detach) {
+    url = (await detachDashboard(options.port, options.selection, { idleMs: options.idleMs })).url
+  } else url = await startLocal(options)
+  if (options.child) process.send({ type: 'ready', url })
+  else process.stdout.write(`${url}\n`)
+  if (options.open) openBrowser(url)
 }
 
 function isMain() {

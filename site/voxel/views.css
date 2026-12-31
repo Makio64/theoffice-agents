@@ -9,7 +9,12 @@ body[data-cinema="true"] .workspace .scene-wrap {
   min-height: var(--stage-h) !important;
   overflow: clip !important;
   background: none !important;
+  /* the stage breaks out of the page's column: the office stands in its city, across the whole window */
+  width: 100vw !important;
+  max-width: none !important;
+  margin-left: calc(50% - 50vw) !important;
 }
+html { overflow-x: clip; }
 
 .scene-wrap::after,
 html[data-theme="day"] .scene-wrap::after {
@@ -25,15 +30,28 @@ html[data-theme="day"] .scene-wrap::after {
   background: var(--office-sky, linear-gradient(#0a1027, #171c37 56%, #39304b));
 }
 
+.scene-stage::before,
 .scene-stage::after {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  width: 18%;
   pointer-events: none;
   z-index: 2;
   background: var(--office-sky);
-  -webkit-mask-image: linear-gradient(90deg, #0008, transparent 18%, transparent 82%, #0008);
-  mask-image: linear-gradient(90deg, #0008, transparent 18%, transparent 82%, #0008);
+}
+
+.scene-stage::before {
+  left: 0;
+  -webkit-mask-image: linear-gradient(90deg, #0008, transparent);
+  mask-image: linear-gradient(90deg, #0008, transparent);
+}
+
+.scene-stage::after {
+  right: 0;
+  -webkit-mask-image: linear-gradient(270deg, #0008, transparent);
+  mask-image: linear-gradient(270deg, #0008, transparent);
 }
 
 .scene-stage > *:not(#scene) {

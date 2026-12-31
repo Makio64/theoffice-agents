@@ -1,6 +1,6 @@
 // The page's accelerated day: CSS paints the light; JS only changes the phase every 16 seconds.
 import * as art from './art.js';
-import { layoutCity, farSvg, neighboursSvg, starsSvg, skyBands, bandTile } from './sky.js';
+import { layoutCity, farSvg, neighboursSvg, starsLayers, skyBands, bandTile } from './sky.js';
 import { startParallax } from './parallax.js';
 
 const PHASE_MS = 16_000;
@@ -79,7 +79,7 @@ export function mountScenery({ onPhase = () => {} } = {}) {
     const key = `${width}:${rows}`;
     if (key !== sceneryKey) {
       for (const wash of washes) wash.style.backgroundImage = texture(wash.dataset.sceneryPhase, rows);
-      stars.innerHTML = starsSvg(width, rows);
+      stars.innerHTML = starsLayers(width, rows);
       const skyline = layoutCity(width);
       far.innerHTML = `<span class="n">${farSvg(skyline, width, 'night')}</span><span class="d">${farSvg(skyline, width, 'day')}</span>`;
       // The orbit's endpoints are multiples of 96 so its stepped motion stays on whole pixels.

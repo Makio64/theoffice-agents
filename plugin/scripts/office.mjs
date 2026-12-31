@@ -18,15 +18,29 @@
 // whatever we print).
 import fs from 'node:fs'
 import module from 'node:module'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { defaultCacheDir } from '../lib/cache.mjs'
+
+// Inline so cache.mjs (and node:zlib) load only after enableCompileCache below.
+function defaultCacheDir(env = process.env) {
+  return env.THEOFFICE_CACHE_DIR || env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.cache', 'theoffice')
+}
+
+function isMain() {
+  if (import.meta.main != null) return import.meta.main
+  try { return fs.realpathSync(process.argv[1] ?? '') === fs.realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
+}
 
 // V8 keeps what it compiled, ~30 ms off every run. It only reaches what loads after it, so the rest comes by import().
 module.enableCompileCache?.(path.join(defaultCacheDir(), 'compile'))
 const { SPEC, VIEWS, collect, progressOf, resolveRange } = await import('../lib/collect.mjs')
-const { renderOffice, toAnsi, toPlain } = await import('../lib/ascii.mjs')
+// Keep synchronous render() ready for module importers while skipping ascii.mjs on --json/--svg/--pixel/--export CLI runs.
+let asciiMod = isMain() ? null : await import('../lib/ascii.mjs')
+async function ensureAscii() {
+  return (asciiMod ??= await import('../lib/ascii.mjs'))
+}
 
 // What renderHtml writes in every page's <head>: the only kind of existing file `--html` will replace.
 const PAGE_MARK = '<meta name="generator" content="theoffice">'
@@ -185,7 +199,7 @@ export function looks16Color(env = process.env) {
  * the single swap point so tests and the watch loop draw exactly what a one-shot run prints.
  */
 export function render(facts, opts = {}) {
-  const lines = renderOffice(facts, { view: opts.view ?? 'all', width: opts.width ?? 100, frame: opts.frame ?? 0, ascii: !!opts.ascii, project: opts.project ?? undefined })
+  const lines = asciiMod.renderOffice(facts, { view: opts.view ?? 'all', width: opts.width ?? 100, frame: opts.frame ?? 0, ascii: !!opts.ascii, project: opts.project ?? undefined })
   return paint(lines, opts)
 }
 
@@ -199,7 +213,7 @@ function renderLapse(mod, facts, opts = {}) {
 
 /** Text lines as printed: ANSI colors when the terminal wants them (its 16 only on a 16-color terminal), else plain. */
 function paint(lines, opts) {
-  return `${opts.color ? toAnsi(lines, { colors: opts.colors === 16 ? 16 : 256 }) : toPlain(lines)}\n`
+  return `${opts.color ? asciiMod.toAnsi(lines, { colors: opts.colors === 16 ? 16 : 256 }) : asciiMod.toPlain(lines)}\n`
 }
 
 /** Columns for a terminal of `columns` width: the art is designed for 60..140. */
@@ -281,7 +295,8 @@ function writePrivate(file, text, mtimeMs) {
   const st = fs.lstatSync(dir)
   if (!st.isDirectory()) throw Object.assign(new Error(`${dir} is not a folder`), { code: st.isSymbolicLink() ? 'a symlink' : 'ENOTDIR' })
   if ((st.mode & 0o777) !== 0o700) fs.chmodSync(dir, 0o700)
-  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now().toString(36)}.tmp`)
+  const rand = process.getBuiltinModule('node:crypto').randomBytes(6).toString('hex')
+  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${rand}.tmp`)
   try {
     fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
     if (mtimeMs != null) fs.utimesSync(tmp, mtimeMs / 1000, mtimeMs / 1000)
@@ -462,9 +477,14 @@ async function stdinFacts(o, input = process.stdin) {
  * argument as one verbatim word, the path quoted), the folder itself anywhere else (xdg-open).
  */
 export function revealer(file, platform = process.platform) {
-  if (platform === 'darwin') return { cmd: 'open', args: ['-R', file], options: {} }
-  if (platform === 'win32') return { cmd: 'explorer.exe', args: [`/select,"${file}"`], options: { windowsVerbatimArguments: true, windowsHide: true } }
-  return { cmd: 'xdg-open', args: [path.dirname(file)], options: {} }
+  const s = String(file ?? '')
+  if (/[\x00\r\n]/.test(s)) throw new Error('Invalid file path')
+  if (platform === 'darwin') return { cmd: 'open', args: ['-R', s], options: {} }
+  if (platform === 'win32') {
+    if (/"/.test(s)) throw new Error('Invalid Windows path')
+    return { cmd: 'explorer.exe', args: [`/select,"${s}"`], options: { windowsVerbatimArguments: true, windowsHide: true } }
+  }
+  return { cmd: 'xdg-open', args: [path.dirname(s)], options: {} }
 }
 
 /**
@@ -473,11 +493,15 @@ export function revealer(file, platform = process.platform) {
  * taken for one), `xdg-open` anywhere else.
  */
 export function opener(file, platform = process.platform) {
-  if (platform === 'darwin') return { cmd: 'open', args: [file], options: {} }
+  const s = String(file ?? '')
+  if (/[\x00\r\n]/.test(s)) throw new Error('Invalid file path')
+  if (platform === 'darwin') return { cmd: 'open', args: [s], options: {} }
   if (platform === 'win32') {
-    return { cmd: 'cmd', args: ['/d', '/s', '/c', `"start "" "${file}""`], options: { windowsVerbatimArguments: true, windowsHide: true } }
+    if (/["&|<>^]/.test(s)) throw new Error('Invalid Windows path')
+    const safe = s.replaceAll('%', '%%')
+    return { cmd: 'cmd', args: ['/d', '/s', '/c', `"start "" "${safe}""`], options: { windowsVerbatimArguments: true, windowsHide: true } }
   }
-  return { cmd: 'xdg-open', args: [file], options: {} }
+  return { cmd: 'xdg-open', args: [s], options: {} }
 }
 
 /**
@@ -565,6 +589,7 @@ async function officePage(facts, o) {
   const opts = { width: 110, ascii: o.ascii, project: o.project ?? undefined }
   const views = HTML_SCENES[o.view] ?? HTML_SCENES.all
   const departments = !views.includes('work')
+  const { renderOffice } = await ensureAscii()
   return mod.renderHtml(facts, {
     title: `The Office · ${facts.range?.label ?? facts.now?.local_date ?? ''}`,
     scenes: views.map((view) => ({ view, lines: renderOffice(facts, { ...opts, view, departments }) })),
@@ -573,6 +598,7 @@ async function officePage(facts, o) {
 
 /** The timelapse as text on stdout: the still of the whole range, as the views print theirs. */
 async function printLapse(facts, o) {
+  await ensureAscii()
   const mod = await load('ascii-timelapse', o)
   if (typeof mod?.renderTimelapseText !== 'function') return void process.stdout.write(NO_LAPSE)
   process.stdout.write(renderLapse(mod, facts, o).replace(/^\s+/, ''))
@@ -587,6 +613,7 @@ async function printLapse(facts, o) {
  * through here too (watchLapse), with its own `draw`, frame clock and facts.
  */
 async function watch(o, { draw: drawFacts = render, tickMs = WATCH_MS, refreshMs = REFRESH_MS, opts = collectOpts(o) } = {}) {
+  await ensureAscii()
   const out = process.stdout
   const stdin = process.stdin
   let facts = null
@@ -697,13 +724,21 @@ function pruneShared(dir) {
 
 /** The lock of `file`, or false while a live run holds it. One that cannot be made (no cache folder) does not stop a run. */
 function takeLock(lock) {
+  const dir = path.dirname(lock)
+  const rand = process.getBuiltinModule('node:crypto').randomBytes(6).toString('hex')
+  const tmp = path.join(dir, `.${path.basename(lock)}.${process.pid}.${rand}.tmp`)
   for (let tries = 0; tries < 2; tries++) {
+    let wroteTmp = false
     try {
-      fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 })
-      fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+      fs.writeFileSync(tmp, String(process.pid), { flag: 'wx', mode: 0o600 })
+      wroteTmp = true
+      fs.linkSync(tmp, lock)
       return true
     } catch (err) {
       if (err?.code !== 'EEXIST') return true
+    } finally {
+      if (wroteTmp) try { fs.unlinkSync(tmp) } catch {}
     }
     if (lockHeld(lock)) return false
     try { fs.unlinkSync(lock) } catch {}
@@ -798,6 +833,8 @@ async function sharedRun(o, key, keyAt) {
 function collectOpts(o) {
   return {
     view: o.view, git: o.git, novi: o.novi, project: o.project ?? undefined, debug: o.debug, ...(o.agents ? { agents: o.agents } : {}),
+    // Use the dashboard's bounded readers only when there is a backlog.
+    parallelHistory: true, nativeHistory: true,
     ...(o.cache ? {} : { cacheDir: null }), ...(o.back ? { back: o.back } : {}), ...(o.firstLight ? { firstLight: true } : {}),
   }
 }
@@ -829,9 +866,46 @@ export async function collectWithRetry(opts, run = collect) {
   }
 }
 
+export async function runUpdateCli(argv = [], { fetchManifestImpl, currentVersion, publicKey, sigBytes, allowedHosts, write = (s) => process.stdout.write(s) } = {}) {
+  let json = false
+  let manifestUrl
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--json') json = true
+    else if (a === '--check') continue
+    else if (a === '--manifest-url' && argv[i + 1]) manifestUrl = argv[++i]
+    else if (a.startsWith('--manifest-url=')) manifestUrl = a.slice('--manifest-url='.length)
+  }
+  const { checkForUpdate } = await import('../lib/update.mjs')
+  const { safeText: clean } = await import('../lib/format.mjs')
+  try {
+    const result = await checkForUpdate({
+      ...(manifestUrl ? { manifestUrl } : {}),
+      ...(currentVersion ? { currentVersion } : {}),
+      ...(publicKey ? { publicKey } : {}),
+      ...(sigBytes ? { sigBytes } : {}),
+      ...(allowedHosts ? { allowedHosts } : {}),
+      ...(fetchManifestImpl ? { fetchManifestImpl } : {}),
+    })
+    if (json) write(`${JSON.stringify(result, null, 2)}\n`)
+    else if (result.available) {
+      write(`The Office ${clean(result.latest)} is available (current: ${clean(result.current)})${result.verified ? '' : ' [unverified manifest]'}.\n`)
+      if (result.release_url) write(`Release: ${clean(result.release_url)}\n`)
+      for (const [host, cmd] of Object.entries(result.commands)) write(`  ${clean(host)}: ${clean(cmd)}\n`)
+    } else {
+      write(`The Office ${clean(result.current)} is up to date (latest: ${clean(result.latest)}).\n`)
+    }
+  } catch (err) {
+    const message = String(err?.message ?? err).slice(0, 200)
+    write(json ? `${JSON.stringify({ error: message })}\n` : `The Office update check failed: ${clean(message)}\n`)
+  }
+}
+
 export async function main(argv = process.argv.slice(2)) {
   // a reader that goes away early (`| head`) is not an error: no EPIPE stack on stderr, still exit 0
   process.stdout.on('error', () => process.exit(0))
+  // Opt-in only: never touches the network or the collector unless explicitly invoked as `office update`.
+  if (String(argv[0] ?? '').replace(/^\/+/, '').toLowerCase() === 'update') return runUpdateCli(argv.slice(1))
   const o = parseArgs(argv, { isTTY: !!process.stdout.isTTY, columns: process.stdout.columns ?? 0 })
   const exporting = !!o.timelapse && o.export
   const monthExporting = !!o.part && o.export
@@ -864,16 +938,12 @@ export async function main(argv = process.argv.slice(2)) {
     if (o.html) return await writeHtml(facts, o)
     if (o.svg) return await printSvg(facts, o)
     if (o.timelapse) return await printLapse(facts, o)
+    await ensureAscii()
     process.stdout.write(render(facts, o).replace(/^\s+/, ''))
   } catch (err) {
     if (o.debug) process.stderr.write(`[theoffice] render failed: ${err?.stack ?? err}\n`)
     process.stdout.write('The Office is closed: could not draw the floor.\n')
   }
-}
-
-function isMain() {
-  if (import.meta.main != null) return import.meta.main
-  try { return fs.realpathSync(process.argv[1] ?? '') === fs.realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
 }
 
 if (isMain()) {

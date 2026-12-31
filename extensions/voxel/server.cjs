@@ -70,7 +70,7 @@ function escapeHtml(value) {
 
 function paneHtml(url) {
   const source = new URL(url).origin
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${escapeHtml(source)}; style-src 'unsafe-inline';"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;overflow:hidden;background:#080d23}</style></head><body><iframe title="The Office / Voxel" src="${escapeHtml(url)}" allow="webgpu; clipboard-write" sandbox="allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${escapeHtml(source)}; style-src 'unsafe-inline';"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;overflow:hidden;background:#080d23}</style></head><body><iframe title="The Office / Voxel" src="${escapeHtml(url)}" allow="webgpu; clipboard-write" sandbox="allow-scripts allow-same-origin allow-downloads"></iframe></body></html>`
 }
 
 module.exports = { launchDashboard, escapeHtml, paneHtml }

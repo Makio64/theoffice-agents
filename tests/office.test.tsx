@@ -174,7 +174,7 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
      */
     isFrameOn: false,
     frame: undefined as Answer | undefined,
-    delay: { lapse: 0, export: 0, month: 0, browser: 0, frame: 0 },
+    delay: { light: 0, lapse: 0, export: 0, month: 0, browser: 0, frame: 0 },
     toasts: [] as { text: string; timeoutMs?: number }[],
     plays: [] as Play[],
     cueMs: 300,
@@ -261,6 +261,7 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
   on('process.run', async (_, e) => {
     if (e.argv.includes('--first-light')) {
       world.lights.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
+      if (world.delay.light) await clock.sleep(world.delay.light)
       return { value: { exitCode: world.light.exitCode ?? 0, stdout: world.light.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     world.runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs, stdin: e.init?.stdin })
@@ -309,6 +310,7 @@ function command(args: string, name = 'theoffice') {
 
 type Peeked = {
   version: number
+  progressVersion: number
   spec: string | null
   generatedAt: string | null
   desks: number | null
@@ -353,6 +355,7 @@ const PEEK: Plugin = {
     })
     on('command.run', { command: 'peek' }, async $ => {
       const snapshot = await $.state.get({ plugin: 'theoffice', key: 'snapshot' })
+      const progress = await $.state.get({ plugin: 'theoffice', key: 'progress' })
       const frame = await $.state.get({ plugin: 'theoffice', key: 'frame' })
       const trouble = await $.state.get({ plugin: 'theoffice', key: 'trouble' })
       const tab = await $.state.get({ plugin: 'theoffice', key: 'tab' })
@@ -375,6 +378,7 @@ const PEEK: Plugin = {
       const facts = snapshot.value ?? null
       const peeked: Peeked = {
         version: snapshot.version,
+        progressVersion: progress.version,
         spec: facts?.spec ?? null,
         generatedAt: facts?.generated_at ?? null,
         desks: facts ? facts.live.desks.length : null,
@@ -600,7 +604,7 @@ test('a session record that moves runs the collector once, within 1.5 s, and so 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run(command('open'))
   await w.clock.settle()
-  const runs = w.runs.length // the start and the open
+  const runs = w.runs.length
 
   await w.clock.advance(20_000) // a dozen looks, nothing moved
   expect(w.runs).toHaveLength(runs)
@@ -773,6 +777,7 @@ test('the looks follow the pane: every 1.5 s on screen, none off screen; the tex
 // ---------------------------------------------------------------- facts shared between sessions
 
 const SHARED = '/Users/clawd/.cache/theoffice/shared/all.json'
+const SHARED_MONTH = SHARED.replace(/all\.json$/, 'month.json')
 
 /** Another session's run left `facts` in the shared file, begun at `at`. */
 function share(w: ReturnType<typeof engine>, facts: OfficeFacts, at: number) {
@@ -844,6 +849,68 @@ test('half a shared file is only a run', WITH_PEEK, async ($, on) => {
   expect((await peek($)).spec).toBe('theoffice/1')
 })
 
+function sharedMonthAt(at: number): Node {
+  const iso = new Date(at).toISOString()
+  const text = JSON.stringify({
+    ...MONTH, generated_at: iso, now: { ...MONTH.now, iso },
+    range: { ...MONTH.range, days: pageDays('month', 0, TODAY_DATE), to: iso },
+    sources: { ...MONTH.sources, shared: SHARED_MONTH },
+  })
+  return { kind: 'file', mtimeMs: at, size: text.length, text }
+}
+
+test('opening and reopening Month can draw recent shared facts without a process, and a change keeps the original refresh deadline', WITH_PEEK, async ($, on) => {
+  const now = new Date(2026, 9, 26, 12).getTime()
+  const w = engine(on, { shared: SHARED }, now)
+  claudeDir(w)
+  w.files.set(SHARED_MONTH, sharedMonthAt(now - 25_000))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  for (let i = 0; i < 2; i++) {
+    if (i) {
+      await $.command.run(command('close'))
+      await w.clock.settle()
+      expect((await peek($)).month).toBeNull()
+    }
+    await $.command.run(command('month'))
+    await w.clock.settle()
+    expect((await peek($)).month).toBe('month')
+    expect(runsOf(w, 'month')).toHaveLength(0)
+  }
+  expect(w.fsCalls.filter(c => c.path === SHARED_MONTH).map(c => c.op)).toEqual(['stat', 'read', 'stat', 'read'])
+  touch(w, RECORD)
+  await w.clock.advance(4_999)
+  expect(runsOf(w, 'month')).toHaveLength(0)
+  w.files.set(SHARED_MONTH, sharedMonthAt(w.clock.now()))
+  await w.clock.advance(1)
+  expect(runsOf(w, 'month').map(r => r.argv.slice(2))).toEqual([['month', '--json', '--since', String(now + 5_000)]])
+})
+
+test('an expired, replaced, wrong-day, failed or incomplete shared Month falls back to the collector', WITH_PEEK, async ($, on) => {
+  const now = new Date(2026, 9, 26, 12).getTime()
+  const w = engine(on, { shared: SHARED }, now)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  const recent = sharedMonthAt(now - 1_000)
+  const changed = (fields: object) => ({ ...recent, text: JSON.stringify({ ...JSON.parse(recent.text!), ...fields }) })
+  const invalid = [
+    sharedMonthAt(now - 30_000), sharedMonthAt(now + 1), { ...recent, mtimeMs: now },
+    changed({ now: { ...JSON.parse(recent.text!).now, local_date: '2026-10-25' } }),
+    changed({ range: { ...MONTH.range, days: [TODAY_DATE] } }),
+    changed({ range: pastFacts('month', 1).range }), changed({ sources: { shared: SHARED } }),
+    changed({ error: 'failed' }), { ...recent, text: '{"spec":' },
+  ]
+  for (const [i, file] of invalid.entries()) {
+    w.files.set(SHARED_MONTH, file)
+    await $.command.run(command('month'))
+    await w.clock.settle()
+    expect(runsOf(w, 'month')).toHaveLength(i + 1)
+    expect((await peek($)).month).toBe('month')
+    await $.command.run(command('close'))
+    await w.clock.settle()
+  }
+})
+
 test('on screen a session and a meeting moving run at once, a growing transcript at most every 15 s; a closed pane watches nothing', WITH_PEEK, async ($, on) => {
   const w = engine(on)
   claudeDir(w)
@@ -888,10 +955,12 @@ test('another agent\'s session file, all there is to see of it, runs the collect
   w.files.set(CODEX, { kind: 'file', mtimeMs: 1_000, size: 100 })
   w.answer = { exitCode: 0, stdout: JSON.stringify({ ...SAMPLE, sources: { ...SAMPLE.sources, watch: [CODEX] } }) }
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.settle() // the week lands before the first on-screen look knows $HOME
   await $.command.run(command('open'))
   await w.clock.settle()
   await w.clock.advance(20_000)
   const runs = w.runs.length
+  expect(runs).toBe(1)
 
   touch(w, CODEX, 100)
   await w.clock.advance(1_500)
@@ -1003,7 +1072,7 @@ test('on screen, facts that draw the same are not written (no redraw); a desk tu
     expect((await peek($)).version).toBe(first.version)
     expect(await sourceOf(ui)).toBe(source)
   }
-  expect(w.runs).toHaveLength(4)
+  expect(w.runs).toHaveLength(3) // the start and two heartbeats, with the opening reusing the initial facts
 
   // a desk that was idle turns busy: one write, one new drawing
   const busy = laterSample(9)
@@ -1464,7 +1533,7 @@ for (const surface of ['desktop', 'vscode', 'mobile'] as const) test(`on ${surfa
   const before = (await peek($)).frame
   await w.clock.advance(10_000)
   expect((await peek($)).frame).toBe(before)
-  expect(w.runs.length).toBeGreaterThan(1) // the facts still refresh
+  expect(w.runs).toHaveLength(1) // opening reused the fresh week
 
   // a terminal joins: its pane draws the block-glyph office, which follows the frame
   await $.session.attach({ surface: 'terminal', clientId: 'terminal:default' })
@@ -1679,44 +1748,230 @@ test('a machine\'s first open draws its live floor at once, counting nothing yet
   await w.clock.settle()
   expect(await sourceOf(ui)).not.toContain('counting this week…')
   expect(w.lights).toHaveLength(1) // once
+  expect(runsOf(w, 'all')).toHaveLength(1) // opening during the scan did not ask for a second week
   await ui.unmount()
 })
 
-test('the Month tab waits in a room that says how far its first read is, under a drawing that never reloads; a run that stopped says nothing', WITH_PEEK, async ($, on) => {
+test('a Month picked during the live preview builds the cache first, then Week still runs', WITH_PEEK, async ($, on) => {
+  const w = engine(on)
+  w.delay.light = 200
+  w.light = { exitCode: 0, stdout: JSON.stringify(LIGHT) }
+  let release = () => {}
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(command('month'))
+  await w.clock.advance(500)
+  expect(w.runs.map(r => r.argv[2])).toEqual(['month'])
+  expect(w.statuses.at(-1)).toBe(renderStatus(LIGHT, { width: 80 }))
+  w.gate = undefined
+  release()
+  await w.clock.settle()
+  expect(w.runs.map(r => r.argv[2])).toEqual(['month', 'all'])
+  expect((await peek($)).month).toBe('month')
+  const ui = await $.ui.mount(pane('desktop', 100))
+  await ui.press({ key: 'tab-week' })
+  await w.clock.settle()
+  expect(await sourceOf(ui)).toContain('agent-time per day, all floors')
+  await ui.unmount()
+})
+
+test('Month draws in-flight Week counts on press, skips unchanged progress, and runs even when Week fails', WITH_PEEK, async ($, on) => {
+  const now = new Date(2026, 9, 26, 12).getTime()
+  const w = engine(on, { shared: SHARED }, now)
+  let release = () => {}
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  w.answer = { exitCode: 1 }
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(command('open'))
+  await w.clock.advance(100)
+  const ui = await $.ui.mount(pane('desktop', 100))
+  const path = SHARED.replace(/all\.json$/, 'all.progress.json')
+  w.fsCalls.length = 0
+  w.files.set(path, {
+    kind: 'file', mtimeMs: now, size: 1, text: JSON.stringify({ began: now, at: now, step: 1, steps: 3, done: 100e6, total: 600e6,
+      preview: { today: TODAY_DATE, files: 4, sessions: 3, subagents: 1, minutes: 240, prompts: 5, days: { [TODAY_DATE]: 240 } } }),
+  })
+  await ui.press({ key: 'tab-month' })
+  await w.clock.advance(50)
+  expect(w.runs.map(r => r.argv[2])).toEqual(['all'])
+  expect(w.fsCalls.filter(c => c.path === path)).toHaveLength(1)
+  expect((await ui.find({ type: 'Text', text: /Step 1 of 3/ }))?.text).toContain('100 MB of 600 MB')
+  expect(await sourceOf(ui)).toContain('Sessions 3')
+  expect(await sourceOf(ui)).not.toContain('Commits 0')
+  await w.clock.advance(500)
+  expect((await ui.find({ type: 'Text', text: /Step 1 of 3/ }))?.text).toContain('0:01')
+  const version = (await peek($)).progressVersion
+  await w.clock.advance(500)
+  expect((await peek($)).progressVersion).toBe(version)
+  await w.clock.advance(500)
+  expect((await peek($)).progressVersion).toBeGreaterThan(version)
+  expect(w.fsCalls.filter(c => c.path === path)).toHaveLength(4)
+  w.gate = undefined
+  release()
+  await w.clock.settle()
+  expect(w.runs.map(r => r.argv[2])).toEqual(['all', 'month'])
+  expect((await peek($)).month).toBe('month')
+  await ui.unmount()
+})
+
+test('a recent shared Month opens while the first Week is still reading', WITH_PEEK, async ($, on) => {
+  const now = new Date(2026, 9, 26, 12).getTime()
+  const w = engine(on, { shared: SHARED }, now)
+  w.files.set(SHARED_MONTH, sharedMonthAt(now - 1_000))
+  let release = () => {}
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.advance(100)
+  await $.command.run(command('month'))
+  await w.clock.advance(100)
+  expect((await peek($)).month).toBe('month')
+  w.gate = undefined
+  release()
+  await w.clock.settle()
+  expect(w.runs.map(r => r.argv[2])).toEqual(['all'])
+})
+
+test('Month shows its calendar before the first live result supplies a date or progress path', WITH_PEEK, async ($, on) => {
+  const now = new Date(2026, 9, 26, 12).getTime()
+  const w = engine(on, {}, now)
+  w.delay.light = 750
+  w.light = { exitCode: 0, stdout: JSON.stringify({ ...LIGHT, sources: { shared: SHARED } }) }
+  let release = () => {}
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(command('month'))
+  const ui = await $.ui.mount(pane('desktop', 100))
+  await w.clock.advance(50)
+  expect(await sourceOf(ui)).toContain('data-month-preview="1"')
+  expect((await ui.find({ type: 'Svg' }))?.props.alt).toContain(TODAY_DATE)
+  expect(await sourceOf(ui)).not.toContain('Sessions 0')
+  const path = SHARED_MONTH.replace(/\.json$/, '.progress.json')
+  const preview = { today: TODAY_DATE, files: 2, sessions: 2, subagents: 0, prompts: 21, minutes: 93, days: { [TODAY_DATE]: 93 } }
+  w.files.set(path, { kind: 'file', mtimeMs: now, size: 1, text: JSON.stringify({ began: now, at: now, step: 1, steps: 3, done: 2, total: 9, preview }) })
+  await w.clock.advance(1_000)
+  expect(await sourceOf(ui)).toContain('Sessions 2')
+  await ui.press({ key: 'tab-week' })
+  await w.clock.advance(100)
+  expect(await sourceOf(ui)).toContain('data-loading="week"')
+  await ui.press({ key: 'tab-month' })
+  await w.clock.advance(500)
+  expect(await sourceOf(ui)).toContain('Sessions 2')
+  w.gate = undefined
+  release()
+  await w.clock.settle()
+  expect(await sourceOf(ui)).not.toContain('data-month-preview=')
+  await ui.unmount()
+})
+
+test('same-day saved totals fill Month only until fresh progress arrives and are never sent to an export', WITH_PEEK, async ($, on) => {
+  const now = new Date(2026, 9, 26, 12).getTime()
+  const w = engine(on, { shared: SHARED }, now)
+  const saved = sharedMonthAt(now - 3_600_000)
+  const previous = JSON.parse(saved.text!)
+  previous.totals.sessions = 500
+  w.files.set(SHARED_MONTH, { ...saved, text: JSON.stringify(previous) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  let release = () => {}
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await $.command.run(command('month'))
+  await w.clock.advance(50)
+  const ui = await $.ui.mount(pane('desktop', 100))
+  expect(w.fsCalls.filter(c => c.path === SHARED_MONTH).map(c => c.op)).toEqual(['stat', 'read'])
+  expect((await ui.find({ type: 'Svg' }))?.props.alt).toContain('500 sessions')
+  expect(await sourceOf(ui)).toContain('Sessions 500')
+  expect((await ui.find({ key: 'waiting' }))?.text).toBe('Refreshing saved totals')
+  const preview = { today: TODAY_DATE, files: 201, sessions: 197, subagents: 4, prompts: 303, minutes: 38_000, days: {} }
+  w.files.set(SHARED_MONTH.replace(/\.json$/, '.progress.json'), {
+    kind: 'file', mtimeMs: now, size: 1, text: JSON.stringify({ began: now, at: now, step: 2, steps: 3, done: 2, total: 9, preview }),
+  })
+  await w.clock.advance(500)
+  expect(await sourceOf(ui)).toContain('Sessions 197')
+  expect((await peek($)).month).toBeNull()
+  for (const key of ['month-export', 'export-stats', 'export-json']) {
+    await ui.press({ key })
+    await w.clock.advance(25)
+  }
+  const run = monthExports(w).at(-1)!
+  expect(run.argv).not.toContain('--stdin')
+  expect(run.stdin).toBeUndefined()
+  w.gate = undefined
+  release()
+  await w.clock.settle()
+  expect((await peek($)).month).toBe('month')
+  await ui.unmount()
+})
+
+test('closing the pane while Month waits for Week leaves no Month scan behind', WITH_PEEK, async ($, on) => {
+  const w = engine(on)
+  let release = () => {}
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.advance(100)
+  await $.command.run(command('month'))
+  await w.clock.advance(100)
+  await $.command.run(command('close'))
+  w.gate = undefined
+  release()
+  await w.clock.settle()
+  expect(w.runs.map(r => r.argv[2])).toEqual(['all'])
+  expect((await peek($)).month).toBeNull()
+})
+
+test('Month opens on the week, fills the calendar as sessions and Git arrive, then replaces the preview with full facts', WITH_PEEK, async ($, on) => {
   const w = engine(on, { shared: SHARED })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run(command('open'))
   await w.clock.settle()
   const PROGRESS = SHARED.replace(/all\.json$/, 'month.progress.json')
-  const report = (p: Record<string, number>) => w.files.set(PROGRESS, { kind: 'file', mtimeMs: w.clock.now(), size: 1, text: JSON.stringify({ v: 1, ...p }) })
+  const report = (p: Record<string, unknown>) => w.files.set(PROGRESS, { kind: 'file', mtimeMs: w.clock.now(), size: 1, text: JSON.stringify({ v: 1, ...p }) })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text)
   let release = () => {}
   w.gate = new Promise<void>(resolve => (release = resolve))
   const ui = await $.ui.mount(pane('desktop', 100))
   await ui.press({ key: 'tab-month' })
   await w.clock.advance(100)
-  const room = await sourceOf(ui)
-  expect(room).toContain('data-loading="month"')
-  expect(room).not.toMatch(/<animate\b/) // on the beat, like every drawing of the pane
-  expect(await texts()).toEqual(expect.arrayContaining(['Reading last month and this one', expect.stringMatching(/^The first time, every session of the month is read once/)]))
-
-  report({ began: w.clock.now() - 42_000, at: w.clock.now(), step: 1, steps: 3, done: 8.2e9, total: 21.1e9 })
-  await w.clock.advance(1_600) // a look
-  // how long it has gone: from when it began to the look (42 s before the report, the look a moment after)
-  expect(await texts()).toEqual(expect.arrayContaining(['███░░░░░░░░░░░░░░░░░░░░░ 13%', expect.stringMatching(/^Step 1 of 3, Claude's sessions: 8\.2 GB of 21\.1 GB · 0:4[2-4]$/)]))
-  report({ began: w.clock.now() - 75_000, at: w.clock.now(), step: 3, steps: 3, done: 12, total: 60 })
-  await w.clock.advance(1_600)
-  expect(await texts()).toEqual(expect.arrayContaining(['██████████████████░░░░░░ 73%', expect.stringMatching(/^Step 3 of 3, git: 12 of 60 repos · 1:1[5-7]$/)]))
-  expect(await sourceOf(ui)).toBe(room) // the same drawing all along: its frame never reloads
-  report({ began: w.clock.now() - 90_000, at: w.clock.now() - 20_000, step: 3, steps: 3, done: 40, total: 60 })
-  await w.clock.advance(1_600)
+  const calendar = await sourceOf(ui)
+  expect(calendar).toContain('data-month-preview="1"')
+  expect(calendar).toContain('Sessions 163')
+  expect(calendar).not.toContain('data-loading=')
+  const preview = { today: TODAY_DATE, files: 200, sessions: 184, subagents: 26, prompts: 864, minutes: 41_000, days: { '2026-09-14': 240 } }
+  report({ began: w.clock.now() - 90, at: w.clock.now(), step: 1, steps: 3, done: 0, total: 0, preview })
+  await w.clock.advance(75)
+  expect(await sourceOf(ui)).toContain('Sessions 184')
+  expect((await ui.find({ key: 'waiting' }))?.text).toBe('Month so far')
+  report({ began: w.clock.now() - 42_000, at: w.clock.now(), step: 1, steps: 3, done: 8.2e9, total: 21.1e9, preview })
+  await w.clock.advance(500)
+  expect(await texts()).toEqual(expect.arrayContaining([expect.stringMatching(/8\.2 GB of 21\.1 GB/)]))
+  expect(await sourceOf(ui)).toContain('Sessions 184')
+  expect((await ui.find({ type: 'Svg' }))?.props.alt).toContain('184 sessions')
+  expect((await peek($)).month).toBeNull()
+  report({ began: 0, at: w.clock.now(), step: 3, steps: 3, done: 12, total: 60, preview: { ...preview, commits: 730 } })
+  await w.clock.advance(500)
+  expect(await texts()).toEqual(expect.arrayContaining([expect.stringMatching(/12 of 60 repos/)]))
+  expect(await sourceOf(ui)).toContain('Commits 730')
+  const terminal = await $.ui.mount(pane('terminal', 100))
+  expect((await terminal.find({ type: 'Text', text: /184 sessions/ }))?.text).toContain('730 commits')
+  await terminal.unmount()
+  for (const invalid of [{ sessions: -1 }, { today: '2026-10-25' }, { days: { '2026-08-01': 20 } }]) {
+    report({ began: 0, at: w.clock.now(), step: 3, steps: 3, done: 12, total: 60, preview: { ...preview, ...invalid } })
+    await w.clock.advance(500)
+    expect(await sourceOf(ui)).toBe(calendar)
+  }
+  report({ began: w.clock.now() - 90_000, at: w.clock.now() - 20_000, step: 3, steps: 3, done: 40, total: 60, preview })
+  await w.clock.advance(500)
   expect((await texts()).some(t => t.startsWith('Step '))).toBe(false)
+  expect(await sourceOf(ui)).toBe(calendar)
 
   w.gate = undefined
   release()
   await w.clock.settle()
+  expect(await sourceOf(ui)).not.toContain('data-month-preview=')
   expect(await sourceOf(ui)).toContain('SEPTEMBER – OCTOBER 2026')
   expect(await ui.find({ key: 'waiting' })).toBeUndefined()
+  w.fsCalls.length = 0
+  await w.clock.advance(2_000)
+  expect(w.fsCalls.some(c => c.path === PROGRESS)).toBe(false)
   await ui.unmount()
 })
 

@@ -155,30 +155,42 @@ export function valueAt(spec, t) {
 }
 
 /**
- * The point a share `p` (0…1) of the way along path data `d`, by length, as an animateMotion's keyPoints read it: [x, y].
- * Absolute M, L, H, V, A and Z (an arc walked in short steps, its centre found as SVG's implementation notes say);
- * anything else ends the path there. [0, 0] for no path.
+ * Compiles an animateMotion path data string `d` once into a flat polyline table for fast repeated sampling:
+ * `{ first: [x, y], total, segs: Float64Array }` where each segment is 6 floats `[ax, ay, bx, by, from, len]`.
+ * Supports M, L, H, V, Q and Z in either case, plus absolute A (curves subdivided in short steps).
  */
-export function motionPoint(d, p) {
+export function compileMotion(d) {
   const pts = []
   let at = [0, 0]
   let start = [0, 0]
-  const re = /([MLHVAZ])([^MLHVAZ]*)/gi
+  const re = /([MLHVAQZ])([^MLHVAQZ]*)/gi
   let m
   while ((m = re.exec(String(d ?? '')))) {
-    const cmd = m[1]
+    const cmd = m[1].toUpperCase()
+    const relative = cmd !== m[1]
     const n = (m[2].match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number)
-    if (cmd !== cmd.toUpperCase() && cmd !== 'z') break
     if (cmd === 'M' || cmd === 'L') {
       for (let i = 0; i + 1 < n.length; i += 2) {
-        at = [n[i], n[i + 1]]
+        at = [n[i] + (relative ? at[0] : 0), n[i + 1] + (relative ? at[1] : 0)]
         if (cmd === 'M' && i === 0) { start = at; pts.push(null) }
         pts.push(at)
       }
-    } else if (cmd === 'H') for (const x of n) pts.push((at = [x, at[1]]))
-    else if (cmd === 'V') for (const y of n) pts.push((at = [at[0], y]))
-    else if (cmd === 'Z' || cmd === 'z') pts.push((at = start))
-    else if (cmd === 'A') {
+    } else if (cmd === 'H') for (const x of n) pts.push((at = [x + (relative ? at[0] : 0), at[1]]))
+    else if (cmd === 'V') for (const y of n) pts.push((at = [at[0], y + (relative ? at[1] : 0)]))
+    else if (cmd === 'Z') pts.push((at = start))
+    else if (cmd === 'Q') {
+      for (let i = 0; i + 3 < n.length; i += 4) {
+        const [x, y] = at
+        const ox = relative ? x : 0, oy = relative ? y : 0
+        const cx = ox + n[i], cy = oy + n[i + 1], ex = ox + n[i + 2], ey = oy + n[i + 3]
+        for (let j = 1; j <= 16; j++) {
+          const t = j / 16, u = 1 - t
+          pts.push([u * u * x + 2 * u * t * cx + t * t * ex, u * u * y + 2 * u * t * cy + t * t * ey])
+        }
+        at = [ex, ey]
+      }
+    } else if (cmd === 'A') {
+      if (relative) break
       for (let i = 0; i + 6 < n.length; i += 7) {
         let [rx, ry] = [Math.abs(n[i]), Math.abs(n[i + 1])]
         const [large, sweep, x2, y2] = [n[i + 3], n[i + 4], n[i + 5], n[i + 6]]
@@ -207,28 +219,78 @@ export function motionPoint(d, p) {
       }
     }
   }
-  // the length along it, a move breaking it (no length across a move)
-  const segs = []
+  const first = pts.find(Boolean)
+  if (!first) return { first: [0, 0], total: 0, segs: new Float64Array(0) }
+  let count = 0
   let last = null
+  for (const q of pts) {
+    if (q && last) count++
+    last = q
+  }
+  const segs = new Float64Array(count * 6)
   let total = 0
+  let off = 0
+  last = null
   for (const q of pts) {
     if (q && last) {
       const len = Math.hypot(q[0] - last[0], q[1] - last[1])
-      segs.push([last, q, total, len])
+      segs[off++] = last[0]
+      segs[off++] = last[1]
+      segs[off++] = q[0]
+      segs[off++] = q[1]
+      segs[off++] = total
+      segs[off++] = len
       total += len
     }
     last = q
   }
-  const first = pts.find(Boolean)
-  if (!first) return [0, 0]
-  const want = Math.max(0, Math.min(1, Number(p) || 0)) * total
-  for (const [a, b, from, len] of segs) {
-    if (want <= from + len || segs.at(-1)[2] === from) {
-      const u = len ? Math.max(0, Math.min(1, (want - from) / len)) : 1
-      return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u].map((v) => Math.round(v * 100) / 100)
+  return { first: [first[0], first[1]], total, segs }
+}
+
+/**
+ * Samples a compiled motion polyline (compileMotion) at fraction `p` (0...1), writing `[x, y]` rounded to 2 decimals
+ * into `out` (reused when passed) with zero allocations.
+ */
+export function sampleMotion(m, p, out = [0, 0]) {
+  const segs = m.segs
+  const count = segs.length / 6
+  if (!count) { out[0] = m.first[0]; out[1] = m.first[1]; return out }
+  const want = Math.max(0, Math.min(1, Number(p) || 0)) * m.total
+  let idx = count - 1
+  if (count > 8) {
+    let lo = 0
+    let hi = count - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      const base = mid * 6
+      if (want <= segs[base + 4] + segs[base + 5]) hi = mid
+      else lo = mid + 1
+    }
+    idx = lo
+  } else {
+    for (let i = 0; i < count; i++) {
+      const base = i * 6
+      if (want <= segs[base + 4] + segs[base + 5]) { idx = i; break }
     }
   }
-  return first
+  const base = idx * 6
+  const from = segs[base + 4]
+  const len = segs[base + 5]
+  const u = len ? Math.max(0, Math.min(1, (want - from) / len)) : 1
+  const x = segs[base] + (segs[base + 2] - segs[base]) * u
+  const y = segs[base + 1] + (segs[base + 3] - segs[base + 1]) * u
+  out[0] = Math.round(x * 100) / 100
+  out[1] = Math.round(y * 100) / 100
+  return out
+}
+
+/**
+ * The point a share `p` (0…1) of the way along path data `d`, by length, as an animateMotion's keyPoints read it: [x, y].
+ * M, L, H, V, Q and Z in either case, plus absolute A (curves walked in short steps to measure their length);
+ * anything else ends the path there. [0, 0] for no path.
+ */
+export function motionPoint(d, p) {
+  return sampleMotion(compileMotion(d), p)
 }
 
 /**
@@ -1016,31 +1078,45 @@ function main() {
     if (!(pace.slots > 0)) return
     state.playing = !state.playing
     showPlay()
+    syncLoop()
   }
   const step = (k) => {
     state.playing = false
     showPlay()
+    syncLoop()
     seekSlot(slotAt(state.t, pace.slotSeconds, pace.slots) + k)
   }
-  let last = performance.now()
+  let last = 0
+  let rafId = 0
+  const running = () => state.playing && !state.held && pace.loop > 0 && !(typeof document !== 'undefined' && document.hidden)
+  const stopLoop = () => { if (rafId) { cancelAnimationFrame(rafId); rafId = 0 } last = 0 }
   const frame = (now) => {
-    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000))
+    rafId = 0
+    if (!running()) { last = 0; return }
+    const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0
     last = now
-    if (state.playing && !state.held && pace.loop > 0) state.t = (state.t + dt * state.speed) % pace.loop
+    state.t = (state.t + dt * state.speed) % pace.loop
     render()
-    requestAnimationFrame(frame)
+    rafId = requestAnimationFrame(frame)
+  }
+  const syncLoop = () => {
+    if (running()) { if (!rafId) { last = 0; rafId = requestAnimationFrame(frame) } }
+    else stopLoop()
   }
   // a browser that starts the drawing's clock at load gets it paused again, at the player's time
   addEventListener('load', () => {
     if (hasClock) svg.pauseAnimations()
     state.shown = -1
     render()
+    syncLoop()
   })
+  document.addEventListener('visibilitychange', syncLoop)
+  addEventListener('pagehide', stopLoop)
   if (play) play.addEventListener('click', toggle)
   if (scrub) {
     scrub.max = String(Math.max(0, pace.slots - 1))
-    scrub.addEventListener('input', () => { state.held = true; seekSlot(Number(scrub.value)) })
-    scrub.addEventListener('change', () => { state.held = false })
+    scrub.addEventListener('input', () => { state.held = true; stopLoop(); seekSlot(Number(scrub.value)) })
+    scrub.addEventListener('change', () => { state.held = false; syncLoop() })
   }
   for (const b of speeds) b.addEventListener('click', () => { state.speed = Number(b.dataset.speed) || 1; showSpeed() })
   document.addEventListener('keydown', (e) => {
@@ -1075,7 +1151,7 @@ function main() {
   showPlay()
   showSpeed()
   render()
-  requestAnimationFrame(frame)
+  syncLoop()
 }
 
 // ---------------------------------------------------------------- the script
@@ -1085,7 +1161,7 @@ function main() {
  * GIF and WebM writers and the canvas and file helpers, every one standing alone but for the others and PLAYER.
  */
 export const KIT = [
-  clockSeconds, splitList, lerpValue, compileAnim, sampleAnim, valueAt, motionPoint, animSpec, compose, compileGroup, frameValues, exportSize, pickMime, buildPalette,
+  clockSeconds, splitList, lerpValue, compileAnim, sampleAnim, valueAt, compileMotion, sampleMotion, motionPoint, animSpec, compose, compileGroup, frameValues, exportSize, pickMime, buildPalette,
   nearestColor, paletteMapper, indexFrame, lzwEncode, subBlocks, gifEncoder, encodeGif, webmDuration, bakePlan, bakeMarkup, rasterize, stageFor, saveBlob,
   idle, sleep, fmtBytes, localDate,
 ]

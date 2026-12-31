@@ -260,7 +260,9 @@ export function nearSvg(city, W, sky) {
   const plain = body.filter((b) => !b[4].startsWith('url')), patterned = body.filter((b) => b[4].startsWith('url'))
   const drawn = paint(plain) + patterned.map(([x, y, w, h, f]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}"/>`).join('')
   const glow = lights.map(([rs, kind], i) => (kind ? `<g class="${kind}" style="--dl:${-(i * 0.53) % 2}s">${paint(rs)}</g>` : paint(rs))).join('')
-  const tw = twinkles.map((w, i) => `<g class="tw" style="--t:${5 + (i * 1.7) % 8}s;--dl:${-(i * 2.3) % 9}s">${paint([w])}</g>`).join('')
+  const twBuckets = [[], [], []]
+  for (let i = 0; i < twinkles.length; i++) twBuckets[i % 3].push(twinkles[i])
+  const tw = twBuckets.map((rs, i) => (rs.length ? `<g class="tw" style="--t:${6 + i * 2.5}s;--dl:${-i * 2.3}s">${paint(rs)}</g>` : '')).join('')
   return svg(W, HA, `<defs>${pats}</defs>${drawn}${paint(props)}${paint(lit)}${tw}${glow}`)
 }
 
@@ -280,6 +282,28 @@ export function starsSvg(W, H) {
   const tw = plus.map(([x, y], i) => `<g class="twk" style="--t:${(2.4 + (i % 5) * 0.6).toFixed(1)}s;--dl:${(-i * 0.7).toFixed(1)}s">` +
     `<path fill="#ffffff" fill-opacity=".5" d="M${x - 1} ${y}h3v1h-3zM${x} ${y - 1}h1v3h-1z"/><path fill="#ffffff" d="M${x} ${y}h1v1h-1z"/></g>`)
   return svg(W, H, paint([...dim.map(([x, y]) => [x, y, 1, 1, '#6f86c9']), ...white.map(([x, y]) => [x, y, 1, 1, K.star])]) + tw.join(''))
+}
+
+// Same stars split into 1 static SVG + 2 GPU-composited twinkle layers (replaces 14 SVG <g> animations).
+export function starsLayers(W, H) {
+  const r = rng(99)
+  const pick = (n) => {
+    const out = []
+    for (let i = 0; i < n * 4 && out.length < n; i++) {
+      const x = r() * W | 0, y = r() * H | 0
+      if (r() >= (y / H) * 0.85) out.push([x, y])
+    }
+    return out
+  }
+  const dim = pick(Math.round((W * H) / 1400)), white = pick(Math.round((W * H) / 4600)), plus = pick(Math.min(16, Math.round((W * H) / 20000)))
+  const base = svg(W, H, paint([...dim.map(([x, y]) => [x, y, 1, 1, '#6f86c9']), ...white.map(([x, y]) => [x, y, 1, 1, K.star])]))
+  const layer = (list, cls) => {
+    if (!list.length) return ''
+    const halo = list.map(([x, y]) => `M${x - 1} ${y}h3v1h-3zM${x} ${y - 1}h1v3h-1z`).join('')
+    const core = list.map(([x, y]) => `M${x} ${y}h1v1h-1z`).join('')
+    return svg(W, H, `<path fill="#ffffff" fill-opacity=".5" d="${halo}"/><path fill="#ffffff" d="${core}"/>`, P, ` class="twk-layer ${cls}"`)
+  }
+  return base + layer(plus.filter((_, i) => i % 2 === 0), 'twk-a') + layer(plus.filter((_, i) => i % 2 === 1), 'twk-b')
 }
 
 // ---------------------------------------------------------------- the neighbours
@@ -361,7 +385,9 @@ export function neighboursSvg(w, h, side, sky, first) {
   // the walls side by side, then the windows over them (url(#id) fills go through as rects), the props on the roofs
   const walls = paint(shapes.filter((s) => !s[4].startsWith('url')))
   const windows = shapes.filter((s) => s[4].startsWith('url')).map(([x, y, ww, hh, f]) => `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" fill="${f}"/>`).join('')
-  const tw = blink.map((b, i) => `<g class="tw" style="--t:${7 + (i * 1.9) % 9}s;--dl:${-(i * 2.7) % 11}s">${paint([b])}</g>`).join('')
+  const twBuckets = [[], [], []]
+  for (let i = 0; i < blink.length; i++) twBuckets[i % 3].push(blink[i])
+  const tw = twBuckets.map((rs, i) => (rs.length ? `<g class="tw" style="--t:${7 + i * 2.7}s;--dl:${-i * 2.9}s">${paint(rs)}</g>` : '')).join('')
   const glow = lights.map(([rs, kind], i) => (kind ? `<g class="${kind}" style="--dl:${-(i * 0.53) % 2}s">${paint(rs)}</g>` : paint(rs))).join('')
   return svg(w, h, `<defs>${defs.join('')}</defs>${walls}${windows}${paint(lit)}${tw}${paint(props)}${glow}`)
 }

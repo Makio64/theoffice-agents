@@ -100,18 +100,42 @@ async function saved(key) {
 
 // ---------------------------------------------------------------- the server
 
-const json = (res, body, status = 200) => res.writeHead(status, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
+const SEC_HEADERS = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+}
+const json = (res, body, status = 200) => res.writeHead(status, { ...SEC_HEADERS, 'Content-Type': TYPES['.json'] }).end(JSON.stringify(body))
+const MAX_BODY_BYTES = 2 * 1024 * 1024
 const body = (req) => new Promise((resolve, reject) => {
-  let s = ''
-  req.on('data', (d) => { s += d; if (s.length > 5e6) reject(new Error('too big')) })
-  req.on('end', () => resolve(s))
+  const chunks = []
+  let size = 0
+  const cleanup = () => { req.off('data', onData); req.off('end', onEnd); req.off('error', onErr) }
+  const onErr = (err) => { cleanup(); reject(err) }
+  const onData = (d) => {
+    size += d.length
+    if (size > MAX_BODY_BYTES) { cleanup(); req.destroy(); reject(new Error('Request body too large')) }
+    else chunks.push(d)
+  }
+  const onEnd = () => { cleanup(); resolve(Buffer.concat(chunks).toString('utf8')) }
+  req.on('data', onData)
+  req.once('end', onEnd)
+  req.once('error', onErr)
 })
 
 async function file(res, root, rel) {
-  const f = path.join(root, rel)
-  if (!f.startsWith(`${root}${path.sep}`)) throw new Error('outside')
+  if (rel.includes('\0') || rel.includes('\\')) throw new Error('invalid')
+  const realRoot = await fs.realpath(root)
+  const candidate = path.resolve(realRoot, rel)
+  if (!candidate.startsWith(`${realRoot}${path.sep}`)) throw new Error('outside')
+  const f = await fs.realpath(candidate)
+  if (!f.startsWith(`${realRoot}${path.sep}`)) throw new Error('outside')
+  const st = await fs.stat(f)
+  if (!st.isFile()) throw new Error('not a file')
   const data = await fs.readFile(f)
-  res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' }).end(data)
+  res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': TYPES[path.extname(f)] ?? 'application/octet-stream' }).end(data)
 }
 
 // one export at a time (it holds a Chrome and ffmpeg busy): its board, how far it is, its file or its error
@@ -128,7 +152,28 @@ function startExport(key, base) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, `http://${HOST}`)
+    const actualPort = server.address()?.port ?? PORT
+    const expectedHost = `${HOST}:${actualPort}`
+    const expectedOrigin = `http://${expectedHost}`
+    if (String(req.headers.host ?? '').toLowerCase() !== expectedHost) {
+      return res.writeHead(403, SEC_HEADERS).end('Forbidden')
+    }
+    const fetchSite = req.headers['sec-fetch-site']
+    if (fetchSite && !['same-origin', 'none'].includes(fetchSite)) {
+      return res.writeHead(403, SEC_HEADERS).end('Forbidden')
+    }
+    if (req.headers.origin && req.headers.origin !== expectedOrigin) {
+      return res.writeHead(403, SEC_HEADERS).end('Forbidden')
+    }
+    if (req.method === 'POST' || req.method === 'DELETE') {
+      if (req.headers.origin !== expectedOrigin) return res.writeHead(403, SEC_HEADERS).end('Forbidden')
+      if (req.method === 'POST' && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+        return json(res, { error: 'Content-Type must be application/json' }, 415)
+      }
+    } else if (!['GET', 'HEAD'].includes(req.method)) {
+      return res.writeHead(405, SEC_HEADERS).end('Method not allowed')
+    }
+    const url = new URL(req.url, expectedOrigin)
     const p = decodeURIComponent(url.pathname)
     if (p === '/') return await file(res, PAGE, 'index.html')
     if (p === '/api/boards') {
@@ -137,13 +182,14 @@ const server = http.createServer(async (req, res) => {
     const board = p.match(/^\/api\/board\/([a-z]+)$/)
     if (board) {
       const key = board[1]
-      if (!STORYBOARDS[key]) return json(res, { error: 'no such board' }, 404)
+      if (!Object.hasOwn(STORYBOARDS, key)) return json(res, { error: 'no such board' }, 404)
       if (req.method === 'GET') {
         const edit = await saved(key)
         return json(res, { edit: edit ?? derive(key), isSaved: Boolean(edit), panels: panels(key), blips: STORYBOARDS[key].blips !== false })
       }
       if (req.method === 'POST') {
         const edit = JSON.parse(await body(req))
+        if (!edit || typeof edit !== 'object' || Array.isArray(edit)) return json(res, { error: 'invalid edit' }, 400)
         await fs.mkdir(EDITS, { recursive: true })
         await fs.writeFile(path.join(EDITS, `${key}.json`), `${JSON.stringify({ ...edit, board: key }, null, 2)}\n`)
         return json(res, { ok: true })
@@ -156,10 +202,10 @@ const server = http.createServer(async (req, res) => {
     const exp = p.match(/^\/api\/export\/([a-z]+)$/)
     if (exp) {
       const key = exp[1]
-      if (!STORYBOARDS[key]) return json(res, { error: 'no such board' }, 404)
+      if (!Object.hasOwn(STORYBOARDS, key)) return json(res, { error: 'no such board' }, 404)
       if (req.method === 'POST') {
         if (job?.state === 'running') return json(res, { error: `already exporting ${job.board}`, job }, 409)
-        startExport(key, `http://${req.headers.host}`)
+        startExport(key, expectedOrigin)
         return json(res, { job })
       }
       // the last export on disk, for a board exported before this server started
@@ -169,11 +215,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, { job: job?.board === key ? job : null, last })
     }
     const scene = p.match(/^\/scene\/([A-Za-z]+)\.svg$/)
-    if (scene && svgs[scene[1]]) return res.writeHead(200, { 'Content-Type': TYPES['.svg'], 'Cache-Control': 'no-store' }).end(svgs[scene[1]])
+    if (scene && Object.hasOwn(svgs, scene[1])) return res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': TYPES['.svg'] }).end(svgs[scene[1]])
     if (p.startsWith('/out/')) return await file(res, OUT, p.slice(5))
     return await file(res, PAGE, p.slice(1))
-  } catch (e) {
-    if (!res.headersSent) res.writeHead(404, { 'Cache-Control': 'no-store' }).end(String(e.message ?? 'Not found'))
+  } catch {
+    if (!res.headersSent) res.writeHead(404, SEC_HEADERS).end('Not found')
   }
 })
 

@@ -197,6 +197,37 @@ describe('live: every agent at its own desk', () => {
     assert.notEqual(d.id, d.interns[0].id, 'ids stay apart though Codex ids share their first chars')
   })
 
+  test('Codex: nested helpers stay under one desk in preorder, even when the intermediate parent goes stale', async () => {
+    const home = path.join(root, 'nested-codex')
+    const day = path.join(home, '.codex', 'sessions', '2026', '10', '26')
+    const rollout = (n, parent, nickname, started, seen) => {
+      const id = `01a17487-0000-7000-8000-00000000000${n}`
+      const source = parent ? { subagent: { thread_spawn: { parent_thread_id: parent } } } : 'cli'
+      writeLines(path.join(day, `rollout-2026-10-26T01-30-00-${id}.jsonl`), [
+        rl(ago(started), 'session_meta', { id, cwd: app, source, agent_nickname: nickname }),
+        rl(ago(seen), 'event_msg', { type: 'task_started', turn_id: `t${n}` }),
+      ], NOW - seen)
+      return id
+    }
+    const main = rollout(1, null, null, 600e3, 10e3)
+    const reader = rollout(2, main, 'Reader', 300e3, 120e3)
+    // Tester started before both grandchildren. A flat chronological sort would split the Reader family.
+    rollout(3, main, 'Tester', 240e3, 30e3)
+    rollout(4, reader, 'Search', 180e3, 20e3)
+    rollout(5, reader, 'Notes', 160e3, 10e3)
+    const tree = async now => {
+      const { live } = await collect({ view: 'live', home, cacheDir: path.join(home, 'cache'), now, agents: 'codex', git: false, novi: false })
+      assert.equal(live.desks.length, 1)
+      const [desk] = live.desks
+      assert.equal(desk.id, fnv1a(`codex:${main}`).toString(16).padStart(8, '0'))
+      assert.equal(live.counts.interns, desk.interns.length)
+      return desk.interns.map(i => [i.description, i.depth ?? 1])
+    }
+    assert.deepEqual(await tree(NOW), [['Reader', 1], ['Search', 2], ['Notes', 2], ['Tester', 1]])
+    // Reader now exceeds the 150s freshness limit. Its children are still active.
+    assert.deepEqual((await tree(NOW + 60e3)).sort(), [['Notes', 1], ['Search', 1], ['Tester', 1]])
+  })
+
   test('Cursor: no timestamps, a turn open with a Shell call: working at the terminal', () => {
     const d = deskOf('cursor')
     assert.equal(d.state, 'working')

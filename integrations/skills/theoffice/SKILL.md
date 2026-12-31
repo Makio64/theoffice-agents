@@ -5,4 +5,6 @@ description: Open The Office live beside the chat. Use when the user invokes /th
 
 # Open The Office
 
-Read `../office/SKILL.md` relative to this loaded skill's directory. Follow its host-native opening workflow and pass the requested view, calendar page, or replay range. Default to the live floor. This is the short invocation for the same office; the `office` skill documents facts, exports, and chat rendering.
+When MCP tools are available, call `open_office` once for a live pane or a requested view. Pass only the requested view, page, replay range and optional quiet or zoom flags. Use Live by default. When the host shows the app, keep the reply short and avoid opening a second copy. For a headcount alone, call `office_status` with no arguments.
+
+Read `../office/SKILL.md` relative to this skill for the legacy Antigravity sidecar, browser fallback, tablet sharing, exports and facts. Only start LAN sharing on explicit request.

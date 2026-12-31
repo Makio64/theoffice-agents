@@ -37,22 +37,32 @@ const THIN_FROM = 10
 export const BEAT_MAX = 131_000
 const HOP = 'dur="1ms" fill="freeze"'
 const TAG = /<(\/?)([a-zA-Z]+)\b([^<>]*?)(\/?)>/g
-// the path of rectangles svg-kit paint() writes, all of one winding, so that their fill is their union
-const RECTS = /^(?:M[-\d.]+ [-\d.]+h[\d.]+v[\d.]+h-[\d.]+z)+$/
-const RECT = /M([-\d.]+) ([-\d.]+)h([\d.]+)v([\d.]+)/g
 const BASE = { opacity: '1', 'fill-opacity': '1' }
 
+const VIEWBOX_W_RX = /viewBox="0 0 (\d+)/
+const OPEN_NAME_RX = /^(<[a-zA-Z]+)/
+const STRIP_TRANSFORM_RX = /\stransform="[^"]*"/
+const TAG_D_RX = /\sd="([^"]*)"/
+const SPLIT_POINT_RX = /[\s,]+/
 const patterns = new Map()
+const withAttrPatterns = new Map()
+const prefixPatterns = new Map()
 function attrOf(raw, name) {
-  if (!patterns.has(name)) patterns.set(name, new RegExp(`\\s${name}="([^"]*)"`))
-  return patterns.get(name).exec(raw)?.[1]
+  let rx = patterns.get(name)
+  if (!rx) patterns.set(name, (rx = new RegExp(`\\s${name}="([^"]*)"`)))
+  return rx.exec(raw)?.[1]
 }
 const secs = (v) => Number.parseFloat(v ?? '0') || 0
-const num = (x) => String(Math.round(x * 1000) / 1000).replace(/^(-?)0\./, '$1.')
+const num = (x) => {
+  const s = String(Math.round(x * 1000) / 1000)
+  if (s.charCodeAt(0) === 48 && s.charCodeAt(1) === 46) return s.slice(1)
+  if (s.charCodeAt(0) === 45 && s.charCodeAt(1) === 48 && s.charCodeAt(2) === 46) return `-${s.slice(2)}`
+  return s
+}
 const time = (s) => `${num(s)}s`
 const pointOf = (v) => {
-  const [x = 0, y = 0] = v.trim().split(/[\s,]+/).map(Number)
-  return [x, y]
+  const parts = v.trim().split(SPLIT_POINT_RX)
+  return [Number(parts[0]) || 0, Number(parts[1]) || 0]
 }
 const same = (a, b) => a === b || (a !== '' && b !== '' && Number(a) === Number(b))
 
@@ -217,8 +227,9 @@ function setsOf(name, { states, back }, rest, id) {
 /** `tag` with attribute `name` at `value`. */
 function withAttr(tag, name, value) {
   const pair = `${name}="${value}"`
-  const has = new RegExp(`(\\s)${name}="[^"]*"`)
-  return has.test(tag) ? tag.replace(has, `$1${pair}`) : tag.replace(/^(<[a-zA-Z]+)/, `$1 ${pair}`)
+  let has = withAttrPatterns.get(name)
+  if (!has) withAttrPatterns.set(name, (has = new RegExp(`(\\s)${name}="[^"]*"`)))
+  return has.test(tag) ? tag.replace(has, `$1${pair}`) : tag.replace(OPEN_NAME_RX, `$1 ${pair}`)
 }
 
 /** One hop by (dx, dy) when `begin` says, named if something counts from it. */
@@ -301,23 +312,66 @@ function hideFor(start, steps, ticks, dt, id) {
  * rectangles side by side would save little and does not rasterize the same at a scale that is not whole. Any other
  * path comes back as it was.
  */
+// Fast single-pass parser for `M<x> <y>h<w>v<h>h-<w>z` rectangles; returns null on any other path syntax.
+function parseRects(d) {
+  const len = d.length
+  if (!len || d.charCodeAt(0) !== 77) return null
+  const rects = []
+  let i = 0
+  const readNum = (allowNeg) => {
+    const start = i
+    if (allowNeg && i < len && d.charCodeAt(i) === 45) i++
+    const numStart = i
+    while (i < len) {
+      const c = d.charCodeAt(i)
+      if ((c >= 48 && c <= 57) || c === 46) i++
+      else break
+    }
+    if (i === numStart) return NaN
+    return Number(d.slice(start, i))
+  }
+  while (i < len) {
+    if (d.charCodeAt(i++) !== 77) return null // 'M'
+    const x = readNum(true)
+    if (Number.isNaN(x) || i >= len || d.charCodeAt(i++) !== 32) return null // ' '
+    const y = readNum(true)
+    if (Number.isNaN(y) || i >= len || d.charCodeAt(i++) !== 104) return null // 'h'
+    const w = readNum(false)
+    if (Number.isNaN(w) || i >= len || d.charCodeAt(i++) !== 118) return null // 'v'
+    const h = readNum(false)
+    if (Number.isNaN(h) || i >= len || d.charCodeAt(i++) !== 104 || i >= len || d.charCodeAt(i++) !== 45) return null // 'h-'
+    const w2 = readNum(false)
+    if (Number.isNaN(w2) || i >= len || d.charCodeAt(i++) !== 122) return null // 'z'
+    rects.push([x, y, w, h])
+  }
+  return rects.length ? rects : null
+}
+
 function tighter(d) {
-  if (!RECTS.test(d)) return d
-  const rects = [...d.matchAll(RECT)].map((m) => m.slice(1).map(Number)).sort((a, b) => a[1] - b[1] || a[0] - b[0])
+  const rects = parseRects(d)
+  if (!rects) return d
+  if (rects.length > 1) rects.sort((a, b) => a[1] - b[1] || a[0] - b[0])
   let out = ''
-  let [cx, cy] = [0, 0]
-  for (const [x, y, w, h] of rects) {
+  let cx = 0
+  let cy = 0
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i]
+    const x = r[0]
+    const y = r[1]
+    const w = r[2]
+    const h = r[3]
     const dy = num(y - cy)
-    out += `${out ? `m${num(x - cx)}` : `M${num(x)}`}${dy[0] === '-' ? '' : ' '}${dy}h${num(w)}v${num(h)}h-${num(w)}`
-    ;[cx, cy] = [x, y + h]
+    out += `${out ? `m${num(x - cx)}` : `M${num(x)}`}${dy.charCodeAt(0) === 45 ? '' : ' '}${dy}h${num(w)}v${num(h)}h-${num(w)}`
+    cx = x
+    cy = y + h
   }
   return out
 }
 
 /** `tag` with its transform set to translate(x y), or gone with none. */
 function placed(tag, rest) {
-  const bare = tag.replace(/\stransform="[^"]*"/, '')
-  return rest ? bare.replace(/^(<[a-zA-Z]+)/, `$1 transform="translate(${num(rest[0])} ${num(rest[1])})"`) : bare
+  const bare = tag.replace(STRIP_TRANSFORM_RX, '')
+  return rest ? bare.replace(OPEN_NAME_RX, `$1 transform="translate(${num(rest[0])} ${num(rest[1])})"`) : bare
 }
 
 /** What takes the place of one SMIL loop on `parent`. The element's own tag is changed through parent.tag, a ring around it through parent.ring. */
@@ -361,48 +415,115 @@ function rewrite(tag, raw, isMove, parent, width, id, blinks) {
  * drawing's own ids start with. Pure and deterministic. With as many blinks as BEAT_MAX allows: every one, one in two
  * gone, or none; a drawing that would outgrow it even so comes back as it was.
  */
-export function onBeat(svg, prefix = 'to-') {
-  for (const blinks of [0, 2, 1]) {
-    const out = pass(svg, prefix, blinks)
-    if (out.length <= BEAT_MAX) return out
-  }
-  return svg
-}
-
-function pass(svg, prefix, blinks) {
-  const id = namer()
-  const width = Number(/viewBox="0 0 (\d+)/.exec(svg)?.[1]) || 0
-  const pieces = []
-  const open = []
-  let stroked = 0 // open elements with a stroke, which their paths take
+export function onBeat(svg, prefix = 'to-', limit = BEAT_MAX) {
+  const width = Number(VIEWBOX_W_RX.exec(svg)?.[1]) || 0
+  // Flat parallel token arrays avoid per-tag object allocations across thinning retries.
+  const tKind = [] // 0 text, 1 open/self tag, 2 close tag, 3 animate/animateTransform
+  const tStr = []
+  const tName = []
+  const tRaw = []
+  const tFlags = [] // bit 0: isSelf, bit 1: isMove
+  const strokeOpen = []
+  let stroked = 0
   let last = 0
-  for (const m of svg.matchAll(TAG)) {
-    pieces.push(svg.slice(last, m.index))
+  TAG.lastIndex = 0
+  for (let m; (m = TAG.exec(svg)) !== null;) {
+    if (m.index > last) {
+      tKind.push(0)
+      tStr.push(svg.slice(last, m.index))
+      tName.push('')
+      tRaw.push('')
+      tFlags.push(0)
+    }
     last = m.index + m[0].length
-    const [tag, isClose, name, raw, isSelf] = m
+    const tag = m[0]
+    const isClose = m[1] === '/'
+    const name = m[2]
+    const raw = m[3]
+    const isSelf = m[4] === '/'
     if (isClose) {
-      const el = open.pop()
-      if (el.isStroked) stroked--
-      pieces[el.at] = `${el.ring?.open ?? ''}${el.tag}`
-      pieces.push(tag, el.ring?.close ?? '')
+      if (strokeOpen.pop()) stroked--
+      tKind.push(2)
+      tStr.push(tag)
+      tName.push('')
+      tRaw.push('')
+      tFlags.push(0)
     } else if (name === 'animate' || name === 'animateTransform') {
-      pieces.push(rewrite(tag, raw, name === 'animateTransform', open.at(-1), width, id, blinks))
+      tKind.push(3)
+      tStr.push(tag)
+      tName.push(name)
+      tRaw.push(raw)
+      tFlags.push(name === 'animateTransform' ? 2 : 0)
     } else {
       const isStroked = attrOf(raw, 'stroke') != null
       const isFilled = name === 'path' && !stroked && !isStroked && /^#/.test(attrOf(raw, 'fill') ?? '')
-      const tight = isFilled ? tag.replace(/\sd="([^"]*)"/, (_, d) => ` d="${tighter(d)}"`) : tag
-      pieces.push(tight)
+      const tight = isFilled ? tag.replace(TAG_D_RX, (_, d) => ` d="${tighter(d)}"`) : tag
+      tKind.push(1)
+      tStr.push(tight)
+      tName.push(name)
+      tRaw.push(raw)
+      tFlags.push(isSelf ? 1 : 0)
       if (!isSelf) {
-        open.push({ name, raw, tag: tight, at: pieces.length - 1, isStroked })
+        strokeOpen.push(isStroked)
         if (isStroked) stroked++
       }
     }
   }
-  pieces.push(svg.slice(last))
+  if (last < svg.length) {
+    tKind.push(0)
+    tStr.push(svg.slice(last))
+    tName.push('')
+    tRaw.push('')
+    tFlags.push(0)
+  }
+  let prefixRx = prefixPatterns.get(prefix)
+  if (!prefixRx) {
+    if (prefixPatterns.size > 64) prefixPatterns.clear()
+    prefixPatterns.set(prefix, (prefixRx = new RegExp(`(\\sid="|href="#|url\\(#)${prefix}([^")]+)`, 'g')))
+  }
+  for (const blinks of [0, 2, 1]) {
+    const out = passTokens(tKind, tStr, tName, tRaw, tFlags, width, prefix, prefixRx, blinks)
+    if (out.length <= limit) return out
+  }
+  return svg
+}
+
+function passTokens(tKind, tStr, tName, tRaw, tFlags, width, prefix, prefixRx, blinks) {
+  const id = namer()
+  const len = tKind.length
+  const pieces = new Array(len)
+  const open = []
+  for (let i = 0; i < len; i++) {
+    const kind = tKind[i]
+    if (kind === 0) {
+      pieces[i] = tStr[i]
+    } else if (kind === 2) {
+      const el = open.pop()
+      if (el.ring) {
+        pieces[el.at] = el.ring.open + el.tag
+        pieces[i] = tStr[i] + el.ring.close
+      } else {
+        pieces[el.at] = el.tag
+        pieces[i] = tStr[i]
+      }
+    } else if (kind === 3) {
+      pieces[i] = rewrite(tStr[i], tRaw[i], (tFlags[i] & 2) !== 0, open.at(-1), width, id, blinks)
+    } else {
+      const tag = tStr[i]
+      pieces[i] = tag
+      if ((tFlags[i] & 1) === 0) {
+        open.push({ name: tName[i], raw: tRaw[i], tag, at: i, ring: null })
+      }
+    }
+  }
+  const joined = pieces.join('')
+  if (!joined.includes(prefix)) return joined
   const names = new Map()
   const short = (name) => {
-    if (!names.has(name)) names.set(name, id())
-    return names.get(name)
+    let s = names.get(name)
+    if (s === undefined) names.set(name, (s = id()))
+    return s
   }
-  return pieces.join('').replaceAll(new RegExp(`(\\sid="|href="#|url\\(#)${prefix}([^")]+)`, 'g'), (_, lead, name) => `${lead}${short(name)}`)
+  prefixRx.lastIndex = 0
+  return joined.replace(prefixRx, (_, lead, name) => `${lead}${short(name)}`)
 }

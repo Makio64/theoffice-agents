@@ -46,7 +46,9 @@ test('the side pane loads on the App port with the App token and its conversatio
     assert.equal(page.status, 200, `the pane loads as ${host}`)
     const html = await page.text()
     assert.match(html, /<title>The Office<\/title>/)
-    assert.doesNotMatch(html, /Stop dashboard/, 'the App owns the sidecar: the pane cannot stop it')
+    assert.doesNotMatch(html, /id="stop"/, 'the App owns the sidecar')
+    const origin = `http://${host}:${port}`
+    assert.equal((await fetch(`${origin}/shutdown?token=${APP_TOKEN}`, { method: 'POST', headers: { Origin: origin } })).status, 403)
   }
   const snapshot = await fetch(`http://127.0.0.1:${port}/snapshot?token=${APP_TOKEN}&view=live`)
   assert.equal(snapshot.status, 200)

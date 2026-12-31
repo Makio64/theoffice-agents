@@ -165,6 +165,7 @@ function ship(file) {
 }
 try { ship('svg-menu.mjs') } catch { shipped.clear() }
 ship('svg.mjs')
+ship('svg-canvas.mjs')
 const sample = JSON.stringify(samples)
 
 const img = path.join(SITE, 'img')

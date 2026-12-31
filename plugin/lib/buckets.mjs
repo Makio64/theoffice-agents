@@ -22,12 +22,14 @@ export function localDay(ms) {
 let dayLo = 0
 let dayHi = -1
 let dayKey = ''
+let dayLen = 0
 function dayOf(ms) {
   if (ms >= dayLo && ms < dayHi) return dayKey
   const d = new Date(ms)
   dayLo = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   dayHi = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
-  dayKey = localDay(ms)
+  dayLen = dayHi - dayLo
+  dayKey = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
   return dayKey
 }
 
@@ -42,6 +44,34 @@ function dayOf(ms) {
 // The other agents' entries add `ag` (agent id), `par` (a sub's parent session) and fields of their own reader.
 export function newBucket() {
   return { a: 0, p: 0, t: 0, k: {}, e: [], i: 0, o: 0, h: {}, q: {} }
+}
+
+// Count Unicode code points, excluding image/attachment/tool parts. Only numbers
+// survive the reader. No prompt, excerpt or fingerprint goes into the cache.
+function partLength(content) {
+  if (content?.type && content.type !== 'text' && content.type !== 'input_text') return 0
+  const text = typeof content === 'string' ? content : content?.text
+  if (typeof text !== 'string') return 0
+  if (!/[\ud800-\udbff]/.test(text)) return text.length
+  let n = text.length
+  for (let i = 0; i < text.length; i++) if (text.codePointAt(i) > 0xffff) { n--; i++ }
+  return n
+}
+
+export function promptLength(content) {
+  return Array.isArray(content) ? content.reduce((n, part) => n + partLength(part), 0) : partLength(content)
+}
+
+// pn = prompts with measurable text, pl = longest in this day. Keep pn absent
+// on pre-recap buckets even as they grow, so only a recap has to refill them.
+export function addPrompt(b, chars, previous = null) {
+  if (previous == null) {
+    if (b.p === 0) b.pn = 0
+    b.p++
+  }
+  if (!Number.isSafeInteger(b.pn) || !chars) return
+  if (!previous) b.pn++
+  b.pl = Math.max(b.pl ?? 0, (previous ?? 0) + chars)
 }
 
 let lastDay = ''
@@ -61,14 +91,19 @@ export function touch(e, ms, cap = GAP_MS) {
   if (e.prev != null && ms > e.prev) {
     const gap = Math.min(ms - e.prev, cap)
     b.a += gap
-    const d = new Date(ms)
-    const h = d.getHours()
+    let h, q
+    if (dayLen === 86_400_000) {
+      const off = ms - dayLo
+      h = Math.floor(off / 3_600_000)
+      if (b.q) q = h * 4 + Math.floor((off - h * 3_600_000) / 900_000)
+    } else {
+      const d = new Date(ms)
+      h = d.getHours()
+      if (b.q) q = h * 4 + Math.floor(d.getMinutes() / 15)
+    }
     b.h[h] = (b.h[h] ?? 0) + gap
     // a bucket cached without quarters keeps none: half a day of them would replay as half a day of work
-    if (b.q) {
-      const q = h * 4 + Math.floor(d.getMinutes() / 15)
-      b.q[q] = (b.q[q] ?? 0) + gap
-    }
+    if (b.q) b.q[q] = (b.q[q] ?? 0) + gap
   }
   if (e.prev == null || ms > e.prev) e.prev = ms
   if (e.fts == null || ms < e.fts) e.fts = ms

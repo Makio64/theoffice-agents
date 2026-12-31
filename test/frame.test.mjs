@@ -55,7 +55,7 @@ test("the frame's page is the drawing alone, with nothing fetched from elsewhere
   assert.match(script, /smooth=false\b/)
   // the waiting rooms come with the page, so a tab picked shows its own at once however busy the server is
   const roomy = /<script nonce="x">([\s\S]*)<\/script>/.exec(framePage({ nonce: 'x', loaders: { week: '<svg id="w"></svg>', month: '<svg id="m"></svg>' } }))[1]
-  assert.ok(roomy.includes('LOADERS={"week":"\\u003csvg id=\\"w\\">\\u003c/svg>","month":"\\u003csvg id=\\"m\\">\\u003c/svg>"}'), 'as text a page cannot be broken out of')
+  assert.ok(roomy.includes('LOADERS={"week":"\\u003csvg id=\\"w\\"\\u003e\\u003c/svg\\u003e","month":"\\u003csvg id=\\"m\\"\\u003e\\u003c/svg\\u003e"}'), 'as text a page cannot be broken out of')
   assert.match(script, /LOADERS=\{\}/)
   // a tab picked that is not kept: its name, then the pane's waiting room in place of the drawing until its own comes
   // (a screen held upright takes the room drawn narrow for it, which stands bigger across it)
@@ -208,6 +208,27 @@ test("the fit draws a screen's own shape, the building as big as it stands whole
   for (const screen of ['', '2360', '100x100', '9000x1000', 'axb']) assert.throws(() => fitScreen(screen, drawAt), /screen/i)
 })
 
+test('measuring a live floor plan saves full draws, with a fallback when the SVG budget changes a height', () => {
+  const screen = '2360x1640'
+  const estimate = () => 520
+  let draws = 0
+  const building = height => ({ width, minHeight = 0 }) => {
+    draws++
+    return `<svg viewBox="0 0 ${width / 2} ${Math.max(minHeight / 2, height(width / 2))}"></svg>`
+  }
+  const expected = fitScreen(screen, building(estimate))
+  const full = draws
+  draws = 0
+  assert.deepEqual(fitScreen(screen, building(estimate), { measure: estimate }), expected)
+  assert.ok(draws <= 4 && draws < full, `painted ${draws} times instead of ${full}`)
+  // The size budget might drop the line at the proposed boundary, or cap desks only below it.
+  for (const height of [() => 479, across => across < expected.narrowest ? 450 : 520]) {
+    const normal = fitScreen(screen, building(height))
+    assert.notEqual(normal.narrowest, expected.narrowest)
+    assert.deepEqual(fitScreen(screen, building(height), { measure: estimate }), normal)
+  }
+})
+
 test('a screen held upright gets the upright plan of a view that has one, where the wide plan would leave it to the sky', () => {
   // a Month: its two rooms side by side from 452 art pixels across, 420 high; one over the other under that, 671 high,
   // and at any width when it is asked to stand (`tall`)
@@ -248,7 +269,9 @@ test('a screen gets the whole picture drawn to its shape, and the same office is
   assert.deepEqual(first.fit, { width: wide * 2, minHeight: high * 2 })
   assert.ok(Number.isInteger(first.fitAt) && first.fitAt <= wide, 'where it fitted, for the next drawing')
   // the building itself stands whole in it, and takes most of its height
-  const own = /viewBox="0 0 \d+ (\d+)"/.exec((await import('../plugin/lib/svg.mjs')).renderSvg(clone(SAMPLE), { view: 'all', width: wide * 2, liveClock: true, clockAt: Date.parse(SAMPLE.now.iso) }))
+  const { liveFrameHeight, renderSvg } = await import('../plugin/lib/svg.mjs')
+  const own = /viewBox="0 0 \d+ (\d+)"/.exec(renderSvg(clone(SAMPLE), { view: 'all', width: wide * 2, liveClock: true, clockAt: Date.parse(SAMPLE.now.iso) }))
+  assert.equal(liveFrameHeight(SAMPLE, { width: wide * 2 }), Number(own[1]), 'the live plan includes the height of the commits line')
   assert.ok(Number(own[1]) <= high && Number(own[1]) >= 0.85 * high, `the building is ${own[1]} of ${high} rows`)
   const card = await renderDashboard({ view: 'live', range: 'week', back: 0 }, { collectFacts, now: Date.parse(SAMPLE.now.iso) })
   assert.doesNotMatch(card.svg, /<svg[^>]*style="background:/, 'the pane\'s drawing is the card it was')

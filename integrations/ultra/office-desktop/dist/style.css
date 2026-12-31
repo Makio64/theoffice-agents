@@ -1,0 +1,189 @@
+:root {
+  color-scheme: dark light;
+  --bg: #141722;
+  --panel: #1a1f2e;
+  --ink: #e9e4d8;
+  --muted: #9c968a;
+  --line: #343b4e;
+  --plate: #252936;
+  --accent: #f4ce65;
+  --ok: #78c27a;
+  --warn: #f97316;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.console { display: flex; flex-direction: column; }
+.deck { position: relative; line-height: 0; }
+.deck > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+.keys { position: absolute; inset: 0; }
+.keys > button {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.keys > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.plain .deck > img { display: none; }
+.plain .keys { position: static; display: flex; flex-wrap: wrap; gap: 6px; padding: 3px 0; line-height: 18px; }
+.plain .keys > button {
+  position: static;
+  color: var(--ink);
+  font-size: 12px;
+  background: var(--plate);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 10px;
+}
+.plain .keys > button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #241c0d;
+  font-weight: 700;
+}
+
+.studio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.studio-left, .studio-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex-shrink: 0;
+}
+.dot.live { background: var(--ok); }
+.dot.sample { background: var(--warn); }
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--plate);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.studio label, .studio button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11px/16px ui-monospace, Menlo, monospace;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-height: 28px;
+  padding: 2px 9px;
+  background: var(--plate);
+}
+.studio select {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: var(--plate);
+  border: none;
+  padding: 1px 0;
+  outline: none;
+}
+.studio button { cursor: pointer; }
+.studio button:hover, .studio label:hover { border-color: var(--accent); }
+.studio button[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.stage { margin-top: 2px; }
+.drawing {
+  width: 100%;
+  max-width: 1088px;
+  margin: 0 auto;
+  line-height: 0;
+}
+.drawing canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 8px;
+}
+.drawing svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.drawing [data-conversation] { cursor: pointer; outline: none; }
+.drawing button[data-conversation]:focus-visible { outline: 2px solid #ffe899; outline-offset: -2px; }
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+.muted { color: var(--muted); white-space: nowrap; }
+
+#notice:not(:empty) {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90vw;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--plate);
+  color: var(--ink);
+  box-shadow: 0 3px 12px #0006;
+  pointer-events: none;
+}

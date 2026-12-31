@@ -751,6 +751,13 @@ html[data-theme="night"] .inspector-note {
   overflow: visible !important;
   scroll-margin-top: 16px;
   border-top: 5px solid #8d7860;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
+}
+
+.activity-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
 }
 
 .workspace-panel[hidden] {
@@ -864,6 +871,8 @@ dialog > p,
   max-width: 1088px;
   margin-left: 0;
   margin-right: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 360px;
 }
 
 .website-content .eyebrow,

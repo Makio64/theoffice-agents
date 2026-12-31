@@ -113,8 +113,10 @@ html[data-sky="night"] .nb .d, html[data-sky="day"] .nb .n { display: none; }
 /* the night's lights: stars twinkling, windows going out and back on, beacons blinking */
 .tw { animation: tw var(--t, 6s) steps(1) var(--dl, 0s) infinite; }
 .blink { animation: tw 1.6s steps(1) var(--dl, 0s) infinite; }
-@keyframes tw { 0%, 62% { visibility: visible; } 63%, 100% { visibility: hidden; } }
+@keyframes tw { 0%, 62% { opacity: 1; } 63%, 100% { opacity: 0; } }
 .twk { animation: twk var(--t, 3s) steps(1) var(--dl, 0s) infinite; }
+.twk-layer { position: absolute; left: 0; top: 0; will-change: opacity; animation: twk 3.2s steps(1) infinite; }
+.twk-b { animation-delay: -1.6s; }
 @keyframes twk { 0%, 54% { opacity: 1; } 55%, 79% { opacity: .3; } 80%, 100% { opacity: 1; } }
 
 /* ---------------------------------------------------------------- the header, over the sky */
@@ -190,10 +192,12 @@ html[data-sky="day"] .toggle { --sun1: #f6d860; --sun0: #fff0a8; --sun2: #e8a838
   background: var(--board, #17120e) padding-box;
   text-align: center;
 }
-.bulbs { flex: none; height: 8px; background: var(--bulbs-a) 0 0 / 32px 8px repeat-x; animation: marquee 1.2s steps(1) infinite; }
+.bulbs { position: relative; flex: none; height: 8px; background: var(--bulbs-a) 0 0 / 32px 8px repeat-x; }
+.bulbs::before { content: ''; position: absolute; inset: 0; background: var(--bulbs-b) 0 0 / 32px 8px repeat-x; opacity: 0; animation: marquee 1.2s steps(1) infinite; }
 .bulbs.top { margin-top: 6px; }
-.bulbs.bottom { margin-top: auto; margin-bottom: 6px; animation-delay: -.6s; }
-@keyframes marquee { 0%, 100% { background-image: var(--bulbs-a); } 50% { background-image: var(--bulbs-b); } }
+.bulbs.bottom { margin-top: auto; margin-bottom: 6px; }
+.bulbs.bottom::before { animation-delay: -.6s; }
+@keyframes marquee { 50% { opacity: 1; } }
 .neon { --nw: 380px; width: var(--nw); margin: 6px 0 0 round(down, (100% - var(--nw)) / 2, 2px); }
 .neon .narrow { display: none; }
 .ng1 { fill: var(--ng1, #584717); }
@@ -268,7 +272,7 @@ html[data-typing] .term .line.on { visibility: visible; animation: none; }
 .prop.pigeon { top: -8px; }
 .beacon { fill: var(--beacon); animation: beacon 1.6s steps(1) infinite; }
 html[data-sky="day"] .beacon { animation: none; }
-@keyframes beacon { 50% { fill: #5a2420; } }
+@keyframes beacon { 50% { opacity: .35; } }
 .parapet { height: 18px; z-index: 2; background: var(--brick) 0 2px / 32px 24px, #5a4334; }
 .parapet::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 2px; background: #2f241e; }
 .spill {

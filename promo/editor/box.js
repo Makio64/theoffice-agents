@@ -12,7 +12,9 @@ export const BOX = { x: 25, y: 1265, w: 1030, h: 210, px: 5, font: 40, line: 60 
 export const TYPE = { at: 0.15, cps: 36 }
 export const INK = { edge: '#0b0a09', rule: '#ece2cd', board: '#1f1a16', lit: '#2e2721', text: '#ece2cd', key: '#ffd23f' }
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
+const safeColor = (v, fallback = INK.key) => (/^#[\da-f]{3,8}$/i.test(String(v ?? '')) ? String(v) : fallback)
 const rects = (list, fill, op) => list.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${op ? ` fill-opacity="${op}"` : ''}/>`).join('')
 
 /**
@@ -55,12 +57,12 @@ export const doneAt = (c) => {
  * `c.fx` an entrance (the first page's).
  */
 export function boxHtml(c) {
-  const at = c.at ?? TYPE.at, cps = c.cps ?? TYPE.cps, done = doneAt(c)
+  const at = num(c.at, TYPE.at), cps = num(c.cps, TYPE.cps) || TYPE.cps, done = num(doneAt(c), at)
   const text = letters(c).map((l) => (l.ch === '\n' ? '<br>' : `<span${l.key ? ` style="color:${INK.key}"` : ''}>${l.ch === ' ' ? '&nbsp;' : esc(l.ch)}</span>`)).join('')
   const pad = 7 * BOX.px
   // a later page of the shot: shown from `show` to `hide` (seconds of the shot), over the one before it
-  const span = c.show != null || c.hide != null ? ` data-show="${c.show ?? -1}"${c.hide != null ? ` data-hide="${c.hide}"` : ''}` : ''
-  return `<div class="bx"${c.fx ? ` data-fx="${c.fx}"` : ''}${span} style="position:absolute;left:${BOX.x}px;top:${c.top ?? BOX.y}px;width:${BOX.w}px;height:${BOX.h}px">${frame()}` +
+  const span = c.show != null || c.hide != null ? ` data-show="${num(c.show, -1)}"${c.hide != null ? ` data-hide="${num(c.hide, 0)}"` : ''}` : ''
+  return `<div class="bx"${c.fx ? ` data-fx="${esc(c.fx)}"` : ''}${span} style="position:absolute;left:${BOX.x}px;top:${num(c.top, BOX.y)}px;width:${BOX.w}px;height:${BOX.h}px">${frame()}` +
     `<div data-reveal="${at},${cps}" style="position:absolute;left:${pad}px;right:${pad}px;top:${(BOX.h - 2 * BOX.line) / 2}px;font:${BOX.font}px/${BOX.line}px 'Press Start 2P',monospace;` +
     `color:${INK.text};white-space:nowrap;-webkit-font-smoothing:none">${text}</div>` +
     `<div data-show="${done}" data-blink="${done},0.6" style="position:absolute;right:${6 * BOX.px}px;bottom:${5 * BOX.px}px;line-height:0">${MORE}</div></div>`
@@ -74,8 +76,8 @@ const CARD = { px: 4, font: 24, line: 36, pad: 18 }
 export function cardHtml(c) {
   // a big card's type at 32 px, 4 px a pixel of it, as crisp as the box's
   const font = c.big ? 32 : CARD.font, line = c.big ? 48 : CARD.line, px = CARD.px
-  const row = (text, color, size) => `<div style="color:${color};font-size:${size}px;line-height:${line}px;white-space:nowrap">${esc(text)}</div>`
-  return `<div${c.at != null ? ` data-fx="pop:${c.at}:0.25"` : ''} style="position:absolute;left:${c.x}px;top:${c.y}px;padding:${CARD.pad - 6}px ${CARD.pad}px;` +
+  const row = (text, color, size) => `<div style="color:${safeColor(color, INK.text)};font-size:${size}px;line-height:${line}px;white-space:nowrap">${esc(text)}</div>`
+  return `<div${c.at != null ? ` data-fx="pop:${num(c.at, 0)}:0.25"` : ''} style="position:absolute;left:${num(c.x, 0)}px;top:${num(c.y, 0)}px;padding:${CARD.pad - 6}px ${CARD.pad}px;` +
     `background:${INK.board};border:${px}px solid ${INK.rule};box-shadow:0 0 0 ${px}px ${INK.edge},${2 * px}px ${2 * px}px 0 ${px}px rgba(0,0,0,.45);` +
     `font-family:'Press Start 2P',monospace;-webkit-font-smoothing:none">` +
     `${row(c.title, c.color ?? INK.key, font)}${c.text ? row(c.text, INK.text, Math.round(font * 0.84)) : ''}</div>`
@@ -91,9 +93,9 @@ export const clockText = (minutes, day = '', on = true) => {
   return `${day ? `<span style="color:${INK.rule};opacity:.7">${esc(day)}</span> ` : ''}${hh}<span${on ? '' : ' style="visibility:hidden"'}>:</span>${mm}`
 }
 export function clockHtml(c) {
-  const px = 3
-  return `<div data-clock="${c.from},${c.rate},${c.step ?? 5}" data-day="${esc(c.day ?? '')}" style="position:absolute;left:${c.x}px;top:${c.y}px;padding:6px 12px;` +
+  const px = 3, from = num(c.from, 0), rate = num(c.rate, 1), step = num(c.step, 5) || 5
+  return `<div data-clock="${from},${rate},${step}" data-day="${esc(c.day ?? '')}" style="position:absolute;left:${num(c.x, 0)}px;top:${num(c.y, 0)}px;padding:6px 12px;` +
     `background:${INK.board};border:${px}px solid ${INK.rule};box-shadow:0 0 0 ${px}px ${INK.edge},${2 * px}px ${2 * px}px 0 ${px}px rgba(0,0,0,.45);` +
     `font:24px/32px 'Press Start 2P',monospace;color:${INK.key};-webkit-font-smoothing:none;white-space:nowrap">` +
-    `${clockText(Math.floor(c.from / (c.step ?? 5)) * (c.step ?? 5), c.day)}</div>`
+    `${clockText(Math.floor(from / step) * step, c.day)}</div>`
 }
