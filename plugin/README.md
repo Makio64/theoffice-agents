@@ -30,7 +30,7 @@ The menu bar, browser, Codex and Antigravity share one local dashboard for your 
 
 For a separate dashboard, specify an explicit port (`--port 0` chooses a free port). In that window, **Stop server** turns off activity tracking across tabs. **Restart server** brings the office back for up to 30 minutes after you stop, or less with a shorter idle timeout. After that, open The Office again.
 
-Open **Your Agent Recap** for a pixel-art story of your year: the busiest teams and projects, percentages by agent and kind of work, your busiest day with everyone who worked it, longest measured prompt, longest active session and work streaks. The recap reads local history on demand. It counts characters without displaying prompt text. **Share** on every card copies or saves its picture and starts a post on X or LinkedIn. Project names stay hidden unless you show them, and nothing is sent until you post it.
+Open **Your Agent Recap** for a pixel-art story of your year: the busiest teams and projects, percentages by agent and kind of work, your busiest day with everyone who worked it, longest measured prompt, longest active session and work streaks. The recap reads local history on demand. It counts characters without displaying prompt text. **Share** on every card makes a short video of it, saves it and starts a post on X or LinkedIn. Project names stay hidden unless you show them, and nothing is sent until you post it.
 
 ## Meet the cast
 

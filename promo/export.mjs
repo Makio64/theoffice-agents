@@ -67,7 +67,7 @@ const finiteNum = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) :
  * the music under it (a sidechain compressor) and the effects go over both. Two passes: the mix, then its loudness
  * measured and set in one linear step, so nothing pumps.
  */
-function mixTrack(cues, duration, dir) {
+export function mixTrack(cues, duration, dir) {
   const durTotal = Math.max(0.05, finiteNum(duration, 1))
   const raw = path.join(dir, 'mix.wav'), out = path.join(dir, 'mix-14.wav')
   const inputs = [], parts = [], buses = { voice: [], music: [], sfx: [] }

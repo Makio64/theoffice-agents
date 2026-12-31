@@ -8,8 +8,9 @@
 // (lib/recap-quiz.mjs) and three come out of a poster (lib/recap-poster.mjs), the first time they are met; the lift goes
 // between all the others.
 //
-// Any card can be shared: its key opens a sheet over the screen with the picture as it would go out and the words of a post
-// (lib/recap-share.mjs). Nothing leaves this computer by itself: the reader copies the picture, saves it, or starts a post.
+// Any card can be shared: its key opens a sheet over the screen with the card's film as it would go out (lib/recap-film.mjs),
+// or its picture where the browser cannot film, and the words of a post (lib/recap-share.mjs). Nothing leaves this computer
+// by itself: the reader saves the film, hands it to an app, or starts a post.
 import { recapFacts } from './recap-facts.mjs'
 import { recapTracks } from './recap-tracks.mjs'
 import { H, Sheet, W, clamp, ease, lerp } from './recap-stage.mjs'
@@ -17,6 +18,7 @@ import { dress, signal } from './recap-set.mjs'
 import { CALL, SCENES, carried, frame, ride, ticker } from './recap-scenes.mjs'
 import { ROUND } from './recap-quiz.mjs'
 import { LEAVE, OPENING, lookOf, opens, tell } from './recap-poster.mjs'
+import { FILM, film, filming } from './recap-film.mjs'
 import { NAMED, PICTURE, POSTS, framed, postOf, unnamed } from './recap-share.mjs'
 import { press, settle, slid, spotAt, untouched } from './recap-touch.mjs'
 import { maskOf, onForeign } from './recap-type.mjs'
@@ -173,6 +175,7 @@ html:has(#office-recap[open]){overflow:hidden}
 #office-recap .sheet .post{flex:1;font-size:12px;overflow-wrap:anywhere;white-space:pre-line}
 #office-recap .sheet .ways{display:flex;flex-wrap:wrap;gap:calc(3*var(--u))}
 #office-recap .sheet .ways>*{flex:1 1 auto}
+#office-recap .sheet [aria-disabled=true]{opacity:.5;cursor:default}
 #office-recap .sheet .done{min-height:1.5em;color:#a6ff5c}
 #office-recap .sheet .done[data-bad=true]{color:#ffc55c}
 #office-recap[data-keys=few] .share svg+svg{display:none}
@@ -300,8 +303,9 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
     return el
   })
   const copies = button('Copy the picture', () => { copyPicture().then((ok) => (ok ? done('Picture copied.') : done('Could not copy it here. Save it instead.', true))) }, '', lettering('Copy picture'))
+  const keep = button('Save the video of this card', () => saveFilm() && done('Saved to your downloads.'), 'save', lettering(DISK), lettering('Save video'))
   const save = button('Save PNG of this card', download, 'save', lettering(DISK), lettering('Save PNG'))
-  ways.append(...(thumb ? [pass, ...posts] : [...posts, pass]), copies, save)
+  ways.append(...(thumb ? [pass, ...posts] : [...posts, pass]), keep, copies, save)
   sheet.append(out, ways, told)
   screen.append(sheet)
 
@@ -321,6 +325,8 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   let poked = -1
   // whether a shared picture goes without its projects' names: it does until the reader says so
   let bare = true
+  // the shared card's film: how the browser films (null: it cannot), whether it is at it, and the file. A new `take` ends the last
+  let camera, take = 0, shooting = false, reel = null, rolled = 0, rollOf = null
 
   // ---- the screen
 
@@ -417,7 +423,7 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
       if (stripLeft <= 0) strips = null
     }
     if (!lift) goOn(dt)
-    draw()
+    sheet.hidden ? draw() : roll(dt)
   }
   // what time does by itself: what was pulled goes home, and a round of guessing ends in its card
   function goOn(dt) {
@@ -748,6 +754,7 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   function shut() {
     if (sheet.hidden) return
     sheet.hidden = true
+    take++
     share.setAttribute('aria-expanded', 'false')
     share.focus?.()
   }
@@ -764,28 +771,72 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
       named.children[0].replaceChildren(lettering(bare ? TICKED : OPEN), lettering('Hide names'))
     }
     save.hidden = !saves
-    copies.hidden = !saves || !window.ClipboardItem || !navigator.clipboard?.write
-    pass.hidden = !saves || !sends()
+    rolled = 0
+    rollOf = still ? null : scene()
+    shoot()
+  }
+  // the ways out there are: with the film while there is one or it is being made, else with the picture
+  function waysOut() {
+    const films = shooting || reel
+    keep.hidden = !films
+    copies.hidden = Boolean(films) || !saves || !window.ClipboardItem || !navigator.clipboard?.write
+    pass.hidden = !saves || !sends(films ? FILM.type : 'image/png')
+    keep.disabled = pass.disabled = shooting
+    for (const el of posts) el.setAttribute('aria-disabled', String(shooting))
+  }
+  // said a fifth at a time: a screen reader hears each of them
+  const filmed = (k) => { const words = `Filming… ${Math.floor(k * 5) * 20}%`; if (told.textContent !== words) done(words) }
+  /** Films the card in the sheet, ahead of the key that sends it: a browser lets a page save and share only as a key goes down. */
+  async function shoot() {
+    const mine = ++take, stopped = () => mine !== take || !modal.open
+    reel = null
+    shooting = saves && camera !== null && Boolean(window.VideoEncoder)
+    waysOut()
+    if (!shooting) return
+    const big = document.createElement('canvas'), width = PICTURE.w * FILM.scale, height = PICTURE.h * FILM.scale
+    try {
+      camera ??= await filming(width, height)
+      if (stopped()) return
+      if (camera) {
+        const at = scene()
+        reel = await film(camera, (n) => enlarged(big, at(n ? n / FILM.fps : null), FILM.scale), { stopped, onProgress: (k) => { if (!stopped()) filmed(k) } })
+      }
+    } catch { camera = null } finally {
+      big.width = big.height = 0
+      if (!stopped()) { shooting = false; waysOut(); done() }
+    }
+  }
+  /** The card that is on as a film shows it: its picture at a second, or whole (null). */
+  function scene() {
+    const item = tracks[index], art = new Sheet(), whole = SCENES[item.id].done, crew = crewOf(data)
+    const state = { ...cardState(index, open()), play: { ...untouched(), at: null }, spots: [], still: false }
+    return (t) => { frame(art, item.id, t ?? whole, state); return framed(art, crew) }
+  }
+  /** Plays it in the sheet. */
+  function roll(dt) {
+    rolled = (rolled + dt) % FILM.seconds
+    if (rollOf) enlarged(proof, rollOf(rolled), 3)
   }
   // whether this browser hands pictures to other apps
-  const sends = () => { try { return Boolean(navigator.canShare?.({ files: [new File([], 'card.png', { type: 'image/png' })] })) } catch { return false } }
-  const fileName = () => `agent-recap-${year}-${tracks[index].id}${data.partial === true ? '-partial' : ''}.png`
+  const sends = (type) => { try { return Boolean(navigator.canShare?.({ files: [new File([], `card.${type.slice(6)}`, { type })] })) } catch { return false } }
+  const fileName = (type = 'png') => `agent-recap-${year}-${tracks[index].id}${data.partial === true ? '-partial' : ''}.${type}`
+  // the year as it is shown outside: its projects numbered, unless the reader said otherwise
+  const open = () => { if (!bare) return undefined; const blank = unnamed(data); return { data: blank, tracks: recapTracks(blank, kit), facts: recapFacts(blank, kit) } }
   // The card as it stands, or as it ends if it is still being told, in the office's frame; `k` pixels to one of the art's.
   function shared(to, k = EXPORT) {
     const item = tracks[index], art = new Sheet(), at = on.name === item.id ? clock() : 0
-    let of
-    if (bare) { const blank = unnamed(data); of = { data: blank, tracks: recapTracks(blank, kit), facts: recapFacts(blank, kit) } }
-    frame(art, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(index, of), still: true })
-    const plain = document.createElement('canvas')
-    plain.width = PICTURE.w
-    plain.height = PICTURE.h
-    copy(plain, framed(art, crewOf(data)))
-    to.width = PICTURE.w * k
-    to.height = PICTURE.h * k
+    frame(art, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(index, open()), still: true })
+    return enlarged(to, framed(art, crewOf(data)), k)
+  }
+  const plain = document.createElement('canvas')
+  plain.width = PICTURE.w
+  plain.height = PICTURE.h
+  function enlarged(to, sheet, k) {
+    copy(plain, sheet)
     const c = to.getContext('2d')
+    if (to.width !== PICTURE.w * k) { to.width = PICTURE.w * k; to.height = PICTURE.h * k }
     c.imageSmoothingEnabled = false
     c.drawImage(plain, 0, 0, to.width, to.height)
-    plain.width = plain.height = 0
     return to
   }
   const blobOf = async () => {
@@ -796,9 +847,20 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   async function copyPicture() {
     try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blobOf() })]); return true } catch { return false }
   }
-  // A site's own form takes words but no picture: it is copied first, for the reader to paste.
+  function saveFilm() {
+    const link = element('a'), url = URL.createObjectURL(reel)
+    link.download = fileName('mp4')
+    link.href = url
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+    return true
+  }
+  // A site's own form takes words but no film nor picture: the film is saved first, for the reader to add, or the picture
+  // copied, for them to paste.
   let going = ''
   async function start(e, link, where) {
+    if (shooting) { e.preventDefault(); return }
+    if (reel) { saveFilm(); done(`Video saved: add it to your post on ${where}.`); return }
     if (going === 'out' || copies.hidden) return
     e.preventDefault()
     if (going) return
@@ -809,7 +871,10 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
     try { link.click() } finally { going = '' }
   }
   async function hand() {
-    try { await navigator.share({ files: [new File([await blobOf()], fileName(), { type: 'image/png' })], text: post.textContent }) } catch (error) {
+    try {
+      const file = reel ? new File([reel], fileName('mp4'), { type: FILM.type }) : new File([await blobOf()], fileName(), { type: 'image/png' })
+      await navigator.share({ files: [file], text: post.textContent })
+    } catch (error) {
       if (error?.name !== 'AbortError') done('Could not share it from here. Save it instead.', true)
     }
   }

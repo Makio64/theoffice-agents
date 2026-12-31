@@ -11,8 +11,8 @@ export const painted = []
 const say = Sheet.prototype.say
 Sheet.prototype.say = function (words, ...rest) { painted.push(String(words)); return say.call(this, words, ...rest) }
 
-/** Opens the recap on a page of its own; `still`, for a reader who wants no motion; `clipboard`, whether pictures can be copied. */
-export function overlay(t, fetchYear, { still = true, pixels = 1, clipboard = false, ...options } = {}) {
+/** Opens the recap on a page of its own; `still`, for a reader who wants no motion; `clipboard`, whether pictures can be copied; `page`, what else its window has. */
+export function overlay(t, fetchYear, { still = true, pixels = 1, clipboard = false, page: more = {}, ...options } = {}) {
   const copied = [], downloads = [], saved = [], frames = [], doc = new EventTarget(), win = new EventTarget(), timers = new Map(), asked = []
   let id = 0
   class Node extends EventTarget {
@@ -53,7 +53,7 @@ export function overlay(t, fetchYear, { still = true, pixels = 1, clipboard = fa
   doc.createElementNS = (_, tag) => new Node(tag)
   doc.body = new Node('body')
   doc.getElementById = (id) => doc.body.children.find((n) => n.id === id)
-  Object.assign(win, { matchMedia: () => ({ matches: still }), innerWidth: 1200, innerHeight: 900, devicePixelRatio: pixels })
+  Object.assign(win, { matchMedia: () => ({ matches: still }), innerWidth: 1200, innerHeight: 900, devicePixelRatio: pixels, ...more })
   if (clipboard) win.ClipboardItem = class { constructor(types) { this.types = types } }
   let loop = null, now = 1000
   const page = {

@@ -191,7 +191,7 @@ const PURE_LIB_MODULES: &[&str] = &[
     "activity.mjs", "cast.mjs", "conversation-list.mjs", "format.mjs",
     "live-moments.mjs", "model.mjs", "month-player.mjs", "period.mjs",
     "recap-arcade.mjs", "recap-atlas.mjs", "recap-busiest.mjs", "recap-calendar.mjs", "recap-cards.mjs",
-    "recap-facts.mjs", "recap-player.mjs", "recap-poster.mjs", "recap-quiz.mjs",
+    "recap-facts.mjs", "recap-film.mjs", "recap-player.mjs", "recap-poster.mjs", "recap-quiz.mjs",
     "recap-scenes.mjs", "recap-set.mjs", "recap-share.mjs", "recap-stage.mjs", "recap-titles.mjs",
     "recap-touch.mjs", "recap-tracks.mjs", "recap-type.mjs",
     "svg-beat.mjs", "svg-canvas.mjs", "svg-client.mjs", "svg-console.mjs", "svg-cowork.mjs",
