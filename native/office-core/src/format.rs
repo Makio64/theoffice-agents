@@ -773,7 +773,9 @@ mod tests {
     #[cfg(feature = "labels")]
     #[test]
     fn redacts_common_secret_shapes() {
-        assert!(!redact("OPENAI=sk-proj-1234567890abcdefghijklmnop").contains("1234567890"));
+        // Assemble the fake key so deploy scanners can still flag real keys in source.
+        let sample = concat!("OPENAI=sk-proj-", "1234567890abcdefghijklmnop");
+        assert!(!redact(sample).contains("1234567890"));
         assert!(!redact("ghp_1234567890abcdefghij12345").contains("abcdefghij"));
         assert!(!redact("curl https://alice:s3cr3t@example.com/a").contains("s3cr3t"));
         assert!(!redact("Authorization: Bearer supersecrettoken123").contains("supersecrettoken"));
