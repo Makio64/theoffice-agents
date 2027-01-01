@@ -215,7 +215,7 @@ static NSString *findNativeDaemonExecutable(NSBundle *bundle, NSString *script) 
     return nil;
 }
 
-static BOOL launchNativeDaemon(NSString *daemonPath, OfficeDashboardInfo *out, pid_t *outDaemonPid) {
+static BOOL launchNativeDaemon(NSString *daemonPath, NSString *node, OfficeDashboardInfo *out, pid_t *outDaemonPid) {
     int pipefd[2];
     if (pipe(pipefd) != 0) return NO;
     (void)fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
@@ -243,8 +243,26 @@ static BOOL launchNativeDaemon(NSString *daemonPath, OfficeDashboardInfo *out, p
         "--print-ready",
         NULL
     };
+    // Login items inherit a minimal PATH. Pass the installed Node path only
+    // to the daemon, for its on-demand history reader.
+    char **childEnv = NULL;
+    __attribute__((objc_precise_lifetime)) NSString *nodeEnv = nil;
+    if ([node isKindOfClass:[NSString class]] && node.isAbsolutePath) {
+        nodeEnv = [@"THEOFFICE_NODE=" stringByAppendingString:node];
+        size_t count = 0;
+        while (environ[count]) count++;
+        childEnv = calloc(count + 2, sizeof(*childEnv));
+        if (childEnv) {
+            size_t n = 0;
+            for (size_t i = 0; i < count; i++) {
+                if (strncmp(environ[i], "THEOFFICE_NODE=", 15) != 0) childEnv[n++] = environ[i];
+            }
+            childEnv[n] = (char *)nodeEnv.UTF8String;
+        }
+    }
     pid_t pid = -1;
-    int err = posix_spawn(&pid, exec_c, &actions, &attr, argv, environ);
+    int err = posix_spawn(&pid, exec_c, &actions, &attr, argv, childEnv ?: environ);
+    free(childEnv);
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
     close(pipefd[1]);
@@ -306,7 +324,7 @@ static BOOL launchDashboard(OfficeDashboardInfo *out, pid_t *outDaemonPid) {
 
     if (useNativeDaemon) {
         NSString *daemonPath = findNativeDaemonExecutable(bundle, script);
-        if (daemonPath && launchNativeDaemon(daemonPath, out, outDaemonPid)) return YES;
+        if (daemonPath && launchNativeDaemon(daemonPath, node, out, outDaemonPid)) return YES;
     }
 
     if (![node isKindOfClass:[NSString class]] || ![script isKindOfClass:[NSString class]]) return NO;

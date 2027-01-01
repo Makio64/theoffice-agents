@@ -449,3 +449,91 @@ test('Codex accepting an async question is not a user answer, even across a larg
   assert.equal(refreshActivity(later, [file]).live.counts.waiting, 0)
   assert.equal((await read({})).live.counts.waiting, 0)
 })
+
+test('client-rendered Live keeps distinct actions and groups for equal display IDs across accounts', async t => {
+  const { read } = office(t)
+  const opened = []
+  let now = new Date().setMinutes(11, 0, 0)
+  let state = 'working'
+  const sample = await read({ deskSources: true })
+  const desk = sample.live.desks.find(d => d[DESK_SOURCE]?.id === codex)
+  const app = await startDashboard({
+    watcher: null, preferenceFile: null, cacheMs: 0,
+    opener: target => { opened.push(target);return 'opened' },
+    collectFacts: () => {
+      const iso = new Date(now).toISOString()
+      const desks = ['personal', 'work'].map((account, i) => ({
+        ...desk, account, state: i ? state : 'working',
+        [DESK_SOURCE]: { ...desk[DESK_SOURCE], id: codex + i, home: '/private/' + account },
+      }))
+      return { ...sample, now: { ...sample.now, iso }, generated_at: iso, range: { ...sample.range, to: iso }, live: { ...sample.live, desks } }
+    },
+  })
+  t.after(() => app.close())
+  const url = route(app.url, 'facts')
+  const first = await fetch(url)
+  const revision = first.headers.get('x-office-revision')
+  const data = await first.json()
+  const handles = data.live.desks.map(d => d.conversation.key)
+  assert.equal(new Set(handles).size, 2)
+  assert.deepEqual(new Set(data.groups.flatMap(g => g.conversations.map(row => row.key))), new Set(handles))
+  assert.doesNotMatch(JSON.stringify(data), /\/private\/|project_path|01a17487-0000-7000-8000-/)
+  for (const key of handles) assert.equal((await request(app.url, key)).status, 204)
+  assert.deepEqual(opened.map(target => target.id), [codex + '0', codex + '1'])
+  const conditional = () => fetch(url, { headers: { 'X-Office-Revision': revision } })
+  now += 5000
+  assert.equal((await conditional()).status, 204, 'the scan time alone does not remount the floor')
+  state = 'asking'
+  const next = await conditional()
+  assert.equal(next.status, 200)
+  const [firstRow] = (await next.json()).groups[0].conversations
+  assert.equal(firstRow.state, 'asking')
+  assert.equal(firstRow.key, handles[1])
+  url.searchParams.set('view', 'week')
+  const week = await (await fetch(url)).json()
+  assert.equal(week.groups, undefined)
+  assert.ok(week.live.desks.every(d => !d.conversation))
+})
+
+test('a fresh snapshot reused by /facts carries the same interactive desks', async t => {
+  const { read, reads } = office(t)
+  const app = await startDashboard({ collectFacts: read, opener: () => 'opened', watcher: null, preferenceFile: null })
+  t.after(() => app.close())
+  const first = await (await fetch(route(app.url, 'snapshot'))).json()
+  const response = await fetch(route(app.url, 'facts'))
+  const facts = await response.json()
+  assert.equal(reads.length, 1)
+  assert.equal(response.headers.get('x-office-revision'), first.revision)
+  assert.deepEqual(facts.groups, first.groups)
+  const targets = facts.live.desks.map(d => d.conversation?.key).filter(Boolean)
+  assert.equal(targets.length, 2)
+  assert.deepEqual(new Set(targets), new Set(keys(first.svg)))
+})
+
+test('only cold Live can request a first floor, then the full history replaces it with stable actions', async t => {
+  const { file } = office(t)
+  const root = file.split(path.sep + '.codex' + path.sep)[0]
+  const cache = path.join(root, 'cache')
+  const previous = process.env
+  process.env = { ...previous, THEOFFICE_HOME: root, THEOFFICE_CLAUDE_DIR: path.join(root, '.claude'),
+    THEOFFICE_CACHE_DIR: cache, THEOFFICE_AGENTS: 'codex', THEOFFICE_NO_GIT: '1', THEOFFICE_NO_NOVI: '1' }
+  t.after(() => { process.env = previous })
+  const start = () => startDashboard({ watcher: null, preferenceFile: null, opener: () => 'opened' })
+  const app = await start()
+  t.after(() => app.close())
+  const preview = { headers: { 'X-Office-Preview': '1' } }
+  const first = await (await fetch(route(app.url, 'snapshot'), preview)).json()
+  assert.equal(first.first_light, true)
+  assert.equal(keys(first.svg).length, 1)
+  assert.equal(first.groups[0].conversations[0].key, keys(first.svg)[0])
+  assert.ok(!fs.existsSync(path.join(cache, 'cache-v1.json')))
+  const full = await (await fetch(route(app.url, 'facts'))).json()
+  assert.equal(full.first_light, undefined)
+  assert.equal(full.live.desks[0].conversation.key, keys(first.svg)[0])
+  assert.ok(full.totals.sessions > 0)
+  assert.ok(fs.existsSync(path.join(cache, 'cache-v1.json')))
+  await app.close()
+  const warm = await start()
+  t.after(() => warm.close())
+  assert.equal((await (await fetch(route(warm.url, 'snapshot'), preview)).json()).first_light, undefined)
+})

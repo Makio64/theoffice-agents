@@ -7,6 +7,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { collect } from '../plugin/lib/collect.mjs'
+import { buildFakeClaude, cleanup, FROZEN, SID } from './helpers/fake-claude.mjs'
 
 const daemonBin = fileURLToPath(new URL('../plugin/bin/office-daemon', import.meta.url))
 const built = { skip: !fs.existsSync(daemonBin) && 'build office-daemon first' }
@@ -143,8 +144,8 @@ function get(url) {
   })
 }
 
-async function startDaemon(t, env) {
-  const child = spawn(daemonBin, ['--port', '0', '--no-ready-file'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+async function startDaemon(t, env, shared = false) {
+  const child = spawn(daemonBin, ['--port', '0', shared ? '--shared' : '--no-ready-file'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM') })
   const url = await new Promise((resolve, reject) => {
     let out = '', err = ''
@@ -190,7 +191,7 @@ test('office-core facts matches JS collect.mjs across views, pagination, agents,
       home: root,
       cacheDir: cache,
       now,
-      novi: false,
+      novi: false, git: false,
       resetCache: false,
     })
     const rsRes = await get(route('/facts', { view: c.view, back: c.back, ...(c.range ? { range: c.range } : {}) }))
@@ -218,6 +219,7 @@ test('office-core facts matches JS collect.mjs across views, pagination, agents,
       assert.equal(rs.timeline.per_day, js.timeline.per_day)
       assert.equal(rs.timeline.slots, js.timeline.slots)
       assert.deepEqual(rs.timeline.days, js.timeline.days)
+      assert.deepEqual(rs.timeline.desks, js.timeline.desks, 'newly active desks have no historical work yet')
     }
   }
 
@@ -253,4 +255,64 @@ test('office-core facts matches JS collect.mjs across views, pagination, agents,
   const weekRs = JSON.parse((await get(fbU.href)).body)
   assert.ok(weekRs.totals.prompts >= 6, `expected cache-v1.json fallback prompts >= 6, got ${weekRs.totals.prompts}`)
   assert.ok(weekRs.totals.agent_minutes >= 15, `expected cache-v1.json fallback agent_minutes >= 15, got ${weekRs.totals.agent_minutes}`)
+})
+
+test('native replay reads real sessions, helpers, meetings and commits on cold and warm starts', built, async t => {
+  const fx = buildFakeClaude()
+  t.after(() => cleanup(fx.root))
+  // Match timeline.test.mjs, including the autumn clock change and a session
+  // working yesterday that no longer has a live desk.
+  const env = {
+    HOME: fx.root, THEOFFICE_HOME: fx.root, THEOFFICE_CLAUDE_DIR: fx.claudeDir, THEOFFICE_CACHE_DIR: fx.cacheDir,
+    THEOFFICE_AGENTS: 'claude', THEOFFICE_NOW: FROZEN, THEOFFICE_SKIP_PID_CHECK: '1',
+    THEOFFICE_NODE: process.execPath, PATH: '/usr/bin:/bin', TZ: 'Europe/Paris',
+  }
+  const previousZone = process.env.TZ
+  process.env.TZ = env.TZ
+  t.after(() => {
+    if (previousZone === undefined) delete process.env.TZ
+    else process.env.TZ = previousZone
+  })
+  const expected = {}
+  for (const range of ['yesterday', 'week', 'month']) {
+    const js = await collect({ view: 'all', range, timeline: true, claudeDir: fx.claudeDir, now: FROZEN, cacheDir: null, novi: false })
+    expected[range] = js.timeline
+  }
+  assert.equal(expected.yesterday.desks.length, 1)
+  assert.deepEqual(expected.yesterday.desks[0].runs, [[94, 95]])
+  assert.ok(expected.week.desks.some(d => d.interns) && expected.week.meetings.length && expected.week.commits.length)
+  for (const pass of ['cold', 'warm']) {
+    const url = await startDaemon(t, env, pass === 'warm')
+    for (const range of ['yesterday', 'week', 'month']) {
+      const target = new URL(url)
+      target.pathname = '/facts'
+      target.searchParams.set('view', 'timelapse')
+      target.searchParams.set('range', range)
+      const [a, b] = await Promise.all([get(target), fetch(target)])
+      assert.equal(a.status, 200, pass + ' ' + range)
+      assert.equal(b.status, 200)
+      const revision = a.headers['x-office-revision']
+      assert.equal(b.headers.get('x-office-revision'), revision)
+      assert.equal(await b.text(), a.body)
+      const facts = JSON.parse(a.body)
+      assert.deepEqual(facts.timeline, expected[range], pass + ' ' + range)
+      assert.ok(!a.body.includes(fx.root) && !a.body.includes(SID.D))
+      assert.equal((await fetch(target, { headers: { 'X-Office-Revision': revision } })).status, 204)
+    }
+  }
+})
+
+test('unavailable replay reader leaves Live usable without synthesizing a timeline', built, async t => {
+  const { root, env } = makeFixture(t)
+  const url = await startDaemon(t, { ...env, THEOFFICE_NODE: '', PATH: root })
+  const target = new URL(url)
+  target.pathname = '/facts'
+  target.searchParams.set('view', 'timelapse')
+  const failed = await get(target)
+  assert.equal(failed.status, 503)
+  assert.ok(!failed.body.includes(root))
+  target.searchParams.set('view', 'live')
+  const live = await get(target)
+  assert.equal(live.status, 200)
+  assert.ok(JSON.parse(live.body).live.desks.length)
 })

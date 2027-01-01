@@ -130,6 +130,15 @@ html[data-sky="day"] { --shell-glow: 255 226 160; }
   }
   .office-dialogue-ico { display: block; line-height: 0; }
 }
+/* At tablet widths the full command list can leave the guide just five letters
+   wide, pushing the install steps behind it. Keep both columns readable. */
+@media (min-width: 600px) and (max-width: 799px) {
+  .office-dialogue { grid-template-columns: minmax(0, 1fr) 264px; }
+  .office-dialogue-page { padding: 16px 22px 18px 12px; font-size: 12px; line-height: 22px; }
+  .office-dialogue-topics button,
+  .office-dialogue-topics button:hover,
+  .office-dialogue-topics button[aria-pressed="true"] { font-size: 12px; padding: 0 2px 0 16px; gap: 4px; }
+}
 @keyframes shell-cursor { 50% { translate: 2px 0; } }
 
 /* ---------------------------------------------------------------- a phone: the screen to the window's edge */

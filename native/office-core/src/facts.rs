@@ -4,11 +4,11 @@
 //! - Live desks from all 6 coding agents (`scan_live_snapshot`)
 //! - Historical project rollups from `history-v1.sqlite` (when `sqlite` enabled)
 //! - Optional bounded parallel `git log` commits (`with_git`)
-//! - Synthesized `timeline` for `timelapse` (`yesterday` | `week` | `month`)
+//! - Per-session checkpoints for embedded Timelapse views
 //!
 //! Strictly read-only on agent homes; zero secret/transcript leakage.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::activity::KINDS;
@@ -266,7 +266,41 @@ fn cache_json_files(cache_dir: &Path, include_older: bool) -> Vec<PathBuf> {
     out
 }
 
-fn load_cache_json_projects(cache_dir: &Path, days: &[String], out: &mut BTreeMap<String, ProjectFacts>) -> bool {
+// Embedded clients (Ultra) have no collector process. Only replay main sessions
+// with actual per-slot checkpoints. A project total or live desk cannot prove
+// that a session worked at a particular time.
+#[derive(Default)]
+struct RecordedDesk {
+    project: String,
+    slots: BTreeSet<usize>,
+}
+
+type RecordedDesks = BTreeMap<(&'static str, String), RecordedDesk>;
+
+fn recorded_slots(day: &Value, slot_min: usize) -> impl Iterator<Item = usize> {
+    let quarters = slot_min == 15;
+    let mut ms = [0i64; 96];
+    if let Some(buckets) = day.get(if quarters { "q" } else { "h" }).and_then(Value::as_object) {
+        for (k, value) in buckets {
+            if let Ok(index) = k.parse::<usize>()
+                && index < if quarters { 96 } else { 24 }
+            {
+                let slot = if quarters { index } else { index * 60 / slot_min };
+                ms[slot] = ms[slot].saturating_add(value.as_i64().unwrap_or(0).max(0));
+            }
+        }
+    }
+    // Same threshold as collect.mjs workedSlots, a twentieth of a slot or one minute.
+    let minimum = (slot_min as i64 * 3_000).max(60_000);
+    ms.into_iter().enumerate().filter_map(move |(i, v)| (v >= minimum).then_some(i))
+}
+
+fn load_cache_json_projects(
+    cache_dir: &Path,
+    days: &[String],
+    out: &mut BTreeMap<String, ProjectFacts>,
+    mut replay: Option<(usize, &mut RecordedDesks)>,
+) -> bool {
     let day_set: std::collections::HashSet<&str> = days.iter().map(String::as_str).collect();
     let include_older = days.len() > 8;
     let mut loaded_any = false;
@@ -311,6 +345,20 @@ fn load_cache_json_projects(cache_dir: &Path, days: &[String], out: &mut BTreeMa
             for (d, dv) in ds {
                 if !day_set.contains(d.as_str()) {
                     continue;
+                }
+                if let Some((slot_min, desks)) = &mut replay
+                    && entry.get_str("kind") == Some("main") && !sid.is_empty()
+                    && let Ok(day) = days.binary_search(d)
+                {
+                    let base = day * (1440 / *slot_min);
+                    let mut slots = recorded_slots(dv, *slot_min).peekable();
+                    if slots.peek().is_some() {
+                        let key = (crate::activity::agent_id(agent), sid.to_string());
+                        let desk = desks.entry(key).or_insert_with(|| RecordedDesk {
+                            project: name.clone(), ..Default::default()
+                        });
+                        desk.slots.extend(slots.map(|s| base + s));
+                    }
                 }
                 matched = true;
                 let pf = out.entry(key.clone()).or_insert_with(|| ProjectFacts {
@@ -669,8 +717,19 @@ pub fn build_facts_with_git_cache(
     let mut projects_map: BTreeMap<String, ProjectFacts> = BTreeMap::new();
     let mut missing_repos = Vec::new();
 
-    if !load_sqlite_projects(&cache_dir, &days, &mut projects_map) {
-        load_cache_json_projects(&cache_dir, &days, &mut projects_map);
+    let slot_min = match kind.as_str() {
+        "yesterday" => 15,
+        "month" => 240,
+        _ => 60,
+    };
+    let mut recorded = RecordedDesks::new();
+    if opts.view == "timelapse" {
+        load_cache_json_projects(&cache_dir, &days, &mut projects_map, Some((slot_min, &mut recorded)));
+        if projects_map.is_empty() {
+            load_sqlite_projects(&cache_dir, &days, &mut projects_map);
+        }
+    } else if !load_sqlite_projects(&cache_dir, &days, &mut projects_map) {
+        load_cache_json_projects(&cache_dir, &days, &mut projects_map, None);
     }
 
     // Merge live desks into project rollups & compute live.counts.
@@ -1029,11 +1088,6 @@ pub fn build_facts_with_git_cache(
     w.raw("]");
 
     if opts.view == "timelapse" {
-        let slot_min = match kind.as_str() {
-            "yesterday" => 15,
-            "month" => 240,
-            _ => 60,
-        };
         let per_day_slots = 1440 / slot_min;
         let now_min = (snap.now.hour as usize) * 60
             + snap
@@ -1066,27 +1120,42 @@ pub fn build_facts_with_git_cache(
         w.raw(",\"slots\":");
         w.write_u64(slots as u64);
         w.raw(",\"desks\":[");
-        for (di, d) in snap.desks.iter().enumerate() {
+        for desk in recorded.values_mut() {
+            desk.slots.retain(|s| *s < slots);
+        }
+        let mut desks: Vec<_> = recorded.into_iter().filter(|(_, d)| !d.slots.is_empty()).collect();
+        desks.sort_by_key(|(_, d)| (std::cmp::Reverse(d.slots.len()), d.slots.first().copied()));
+        let more = desks.len().saturating_sub(600);
+        desks.truncate(600);
+        desks.sort_by_key(|(_, d)| d.slots.first().copied());
+        for (di, ((agent, sid), d)) in desks.into_iter().enumerate() {
             if di > 0 {
                 w.raw(",");
             }
-            let last_slot = slots.saturating_sub(1);
-            let start_slot = last_slot.saturating_sub(1);
+            let id = crate::format::fnv1a_utf16(&format!("{agent}:{sid}"));
             w.raw("{\"id\":");
-            w.write_str(&d.id);
+            w.write_str(&format!("{id:08x}"));
             w.raw(",\"project\":");
             w.write_str(&d.project);
             w.raw(",\"agent\":");
-            w.write_str(d.agent);
-            w.raw(",\"title\":");
-            w.write_str(&d.title);
-            w.raw(",\"runs\":[[");
-            w.write_u64(start_slot as u64);
-            w.raw(",");
-            w.write_u64(slots as u64);
-            w.raw("]]}");
+            w.write_str(agent);
+            w.raw(",\"runs\":[");
+            let mut iter = d.slots.into_iter().peekable();
+            while let Some(start) = iter.next() {
+                let mut end = start + 1;
+                while iter.next_if_eq(&end).is_some() {
+                    end += 1;
+                }
+                w.raw(&format!("[{start},{end}]"));
+                if iter.peek().is_some() {
+                    w.raw(",");
+                }
+            }
+            w.raw("]}");
         }
-        w.raw("],\"meetings\":[],\"commits\":[],\"more\":0}");
+        w.raw("],\"meetings\":[],\"commits\":[],\"more\":");
+        w.write_u64(more as u64);
+        w.raw("}");
     }
 
     w.raw(",\"accounts\":[");
@@ -1125,6 +1194,12 @@ pub fn build_facts_with_git_cache(
         }
         w.write_str(n);
     }
+    if opts.view == "timelapse" {
+        if !snap.notes.is_empty() {
+            w.raw(",");
+        }
+        w.write_str("Embedded replay shows only sessions with cached time slots.");
+    }
     w.raw("]}");
 
     let json = w.finish();
@@ -1155,7 +1230,7 @@ pub fn build_recap_json(cache_dir: &Path, year: i64, _now_ms: i64) -> String {
     }
     let mut projects_map: BTreeMap<String, ProjectFacts> = BTreeMap::new();
     if !load_sqlite_projects(cache_dir, &days, &mut projects_map) {
-        load_cache_json_projects(cache_dir, &days, &mut projects_map);
+        load_cache_json_projects(cache_dir, &days, &mut projects_map, None);
     }
 
     let mut daily_mins: Vec<Option<i64>> = vec![None; year_days_count];
@@ -1427,6 +1502,7 @@ mod tests {
         let v = parse_json_str(&out.json).unwrap();
         assert_eq!(v.get_str("spec"), Some("theoffice/1"));
         assert_eq!(v.get("timeline").and_then(|t| t.get_str("kind")), Some("week"));
+        assert!(v.get("timeline").unwrap().get("desks").unwrap().as_array().unwrap().is_empty());
         assert!(v.get("accounts").and_then(Value::as_array).is_some());
         assert_eq!(out.revision.len(), 16);
     }
@@ -1456,5 +1532,15 @@ mod tests {
         assert_eq!(label("week", 1, "2027-01-05"), "Mon 28 Dec 2026 → Sun 3 Jan");
         assert_eq!(label("month", 0, "2027-01-01"), "Tue 1 Dec → Fri 1 Jan");
         assert_eq!(label("month", 1, "2027-01-01"), "December 2026");
+    }
+
+    #[test]
+    fn embedded_replay_uses_recorded_times_only() {
+        let day = parse_json_str(r#"{"q":{"1":59999,"2":60000,"96":900000},"h":{"2":180000,"3":540000,"4":120000,"24":3600000}}"#).unwrap();
+        assert_eq!(recorded_slots(&day, 15).collect::<Vec<_>>(), [2]);
+        assert_eq!(recorded_slots(&day, 60).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(recorded_slots(&day, 240).collect::<Vec<_>>(), [0]);
+        let totals_only = parse_json_str(r#"{"a":3600000}"#).unwrap();
+        assert_eq!(recorded_slots(&totals_only, 60).count(), 0);
     }
 }

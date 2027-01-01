@@ -257,6 +257,8 @@ This opens the Claude desktop pane in a browser page: the same pixel-art console
 
 The menu bar, browser, Codex and Antigravity share one local dashboard for your account. **Pause view** disconnects just that browser tab. Other views and menu bar alerts keep working. **Resume view** reconnects the tab. The Live floor responds to file changes while the current period charts can reuse up to 30 seconds of data.
 
+On first launch, the Node dashboard can show clickable Live desks while it reads the week's history. The totals fill in automatically. On the native dashboard, opening **Timelapse** starts a local Node reader for the selected range. The first replay of a large archive can take a moment. You can switch back to Live while it loads.
+
 For a separate dashboard, specify an explicit port (`--port 0` chooses a free port). In that window, **Stop server** stops activity tracking in every tab and clears the dashboard’s cached drawings. **Restart server** brings the same view back and reconnects the other tabs. The local server keeps the restart button available for up to 30 minutes after you stop, or less if you set a shorter idle timeout. Once that window expires, open The Office again. Ctrl+C in the foreground terminal shuts it down immediately.
 
 In Claude Code in a terminal, `/theoffice` opens The Office this way instead of a pane (optionally on a tab: `/theoffice month`), as does **🏢 Open The Office** above the prompt; there is no text pane to fall back to. `/theoffice browser` opens it from the desktop app too.
@@ -278,6 +280,8 @@ The dashboard plays current activity on first open, then remembers which interac
 **Office style** on the local Live dashboard remembers your choice. **Auto season** puts up Christmas lights from December 1 through 26 and brings out New Year's fireworks from December 27 through January 1, using local dates. The tree lights twinkle, the snowman waves and presents pile up under the tree in both styles. Look for them beside the desks or in the empty kitchen. When the office is full, they move to the lobby windows. A spare window gets a fireplace, a wreath and stockings. Pick **Classic**, **Christmas** or **New Year’s Eve** to override the calendar.
 
 ### Your Agent Recap
+
+In January, Recap opens on the year that just ended. If you're using the native dashboard in an embedded panel, choose **Open in Browser** from the menu bar or run `npm run dashboard` in the project folder to access Recap.
 
 Open **Your Agent Recap** above the Live floor in the local dashboard. While your history is read, the cast carries the year into the building and its windows light up. The camera then climbs to the roof for the first card, and a lift takes you from floor to floor. The arrows at the top change calendar years. Swipe, use the left and right arrow keys, or press a numbered floor to turn cards. **Home** and **End** go to the first and last.
 

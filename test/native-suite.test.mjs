@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { renderSvg, renderTimelapse } from '../plugin/lib/svg.mjs'
 import { permits } from './helpers/permits.mjs'
+import { stopDashboard } from './helpers/stop-dashboard.mjs'
 
 const binDir = fileURLToPath(new URL('../plugin/bin/', import.meta.url))
 const mcpBin = path.join(binDir, 'office-mcp')
@@ -300,6 +301,8 @@ test('office-daemon enforces ACTIONS_VERSION=6, token/origin security, /status, 
   assert.match(dashHtml.body, /event\.source !== parent/)
   assert.match(dashHtml.body, /disconnectEvents/)
   assert.doesNotMatch(dashHtml.body, /id="stop"/, 'panel token hides Stop button')
+  assert.doesNotMatch(dashHtml.body, /id="recap"/, 'panel token cannot open a recap')
+  assert.match((await rawHttp(url)).body, /<button id="recap"/, 'owner can still open the recap')
   const dashScript = /<script type="module" nonce="[^"]+">([\s\S]*?)<\/script>/.exec(dashHtml.body)?.[1]
   assert.ok(dashScript, 'inline dashboard module script present')
   assert.equal(spawnSync(process.execPath, ['--input-type=module', '--check'], { input: dashScript, encoding: 'utf8' }).status, 0)
@@ -398,6 +401,11 @@ test('office-daemon enforces ACTIONS_VERSION=6, token/origin security, /status, 
     assert.match(svg, /^<svg /, view)
     const sameRev = await rawHttp(route(panelUrl, '/facts', { view }), { headers: { 'X-Office-Revision': res.headers['x-office-revision'] } })
     assert.equal(sameRev.status, 204)
+    if (view === 'live') {
+      for (const response of [res, sameRev]) {
+        assert.equal(response.headers['x-office-conversations'], convMetaRes.headers['x-office-revision'])
+      }
+    }
   }
   const gzRes = await new Promise((resolve, reject) => {
     const target = new URL(route(panelUrl, '/facts', { view: 'month' }))
@@ -486,14 +494,11 @@ test('office-daemon enforces ACTIONS_VERSION=6, token/origin security, /status, 
 })
 
 test('office-mcp survives Node execve (O_NONBLOCK) and delegates open_office to dashboard.mjs without deadlocking', built, async t => {
+  // after hooks run in registration order. Shut down the detached child while
+  // its private ready file still exists, before removing the synthetic home.
+  t.after(() => stopDashboard(t, readyPath))
   const { cache, env } = syntheticSixAgentHome(t)
   const readyPath = path.join(cache, 'dashboard-ready.json')
-  t.after(() => {
-    try {
-      const { pid } = JSON.parse(fs.readFileSync(readyPath, 'utf8'))
-      process.kill(pid, 'SIGTERM')
-    } catch {}
-  })
   // Spawn via Node execve so stdin/stdout start with libuv's O_NONBLOCK flag.
   const child = spawn(process.execPath, ['-e', `process.execve(${JSON.stringify(mcpBin)}, [${JSON.stringify(mcpBin)}], process.env)`], {
     env: { ...env, THEOFFICE_NATIVE_DAEMON: '0' },
@@ -667,6 +672,13 @@ test('office-daemon serves /waiting, /lib/recap-atlas.json, /recap, /export, /pl
   assert.equal(expHtml.status, 200)
   assert.match(expHtml.body, /renderSvg/)
   assert.equal((await rawHttp(route(url, '/player', { revision: mRev }))).status, 400, 'month revision has no replay')
+
+  // A cached page can outlive the four most recent export revisions.
+  const older = route(url, '/facts', { view: 'month', back: 1 })
+  const revision = (await rawHttp(older)).headers['x-office-revision']
+  for (let back = 2; back <= 5; back++) await rawHttp(route(url, '/facts', { view: 'month', back }))
+  assert.equal((await rawHttp(older, { headers: { 'X-Office-Revision': revision } })).status, 204)
+  assert.equal((await rawHttp(route(url, '/export', { revision, part: 'stats', format: 'json' }))).status, 200)
 
   const tlFacts = await rawHttp(route(url, '/facts', { view: 'timelapse' }))
   const tlRev = tlFacts.headers['x-office-revision']

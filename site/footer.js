@@ -1,17 +1,56 @@
 import * as art from './art.js';
 import { CAST } from './data.js';
 
-const COMMANDS = [
-  '/plugin install theoffice --marketplace Makio64/theoffice-agents',
-  '/theoffice',
+const REPO = 'https://github.com/Makio64/theoffice-agents';
+const GUIDE = REPO + '/blob/main/docs/guide.md';
+const HOSTS = [
+  { name: 'Claude', agent: 'claude' },
+  { name: 'Codex', agent: 'codex', install: ['codex plugin marketplace add ./dist/theoffice-plugin', 'codex plugin add theoffice@makio64'] },
+  { name: 'Cursor', agent: 'cursor' },
+  { name: 'Antigravity', agent: 'gemini', install: ['agy plugin install ./dist/theoffice-plugin'] },
 ];
 // The desktop app's chat gets a prompt instead: a /plugin typed there only opens Settings, so Claude follows the steps
 // in install.md (site/install.md), with the app's own Claude Code where `claude` is not on the PATH.
 const PROMPT = "Install The Office for me by following https://theoffice.makio.io/install.md";
-const attr = (text) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 // a long command breaks at its spaces, never inside the option or the repository's name (style.css .keep); the copy
 // keeps its text
 const shown = (command) => command.replace(/ --marketplace (\S+)$/, ' <span class="keep">--marketplace</span> <span class="keep">$1</span>');
+
+// Every copy button reads the code beside it, including wrapped commands.
+function command(text, label, go = false) {
+  const kind = text === PROMPT ? 'prompt' : 'command';
+  return `<div class="line${go ? ' go' : ''}"><span class="pr" aria-hidden="true">&gt;</span><code class="cmd">${shown(text)}</code><button class="key copy" type="button" data-copy="${kind}" aria-label="Copy ${label}" title="Copy ${kind}">${art.iconSvg('copy')}</button></div>`;
+}
+
+function installSteps({ name, install }) {
+  const way = (icon, title, how = '') => `<h3 class="way-head"><span class="way-ico" aria-hidden="true">${art.iconSvg(icon)}</span><span class="way-name">${title}</span>${how ? `<span class="way-how">${how}</span>` : ''}</h3>`;
+  const steps = name === 'Claude' ? `
+    <div class="way code">
+      ${way('terminal', 'Claude Code', 'type it in the terminal')}
+      ${command('/plugin install theoffice --marketplace Makio64/theoffice-agents', 'the Claude Code install command')}
+    </div>
+    <div class="or" aria-hidden="true"><span>or</span></div>
+    <div class="way desktop">
+      ${way('desktop', 'Claude Desktop', 'paste it into a chat')}
+      ${command(PROMPT, 'the Claude Desktop install prompt')}
+    </div>` : `
+    <div class="way code">
+      ${way('terminal', 'Build the plugin')}
+      <p>Clone <a href="${REPO}" target="_blank" rel="noopener noreferrer">The Office</a> and run this in the project folder.</p>
+      ${command('npm run package:plugin', 'the build command')}
+    </div>
+    <div class="way desktop">
+      ${way(install ? 'terminal' : 'desktop', 'Install in ' + name)}
+      ${install ? install.map((line, i) => command(line, name + ' install command ' + (i + 1))).join('')
+        : '<p>Copy the contents of <code>dist/theoffice-plugin/</code> into <code>~/.cursor/plugins/local/theoffice/</code>, including hidden files. Reload Cursor.</p>'}
+    </div>`;
+  return `<div role="group" aria-label="${name} setup" data-steps="${name}"${name === 'Claude' ? '' : ' hidden'}>
+    ${steps}
+    <div class="line note then"><span class="cmd"># then, in a new session</span></div>
+    ${command(name === 'Codex' ? '$theoffice' : '/theoffice', 'the ' + name + ' open command', true)}
+  </div>`;
+}
+
 const WALKERS = [
   { agent: 'claude', speed: 7.5, at: .23, lane: 6 },
   { agent: 'codex', speed: 5.7, at: .61, lane: 9, reverse: true },
@@ -112,9 +151,6 @@ export function mountFooter({ animationsReady = Promise.resolve() } = {}) {
   const listeners = new AbortController();
   const timers = new Set();
   let figure;
-  const copy = (index, text) => `<button class="key copy" type="button" data-copy="${index}"${text ? ` data-text="${attr(text)}"` : ''} aria-label="Copy ${['the Claude Code install command', 'the open command', 'the Claude Desktop install prompt'][index]}" title="Copy ${text ? 'prompt' : 'command'}">${art.iconSvg('copy')}</button>`;
-  // each way in under its own title, so Claude Code's command and Claude Desktop's prompt never read as one list
-  const way = (id, icon, name, how) => `<h3 class="way-head" id="${id}"><span class="way-ico" aria-hidden="true">${art.iconSvg(icon)}</span><span class="way-name">Install from ${name}</span><span class="way-how">${how}</span></h3>`;
   footer.innerHTML = `
     <div class="walk" id="walk" aria-hidden="true"></div>
     <div class="road" aria-hidden="true"></div>
@@ -125,20 +161,13 @@ export function mountFooter({ animationsReady = Promise.resolve() } = {}) {
         <div class="term" id="install" role="group" aria-labelledby="move-in">
           <h2 class="box-title" id="move-in">Move in.</h2>
           <div class="screen">
-            <div class="way code" role="group" aria-labelledby="way-code">
-              ${way('way-code', 'terminal', 'Claude Code', 'type it in the terminal')}
-              <div class="line"><span class="pr" aria-hidden="true">&gt;</span><code class="cmd">${shown(COMMANDS[0])}</code>${copy(0)}</div>
-            </div>
-            <div class="or" aria-hidden="true"><span>or</span></div>
-            <div class="way desktop" role="group" aria-labelledby="way-desktop">
-              ${way('way-desktop', 'desktop', 'Claude Desktop', 'paste it into a chat')}
-              <div class="line"><span class="pr" aria-hidden="true">&gt;</span><code class="cmd">${PROMPT}</code>${copy(2, PROMPT)}</div>
-            </div>
-            <div class="line note then"><span class="cmd"># then, in a new session</span></div>
-            <div class="line go"><span class="pr" aria-hidden="true">&gt;</span><code class="cmd">${COMMANDS[1]}</code>${copy(1)}</div>
+            <fieldset class="install-hosts" aria-label="Choose your app">
+              ${HOSTS.map(({ name, agent }) => `<label><input type="radio" name="install-host" value="${name}"${name === 'Claude' ? ' checked' : ''}><span>${art.castSvg(CAST.find(c => c.id === agent), 2)}${name}</span></label>`).join('')}
+            </fieldset>
+            ${HOSTS.map(installSteps).join('')}
           </div>
         </div>
-        <p class="footer-requirements">Claude Code 2.1.308+ · Node 24+</p>
+        <p class="footer-requirements"><span>Claude Code 2.1.308+ · </span>Node.js 24+ · <a href="${GUIDE}#install" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
         <p class="footer-copy-status" role="status" aria-live="polite"></p>
       </section>
       <p class="credit"><span>MIT · made by <a href="https://x.com/makio64">Makio64</a></span></p>
@@ -169,6 +198,14 @@ export function mountFooter({ animationsReady = Promise.resolve() } = {}) {
     drawWalkers();
   }).catch(() => { /* Keep the street usable if the optional walkers are unavailable. */ });
 
+  const hosts = footer.querySelector('.install-hosts');
+  hosts.addEventListener('change', event => {
+    const host = event.target.value;
+    for (const panel of footer.querySelectorAll('[data-steps]')) panel.hidden = panel.dataset.steps !== host;
+    footer.querySelector('.footer-requirements span').hidden = host !== 'Claude';
+    footer.querySelector('.footer-requirements a').hash = host === 'Claude' ? 'install' : 'cursor-antigravity-and-codex';
+  }, { signal: listeners.signal });
+
   footer.querySelectorAll('[data-copy]').forEach((button) => {
     const label = button.getAttribute('aria-label');
     let reset;
@@ -176,7 +213,7 @@ export function mountFooter({ animationsReady = Promise.resolve() } = {}) {
       const command = button.parentElement.querySelector('code.cmd');
       const status = footer.querySelector('.footer-copy-status');
       let copied = false;
-      try { await navigator.clipboard.writeText(button.dataset.text ?? command.textContent); copied = true; } catch {
+      try { await navigator.clipboard.writeText(command.textContent); copied = true; } catch {
         const range = document.createRange();
         range.selectNodeContents(command);
         const selection = getSelection();
@@ -186,17 +223,17 @@ export function mountFooter({ animationsReady = Promise.resolve() } = {}) {
       if (listeners.signal.aborted) return;
       button.innerHTML = art.iconSvg(copied ? 'check' : 'copy');
       button.classList.toggle('ok', copied);
-      const what = button.dataset.text ? 'prompt' : 'command';
+      const what = button.dataset.copy;
       button.setAttribute('aria-label', copied ? `Copied ${what}` : `${what === 'prompt' ? 'Prompt' : 'Command'} selected`);
       button.title = copied ? 'Copied' : `${what === 'prompt' ? 'Prompt' : 'Command'} selected`;
-      status.textContent = copied ? (button.dataset.text ? 'Prompt copied: paste it into the chat.' : 'Command copied.') : 'Command selected. Use your device’s copy command.';
+      status.textContent = copied ? (what === 'prompt' ? 'Prompt copied. Paste it into the chat.' : 'Command copied.') : 'Text selected. Use your device’s copy command.';
       clearTimeout(reset);
       timers.delete(reset);
       reset = setTimeout(() => {
         button.innerHTML = art.iconSvg('copy');
         button.classList.remove('ok');
         button.setAttribute('aria-label', label);
-        button.title = `Copy ${button.dataset.text ? 'prompt' : 'command'}`;
+        button.title = `Copy ${what}`;
         status.textContent = '';
         timers.delete(reset);
       }, 2400);

@@ -37,8 +37,8 @@ const PAGES = {
     'Coding, testing, reading and more:\ntheir tool calls become a picture of the work.',
   ],
   install: [
-    'Ready to move in? Install */theoffice*\nfrom *Claude Code* or *Claude Desktop* below.',
-    'Then open a *new session* and type */theoffice*.\nYour own agents will be waiting inside.',
+    'Ready to move in?\n*Choose your app* to get started.',
+    'Once installed, start a *new session*.\nYour agents will be waiting inside.',
   ],
   sky: [
     'Morning or midnight, the office keeps going.\nSwitch the lights to see it in *day or night*.',
@@ -267,7 +267,7 @@ export function mountDialogue({ autoStart = true, newYear = false } = {}) {
     const target = event.target.closest?.('[data-dialogue-topic], [data-floor-view], [data-view], #install-link, #sky-switch');
     if (!target) return;
     const key = target.dataset.dialogueTopic || target.dataset.floorView || target.dataset.view;
-    if (target.id === 'install-link') { travel(); explain('install'); }
+    if (target.matches('a[href="#install"]')) { travel(); explain('install'); }
     else if (target.id === 'sky-switch') explain('sky');
     else explain(key === 'office' ? 'live' : key);
     if ((topics.contains(target) || headingButtons.includes(target)) && destinations[key]) {

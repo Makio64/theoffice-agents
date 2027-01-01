@@ -42,7 +42,6 @@ images.subway = document.querySelector('#simple-subway');
 const tower = document.querySelector('.tower');
 const switcher = document.querySelector('#sky-switch');
 const install = document.querySelector('#install');
-const installLink = document.querySelector('#install-link');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const fontReady = document.fonts.load('12px "Office Pixel"').catch(() => {});
@@ -129,7 +128,8 @@ async function revealFirstView(force = false) {
   if (startAtTop) scrollTo({ top: 0, left: 0, behavior: 'instant' });
   else if (navigation !== 'back_forward') {
     // the footer's own parts are not in the page yet when the browser looks for them
-    document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant', block: location.hash === '#install' ? 'center' : 'start' });
+    if (location.hash === '#install') scrollToInstall('instant');
+    else document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant', block: 'start' });
   }
   if (!force) await roofReady;
   if (destroyed || pictures.key !== key || firstDrawReady) return;
@@ -210,23 +210,28 @@ if (!newYear) document.querySelector('#roof-props').innerHTML = `<span class="pr
 document.querySelector('#roof-cat').innerHTML = props.cat;
 document.querySelector('#roof-pigeon').innerHTML = props.pigeon;
 
-const installUrl = new URL(location.href);
-installUrl.hash = 'install';
-installLink.href = installUrl.href;
+// Keep the app picker visible above the steps when the console is taller than the screen.
+function scrollToInstall(behavior) {
+  const style = getComputedStyle(root);
+  const room = innerHeight - parseFloat(style.scrollPaddingTop) - parseFloat(style.scrollPaddingBottom);
+  install.scrollIntoView({ behavior, block: install.offsetHeight <= room ? 'center' : 'start' });
+}
 install.tabIndex = -1;
-installLink.addEventListener('click', event => {
+function showInstall(event) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   draw();
-  history.replaceState(null, '', installUrl);
+  history.replaceState(null, '', '#install');
   install.focus({ preventScroll: true });
-  install.scrollIntoView({ behavior: motion.matches ? 'instant' : 'smooth', block: 'center' });
+  scrollToInstall(motion.matches ? 'instant' : 'smooth');
   loadViews(['front', 'subway'], 'high').catch(() => {});
-});
+}
+for (const link of document.querySelectorAll('a[href="#install"]')) link.addEventListener('click', showInstall);
 document.addEventListener('click', event => {
   const topic = event.target.closest?.('[data-dialogue-topic]')?.dataset.dialogueTopic;
   if (images[topic]) loadViews([topic], 'high').catch(() => {});
   else if (topic === 'live') loadViews(['office'], 'high').catch(() => {});
-  else if (topic === 'install') loadViews(['front', 'subway'], 'high').catch(() => {});
+  else if (topic === 'install' && !event.defaultPrevented) loadViews(['front', 'subway'], 'high').catch(() => {});
 });
 
 function updateMotion() {

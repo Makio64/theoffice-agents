@@ -150,7 +150,7 @@ let quiet=initial.quiet===true||(flags.get('quiet')!=='0'&&Boolean(stored?.quiet
 for(const [unit,max] of Object.entries(MAX_BACK)){const n=stored?.backs?.[unit];if(Number.isInteger(n)&&n>=0&&n<=max)backs[unit]=n}
 if(!saved&&UNIT[initial.view])backs[initial.view==='work'?'week':initial.view]=initial.back;
 let busy=false,again=false,stopped=false,nativeVisible=true,paused=false,timer=null,shown='',shownView='',revision='',today=serverToday,label='',reading=false;
-let ask=null,panel=null,pressed=null,ui=null,client=null,factsOk=null,convOk=null,convRev='',lastFacts=null,lastFactsKey='',factsRev='',source=null,live=false,waitTimer=null,drawnWidth=0;
+let ask=null,panel=null,pressed=null,ui=null,client=null,factsOk=null,lastFacts=null,lastFactsKey='',factsRev='',source=null,live=false,waitTimer=null,drawnWidth=0;
 const svgForced=(typeof location!=='undefined'&&(location.hash==='#svg'||flags.get('renderer')==='svg'));
 const isVisible=()=>nativeVisible&&!paused&&!document.hidden;
 const pageKey=()=>view==='work'?'week':view;
@@ -370,30 +370,21 @@ function mountSvg(svg){
 function renderFromFacts(facts,rev,requested){
   const w=drawingWidth(),lapse=view==='timelapse';
   const clockAt=Date.parse(facts.now?.iso||'')||Date.now();
+  const conversation=view==='live'?desk=>desk.conversation:undefined;
   const svg=lapse
     ?client.renderTimelapse(facts,{width:w,card:true,...(zoom?{scale:2.5}:{})})
-    :client.onBeat(client.renderSvg(facts,{view:view==='live'?'all':view,width:w,card:true,liveClock:true,clockAt,surface:'browser',...(view==='live'&&theme!=='auto'?{theme}:{}),...(view==='live'&&quiet?{quiet:true}:{}),...(zoom?{scale:2.5}:{})}),'to-',view==='live'?440_000:undefined);
-  if(/^\d{4}-\d\d-\d\d$/.test(facts.now?.local_date||''))today=facts.now.local_date;
+    :client.onBeat(client.renderSvg(facts,{view:view==='live'?'all':view,width:w,card:true,liveClock:true,clockAt,conversation,surface:'browser',...(view==='live'&&theme!=='auto'?{theme}:{}),...(view==='live'&&quiet?{quiet:true}:{}),...(zoom?{scale:2.5}:{})}),'to-',view==='live'?440_000:undefined);
+  if(/^\\d{4}-\\d\\d-\\d\\d$/.test(facts.now?.local_date||''))today=facts.now.local_date;
   revision=rev||factsRev||revision;drawnWidth=w;
-  mountSvg(svg);
+  if(view==='live')conversations.update(facts.groups);
+  if(shown!==requested||drawnSvg!==svg)mountSvg(svg);
   const titleMatch=/<title>([^<]+)<\\/title>/.exec(svg);
   const titleText=titleMatch?decodeEntities(titleMatch[1]):'The Office';
   label=facts.timeline?.label||facts.range?.label||'The Office';
   shown=requested;shownView=view;
   byId('drawing').setAttribute('aria-label',titleText);
-  document.title=view==='live'&&titleText?'The Office · '+titleText.replace(/^The Office:\s*/,''):'The Office · '+label;
+  document.title=view==='live'&&titleText?'The Office · '+titleText.replace(/^The Office:\\s*/,''):'The Office · '+label;
   clearTimeout(waitTimer);say('');
-}
-async function syncConversations(){
-  if(convOk===false||view!=='live'||stopped||!isVisible()||panel)return;
-  try{
-    const res=await fetch(selectionUrl('/conversations'),convRev?{headers:{'X-Office-Revision':convRev}}:undefined);
-    if(res.status===404){convOk=false;return}
-    if(res.status===204||!res.ok)return;
-    const data=await res.json();
-    convOk=true;convRev=res.headers?.get?.('X-Office-Revision')||data.revision||convRev;
-    if(view==='live'&&!stopped&&Array.isArray(data.groups))conversations.update(data.groups);
-  }catch{}
 }
 // A tab of its own shows the pane's waiting room when its drawing takes a moment; a page turned, Quiet, Zoom or a new
 // width keep the drawing on screen meanwhile, the strip's LED blinking while a page is read (the pane's own way).
@@ -402,7 +393,7 @@ async function refresh(changed=false){
   if(stopped||!isVisible()||panel)return;
   const requested=key(),fKey=factsKey(),sameView=shownView===view;
   // Instant local re-render for Quiet, Theme, Zoom or width changes when /facts are already held.
-  if(client&&!svgForced&&lastFacts&&lastFactsKey===fKey&&shown!==requested){
+  if(client&&!svgForced&&sameView&&lastFacts&&lastFactsKey===fKey&&shown!==requested){
     try{renderFromFacts(lastFacts,factsRev,requested);return}catch{}
   }
   if(busy){again=true;return}
@@ -420,9 +411,9 @@ async function refresh(changed=false){
       if(fRes.status===204&&heldFacts){
         factsOk=true;
         if(!stopped&&requested===key()&&isVisible()&&!panel){
-          if(shown!==requested)renderFromFacts(lastFacts,factsRev,requested);
+          // Switching away clears the conversation list even if we come back before the next page loads.
+          if(shown!==requested||!revision)renderFromFacts(lastFacts,factsRev,requested);
           else say('');
-          syncConversations();
         }
         return;
       }
@@ -432,14 +423,14 @@ async function refresh(changed=false){
         if(facts&&facts.spec==='theoffice/1'){
           factsOk=true;lastFacts=facts;lastFactsKey=fKey;factsRev=fRes.headers?.get?.('X-Office-Revision')||factsRev;
           renderFromFacts(facts,factsRev,requested);
-          syncConversations();
           return;
         }
       }
       if(fRes.status===404)factsOk=false;
     }
     const retained=shown===requested&&revision;
-    const response=await fetch(viewUrl('/snapshot'),retained?{headers:{'X-Office-Revision':retained}}:{});
+    const headers=retained?{'X-Office-Revision':retained}:!shown&&view==='live'?{'X-Office-Preview':'1'}:{};
+    const response=await fetch(viewUrl('/snapshot'),{headers});
     const until=Number(response.headers?.get?.('X-Office-Restart-Until'));
     if(restartable&&until)return ended(until);
     if(!response.ok)throw new Error('refresh');
@@ -449,6 +440,7 @@ async function refresh(changed=false){
     }
     const data=await response.json();
     if(stopped||requested!==key()||!isVisible()||panel)return;
+    lastFacts=null;lastFactsKey='';factsRev='';
     if(typeof data.today==='string'&&data.today)today=data.today;
     if(data.revision!==revision||shown!==requested){
       revision=data.revision;drawnWidth=drawingWidth();
@@ -459,6 +451,8 @@ async function refresh(changed=false){
       }
     }
     label=data.label||'';shown=requested;shownView=view;
+    // Keep the live desks interactive while the full read fills in this week's totals.
+    if(data.first_light===true)again=true;
     byId('drawing').setAttribute('aria-label',data.alt||data.status||'The Office');
     document.title=data.status?'The Office · '+String(data.status).replace(/^[^A-Za-z0-9]+/,''):'The Office';
     clearTimeout(waitTimer);say('');

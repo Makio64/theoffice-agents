@@ -868,3 +868,49 @@ test('Live panes share a collection across widths until an activity notification
   await snapshot({ width: 460 })
   assert.deepEqual(reads, ['all', 'today', 'all'])
 })
+
+test('client-rendered exports retain the selected Month and Timelapse after another read', async t => {
+  let calls = 0
+  const original = monthFacts()
+  let current = original
+  const app = await startDashboard({ sharedToken: 'p'.repeat(32), watcher: null, preferenceFile: null, cacheMs: 0,
+    collectFacts: options => { calls++;return options.timeline ? timelapseFacts(options.range) : current },
+  })
+  t.after(() => app.close())
+  const revision = async (view, back = 0) => {
+    const url = endpoint(app.url, { view, back })
+    url.pathname = '/facts'
+    const response = await fetch(url)
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).spec, 'theoffice/1')
+    return response.headers.get('x-office-revision')
+  }
+  const originalRev = await revision('month', 1)
+  current = { ...original, totals: { ...original.totals, agent_minutes: 999999 } }
+  assert.notEqual(await revision('month', 2), originalRev)
+  const playerRev = await revision('timelapse')
+  const stats = format => fetch(versionUrl(app.url, '/export', originalRev, { part: 'stats', format }))
+  assert.deepEqual(await (await stats('json')).json(), monthStats(original))
+  assert.match(await (await stats('html')).text(), /<svg /)
+  const player = await fetch(versionUrl(app.url, '/player', playerRev))
+  assert.equal(player.status, 200)
+  assert.match(await player.text(), /id="tl-scrub"/)
+  assert.equal(calls, 3, 'exports reuse their saved facts')
+})
+
+test('returning to a cached Month restores its export after other views fill the revision history', async t => {
+  const facts = monthFacts()
+  const app = await startDashboard({ watcher: null, preferenceFile: null, cacheMs: 60_000, collectFacts: () => facts })
+  t.after(() => app.close())
+  const first = endpoint(app.url, { view: 'month', back: 1 })
+  const { revision } = await (await fetch(first)).json()
+  for (let back = 2; back <= 13; back++) {
+    const next = endpoint(app.url, { view: 'month', back })
+    next.pathname = '/facts'
+    assert.equal((await fetch(next, { method: 'HEAD' })).status, 200)
+  }
+  first.pathname = '/facts'
+  const res = await fetch(first, { headers: { 'X-Office-Revision': revision } })
+  assert.equal(res.status, 204, 'the original page is still cached')
+  assert.equal((await fetch(versionUrl(app.url, '/export', revision, { part: 'stats', format: 'json' }))).status, 200)
+})

@@ -12,7 +12,7 @@ import { claudeDirsOf, createHistoryWatch, othersOf, sessionDirsOf, watchOffice 
 import { deskActions, refreshActivity, sameWork } from './dashboard-actions.mjs'
 import { FRAME_VIEWS } from './frame-views.mjs'
 import { ACTIONS_VERSION } from './shared-dashboard.mjs'
-import { defaultCacheDir } from './cache.mjs'
+import { cacheFile, defaultCacheDir } from './cache.mjs'
 
 // A menu-only session may never request a single page. Node caches each
 // renderer after first use and keeps the waiting room and export APIs synchronous.
@@ -290,7 +290,7 @@ function anchorOf(facts, now) {
 /**
  * Fast structural check matching renderSvg's inputs: avoids painting 1-3 SVGs on unchanged or tool-only refreshes.
  * When `calm` is true, ignores busy-desk activity and project/total tool counts (matching calmFacts).
- * Only fields known to be irrelevant to painting (`generated_at`, `sources`, and 10-minute `now` jitter on Live) are skipped.
+ * Live's rolling end time follows the same clock as `now`. Its display changes in ten-minute steps.
  */
 function sameVisualFacts(a, b, view, calm) {
   if (a === b) return true
@@ -300,6 +300,10 @@ function sameVisualFacts(a, b, view, calm) {
   for (const key of aKeys) {
     if (!Object.hasOwn(b, key)) return false
     if (key === 'generated_at' || key === 'sources') continue
+    if (key === 'range' && view === 'live' && a.range && b.range && a.range.to === a.now?.iso && b.range.to === b.now?.iso) {
+      if (!isDeepStrictEqual(a.range, { ...b.range, to: a.range.to })) return false
+      continue
+    }
     if (key === 'now') {
       const na = a.now, nb = b.now
       if (na === nb) continue
@@ -448,7 +452,7 @@ function localDate(at = new Date()) {
 
 /** What the server keeps of a drawing and never sends: the facts and what it compares the next facts against. */
 /** Full theoffice/1 facts for authorized loopback /facts consumers, with local home/cache/workspace paths stripped. */
-function publicFactsOf(facts) {
+export function publicFactsOf(facts, { conversation, groups } = {}) {
   const src = facts.sources
   const safeSources = src ? {
     ...(src.ms ? { ms: src.ms } : {}),
@@ -460,7 +464,13 @@ function publicFactsOf(facts) {
   const live = facts.live && typeof facts.live === 'object' ? {
     ...facts.live,
     ...(Array.isArray(facts.live.desks) ? {
-      desks: facts.live.desks.map(({ project_path: _pp, pid: _pid, ...desk }) => desk),
+      desks: facts.live.desks.map(source => {
+        const { project_path: _pp, pid: _pid, ...desk } = source
+        // Bind the action to the desk itself. Short display IDs can collide across accounts.
+        const action = conversation?.(source)
+        if (action) desk.conversation = action
+        return desk
+      }),
     } : {}),
   } : facts.live
   const projects = Array.isArray(facts.projects)
@@ -471,6 +481,7 @@ function publicFactsOf(facts) {
     : facts.notes
   return {
     ...facts,
+    ...(groups ? { groups } : {}),
     ...(live !== undefined ? { live } : {}),
     ...(projects !== undefined ? { projects } : {}),
     ...(notes !== undefined ? { notes } : {}),
@@ -509,7 +520,8 @@ export function dashboardExport(data, selection, { part = 'whole', format = 'htm
   if (part === 'stats') {
     const { monthStats, statsCsv, statsJson, statsPage } = require('./month-stats.mjs')
     const stats = monthStats(facts)
-    body = format === 'csv' ? statsCsv(stats) : format === 'json' ? statsJson(stats) : statsPage(stats, { svg: data.svg })
+    body = format === 'csv' ? statsCsv(stats) : format === 'json' ? statsJson(stats)
+      : statsPage(stats, { svg: data.svg ?? require('./svg.mjs').renderSvg(facts, { view: 'month', width: 960, card: true }) })
   } else {
     const { cropRoom, renderSvg } = require('./svg.mjs')
     const whole = renderSvg(facts, { view: 'month', width: 960, rooms: part !== 'whole' })
@@ -618,6 +630,22 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
   const cache = new Map()
   const factsCache = new Map()
   const versions = new Map()
+  // Page caches can outlive export history. Retain the version on screen on
+  // both transports, including when a cached page is served as a 204.
+  function keepExport(selection, { revision, facts, svg }) {
+    if (selection.view !== 'month' && selection.view !== 'timelapse') return
+    const existing = versions.get(revision)
+    if (existing) versions.delete(revision)
+    versions.set(revision, existing ?? { data: { facts, svg: selection.view === 'month' ? svg : undefined }, selection })
+    while (versions.size > MAX_PENDING) versions.delete(versions.keys().next().value)
+    if (shared && versions.size > 2) {
+      let left = versions.size - 2
+      for (const saved of versions.values()) {
+        if (left-- <= 0) break
+        compactRevision(saved)
+      }
+    }
+  }
   // Only opening a story starts a historical scan. Share concurrent requests
   // and retain two years at most. A second year waits for the first worker.
   const years = new Map()
@@ -837,7 +865,7 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
     }, shared ? SHARED_GRACE_MS : 30_000)
     releaseTimer.unref()
   }
-  const snapshot = (selection, interactive) => {
+  const snapshot = (selection, interactive, preview = false) => {
     releaseTimer?.refresh()
     const run = epoch
     const session = drawingSession
@@ -859,7 +887,11 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
     const lenient = isNow ? maxAge || 0 : 0
     const cachedAt = shared && saved?.readAt != null ? saved.readAt : saved?.at
     if (saved && (lenient ? Date.now() - cachedAt < lenient : saved.gen === gen && Date.now() - saved.at < cacheMs)) return Promise.resolve(saved.data)
-    const job = `${run}:${session}:${gen}:${key}`
+    // Only a first, visible Live request opts into a provisional drawing.
+    // The normal snapshot and the current week must never share that result.
+    const firstLight = preview && interactive && renderer === renderDashboard && collectFacts === collect &&
+      (!liveScan || liveScan.light) && !fs.existsSync(cacheFile(defaultCacheDir()))
+    const job = `${run}:${session}:${gen}:${key}${firstLight ? ':preview' : ''}`
     if (pending.has(job)) return pending.get(job)
     if (pending.size >= MAX_PENDING) return Promise.reject(new Error('Busy'))
     const task = queue.then(async () => {
@@ -896,6 +928,19 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
           }
         }
         if (!period && !options.resetCache && liveScan?.gen === gen && !liveScan.light && Date.now() - liveScan.at < cacheMs) return liveScan.facts
+        if (firstLight && !options.resetCache && (!liveScan || liveScan.light)) {
+          // A hands-only tray read omits quiet desks and cannot stand in for the floor.
+          if (liveScan?.gen === gen && liveScan.facts.spec === 'theoffice/1' && Date.now() - liveScan.at < cacheMs) return liveScan.facts
+          let floor
+          try {
+            floor = await collectFacts({ ...options, firstLight: true, deskSources: true, freshSessions })
+          } catch { /* A failed preview falls through to the ordinary history read. */ }
+          checkRun()
+          if (floor?.first_light && floor.live?.desks && !floor.error) {
+            publish(floor, gen, true)
+            return floor
+          }
+        }
         const facts = await readDashboard({ ...options, deskSources: true, freshSessions })
         checkRun()
         readAt = Date.now()
@@ -905,10 +950,11 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
       }
       let data = await renderer(selection, { previous, collectFacts: read, conversation: interactive ? actions.conversation : undefined, ...(renderer === renderDashboard ? { includeText: false } : {}) })
       checkRun()
+      const provisional = firstLight && data.facts?.first_light
       if (isNow && data?.facts) latest = liveScan?.gen === generation ? liveScan.facts : data.facts
       // A helper or a desk beyond the floor's capacity can change while its
       // drawing stays the same. Keep groups out of frames and hidden tray reads.
-      if (interactive && liveScan?.gen === gen && !liveScan.light) {
+      if (interactive && liveScan?.gen === gen && (!liveScan.light || provisional)) {
         const groups = liveScan.groups ??= groupOf(liveScan.facts.live.desks)
         if (data !== previous || !isDeepStrictEqual(groups, previous?.groups)) data = { ...data, groups }
       }
@@ -920,22 +966,10 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
       }
       if (!data || typeof data.svg !== 'string' || typeof data.text !== 'string') throw new Error('Invalid drawing')
       const revision = randomBytes(12).toString('base64url')
-      const version = { ...data, revision }
+      const version = { ...data, revision, ...(provisional ? { first_light: true } : {}) }
       const { httpRepresentation } = require('./http-response.mjs')
       const response = httpRepresentation(JSON.stringify(publicOf(version)))
-      if (selection.view === 'month' || selection.view === 'timelapse') {
-        versions.set(revision, { data: { facts: data.facts, svg: selection.view === 'month' ? data.svg : undefined }, selection })
-        // Keep only the 2 newest revisions hot; compact older ones right away to cap peak RSS.
-        if (shared && versions.size > 2) {
-          let i = 0
-          const limit = versions.size - 2
-          for (const saved of versions.values()) {
-            if (i++ >= limit) break
-            compactRevision(saved)
-          }
-        }
-        while (versions.size > MAX_PENDING) versions.delete(versions.keys().next().value)
-      }
+      if (provisional) return { data: version, response }
       cache.delete(key)
       const snapshot = { data: version, response, factsResponse: null }
       cache.set(key, { at: Date.now(), gen, data: snapshot, period, readAt })
@@ -971,14 +1005,15 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
       const entry = snapSaved.data
       if (!entry.factsResponse) {
         const { httpRepresentation } = require('./http-response.mjs')
-        entry.factsResponse = httpRepresentation(JSON.stringify(publicFactsOf(entry.data.facts)))
+        entry.factsResponse = httpRepresentation(JSON.stringify(publicFactsOf(entry.data.facts,
+          interactive ? { conversation: actions.conversation, groups: entry.data.groups } : undefined)))
       }
-      return Promise.resolve({ revision: entry.data.revision, response: entry.factsResponse })
+      return Promise.resolve({ revision: entry.data.revision, facts: entry.data.facts, svg: entry.data.svg, response: entry.factsResponse })
     }
     const saved = factsCache.get(key)
     const cachedAt = shared && saved?.readAt != null ? saved.readAt : saved?.at
     if (saved && (lenient ? Date.now() - cachedAt < lenient : saved.gen === gen && Date.now() - saved.at < cacheMs)) {
-      return Promise.resolve({ revision: saved.revision, response: saved.response })
+      return Promise.resolve(saved)
     }
     const job = `facts:${run}:${session}:${gen}:${key}`
     if (pending.has(job)) return pending.get(job)
@@ -1027,18 +1062,30 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
       checkRun()
       if (!facts || facts.error) throw new Error('Could not read agent activity')
       if (isNow) latest = liveScan?.gen === generation ? liveScan.facts : facts
-      if (saved && saved.facts === facts) {
+      // Ship the conversation list and the desk handles in the same revision.
+      // A new object from the collector often means only the scan clock moved.
+      let groups
+      if (interactive && facts.live?.desks) {
+        if (liveScan?.facts === facts) groups = liveScan.groups ??= groupOf(facts.live.desks)
+        else groups = groupOf(facts.live.desks)
+      }
+      const unchanged = saved && interactive && isDeepStrictEqual(saved.groups, groups) &&
+        sameConversations(saved.facts, facts, actions.conversation) &&
+        (sameVisualFacts(saved.facts, facts, view, false) ||
+          (Date.now() - saved.drawnAt < ACTIVITY_MS && (sameWork(saved.facts, facts) || sameVisualFacts(saved.facts, facts, view, true))))
+      if (saved && (unchanged || (!interactive && saved.facts === facts))) {
         factsCache.delete(key)
         factsCache.set(key, { ...saved, at: Date.now(), gen, period, readAt: readAt ?? Date.now() })
-        return { revision: saved.revision, response: saved.response }
+        return saved
       }
       const revision = randomBytes(12).toString('base64url')
       const { httpRepresentation } = require('./http-response.mjs')
-      const response = httpRepresentation(JSON.stringify(publicFactsOf(facts)))
+      const response = httpRepresentation(JSON.stringify(publicFactsOf(facts, interactive ? { conversation: actions.conversation, groups } : undefined)))
       factsCache.delete(key)
-      factsCache.set(key, { at: Date.now(), gen, period, readAt: readAt ?? Date.now(), facts, revision, response })
+      const at = Date.now()
+      factsCache.set(key, { at, drawnAt: at, gen, period, readAt: readAt ?? at, facts, groups, revision, response })
       while (factsCache.size > 6) factsCache.delete(factsCache.keys().next().value)
-      return { revision, response }
+      return { revision, facts, response }
     })
     pending.set(job, task)
     const finish = () => { pending.delete(job); releaseWhenHidden() }
@@ -1319,15 +1366,18 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
         const interactive = isOwner && selection.view === 'live' && !selection.screen
         if (frameToken) headers['X-Office-Page'] = require('./frame-page.mjs').FRAME_BUILD
         if (url.pathname === '/facts' && renderer === renderDashboard) {
-          const { revision, response } = await factsOf(selection, interactive)
+          const entry = await factsOf(selection, interactive)
+          keepExport(selection, entry)
+          const { revision, response } = entry
           headers['X-Office-Revision'] = revision
           headers['X-Office-Facts'] = 'theoffice/1'
           if (req.headers['x-office-revision'] === revision) return send(204)
           const { sendHttpRepresentation } = require('./http-response.mjs')
           return await sendHttpRepresentation(req, res, { ...headers, 'Content-Type': 'application/json; charset=utf-8' }, response)
         }
-        const entry = await snapshot(selection, interactive)
+        const entry = await snapshot(selection, interactive, url.pathname === '/snapshot' && req.headers['x-office-preview'] === '1')
         const { data } = entry
+        keepExport(selection, data)
         // a frame is told which page the server serves now, so one left open through an update loads the new one
         headers['X-Office-Revision'] = data.revision
         // Only a page still holding this exact drawing opts in. No HTTP cache stores session data.

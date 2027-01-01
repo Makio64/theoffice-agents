@@ -49,6 +49,8 @@ use office_core::scanner::{
 use office_core::svg_status::{render_status_svg, render_waiting_svg};
 use office_core::watch::{OfficeWatcher, watch_roots_for_homes};
 
+mod replay;
+
 const RECAP_ATLAS_GZ: &[u8] = include_bytes!("../recap-atlas.json.gz");
 const MAX_VERSIONS: usize = 4;
 
@@ -209,6 +211,7 @@ struct CachedAsset {
     gzip: Option<Vec<u8>>,
 }
 
+#[derive(Clone)]
 struct CachedFacts {
     key: (String, String, u32),
     cached_gen: u64,
@@ -301,30 +304,32 @@ const apiUrl = (route, params = {}) => {
   return u;
 };
 
-let rev = '', today = '', live = false, stopped = false, nativeVisible = true, reading = false, busy = false, again = false, es = null;
+let today = '', live = false, stopped = false, nativeVisible = true, reading = false, es = null;
 const isVisible = () => nativeVisible && !document.hidden;
-let pressed = null, liveKeys = {}, noticeTimer = 0, lastConsoleW = 0, convOpen = false, opening = false;
-let lastFactsRev = '', lastConvRev = '', lastStatusText = '', drawnSvg = '';
+let pressed = null, noticeTimer = 0, lastConsoleW = 0, convOpen = false, opening = false;
+let page = null, pending = null, again = false, lastStatusText = '', drawnSvg = '';
 const deckCache = new Map(), deckShown = new Map(), DECK_CACHE_MAX = 64;
 const art = byId('art'), info = byId('info'), dot = byId('dot'), themeSel = byId('theme');
 const canvasRenderer = createCanvasRenderer(momentSchedule());
 const scheduleDom = momentSchedule();
 const conversations = mountConversations(byId('conversations'), openConversation);
 byId('conv-toggle').addEventListener('click', toggleConversations);
-byId('recap').addEventListener('click', async () => {
+byId('recap')?.addEventListener('click', async () => {
   try {
     const m = await import('/lib/recap-player.mjs');
     await m.warm().catch(() => {});
-    const yr = Number(today.slice(0, 4)) || new Date().getFullYear();
+    const now = new Date();
+    const yr = today ? Number(today.slice(0, 4)) : now.getFullYear();
+    const january = today ? today.slice(5, 7) === '01' : now.getMonth() === 0;
     await m.openRecap({ names: { claude: 'Clawd', codex: 'Dex', gemini: 'Gem', cursor: 'Cur', kimi: 'Kim', grok: 'Grk' }, work: {} }, async (year) => {
       const r = await fetch(apiUrl('/recap', { year }));
       if (!r.ok) throw new Error('recap');
       return r.json();
-    }, yr);
+    }, yr, { first: january ? yr - 1 : yr });
   } catch { notice('Could not open the annual recap.'); }
 });
 themeSel.value = st.theme;
-themeSel.addEventListener('change', e => { st.theme = e.target.value; persist(); refresh(true); });
+themeSel.addEventListener('change', e => { st.theme = e.target.value; persist(); redraw(); });
 
 function notice(text, ms = 4200) {
   clearTimeout(noticeTimer);
@@ -457,21 +462,29 @@ function press(deck, id, btn) {
     turn(Number(btn?.dataset.back));
   }
 }
+// Only keep the selected page in memory. A late response for another tab, range
+// or calendar page must never replace the new drawing or its desk links.
+function selectPage() {
+  pending?.abort();
+  pending = page = null;
+  again = reading = false;
+  persist(); drawConsole(); refresh();
+}
 function choose(id) {
   if (id === st.view && id !== 'timelapse') return;
   st.view = id;
   if (st.view !== 'live') { conversations.update(); convOpen = false; }
-  rev = ''; lastFactsRev = ''; persist(); drawConsole(); refresh(true);
+  selectPage();
 }
-function toggleQuiet() { if (st.view !== 'live') return; st.quiet = !st.quiet; persist(); drawConsole(); refresh(true); }
-function toggleZoom() { st.zoom = !st.zoom; persist(); drawConsole(); refresh(true); }
-function chooseRange(id) { st.range = id; rev = ''; lastFactsRev = ''; persist(); drawConsole(); refresh(true); }
+function toggleQuiet() { if (st.view !== 'live') return; st.quiet = !st.quiet; persist(); drawConsole(); redraw(); }
+function toggleZoom() { st.zoom = !st.zoom; persist(); drawConsole(); redraw(); }
+function chooseRange(id) { st.range = id; selectPage(); }
 function step(n) { if (UNIT[st.view]) turn(curBack() + n); }
 function turn(n) {
   if (!UNIT[st.view] || !Number.isInteger(n)) return;
   const next = Math.max(0, Math.min(MAX_BACK[pageKey()], n));
   if (next === curBack()) return;
-  st.backs[pageKey()] = next; rev = ''; lastFactsRev = ''; persist(); drawConsole(); refresh(true);
+  st.backs[pageKey()] = next; selectPage();
 }
 function toggleConversations() {
   if (st.view !== 'live') { choose('live'); convOpen = true; conversations.expand(); return; }
@@ -480,7 +493,7 @@ function toggleConversations() {
   convOpen = btn?.getAttribute('aria-expanded') === 'true';
 }
 async function openConversation(target) {
-  if (opening || stopped || st.view !== 'live') return;
+  if (opening || stopped || st.view !== 'live' || !page) return;
   opening = true;
   notice('Opening conversation…', 1800);
   try {
@@ -527,71 +540,113 @@ function foot() {
   dot.className = live ? 'dot on' : 'dot';
   info.textContent = stopped ? 'Stopped' : lastStatusText || (live ? 'Live · native Rust' : 'Connecting…');
 }
-async function refresh(force = false) {
+const drawingWidth = () => Math.min(1600, Math.max(480, consoleWidth()));
+// Live clocks advance themselves. A token append changes the read time and the
+// file mtime, but a working desk's duration is measured from its shift start.
+// Keep all timing for hands and idle desks, and the drawing's ten-minute tick.
+function liveDrawing(facts, keys) {
+  const { now, live, range, generated_at, ...rest } = facts;
+  const tick = Math.floor(Date.parse(now.iso) / 600000);
+  const desks = live.desks.map(d => d.state === 'working' && d.started_at
+    ? { ...d, last_seen: undefined, activity: { ...d.activity, since: undefined } } : d);
+  return JSON.stringify([keys, tick, { ...now, iso: undefined, local_time: undefined },
+    { ...range, to: undefined }, { ...live, desks }, rest]);
+}
+function redraw() {
+  if (!page || stopped || !isVisible()) return;
+  const { facts, keys } = page, width = drawingWidth(), scale = st.zoom ? 2.5 : 2;
+  const raw = st.view === 'timelapse'
+    ? renderTimelapse(facts, { width, card: true, scale })
+    : renderSvg(facts, {
+        view: st.view === 'live' ? 'all' : st.view, width, card: true, scale, quiet: st.quiet, theme: st.theme, surface: 'browser', liveClock: true,
+        conversation: st.view === 'live' ? (d => keys[d.id] ? { key: keys[d.id], agent: d.entrypoint || d.agent } : undefined) : undefined,
+      });
+  const beat = onBeat(raw, 'to-', st.view === 'live' ? 440000 : undefined);
+  if (beat !== drawnSvg || st.view === 'timelapse') {
+    const focused = document.activeElement?.dataset?.conversation;
+    if (useSvg || !canvasRenderer.mount(art, beat, { paused: !isVisible() })) {
+      canvasRenderer.clear(art);
+      art.innerHTML = beat;
+      playDomMoments();
+    }
+    drawnSvg = beat;
+    if (focused) {
+      const escKey = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(focused) : String(focused).replace(/["\\]/g, '\\$&');
+      art.querySelector('[data-conversation="' + escKey + '"]')?.focus({ preventScroll: true });
+    }
+  }
+  page.width = width;
+}
+async function refresh() {
   if (stopped || !isVisible()) return;
-  if (busy) { again = true; return; }
-  busy = true; again = false;
-  const reqView = st.view;
-  if (force && curBack()) { reading = true; drawConsole(); }
+  if (pending) { again = true; return; }
+  const controller = new AbortController();
+  pending = controller;
+  const current = () => pending === controller && !stopped && isVisible();
+  const read = (url, rev) => fetch(url, {
+    signal: controller.signal,
+    headers: rev ? { 'X-Office-Revision': rev } : {},
+  });
+  if (!page && curBack()) { reading = true; drawConsole(); }
+  if (!page && st.view === 'timelapse') { lastStatusText = 'Reading the replay…'; foot(); }
   try {
-    const headers = (!force && rev) ? { 'X-Office-Revision': rev } : {};
-    const fReq = fetch(apiUrl('/facts', { view: reqView, range: st.range, back: curBack() }), { headers });
-    const cReq = reqView === 'live' ? fetch(apiUrl('/conversations'), { headers: (!force && lastConvRev) ? { 'X-Office-Revision': lastConvRev } : {} }) : null;
-    const fRes = await fReq;
-    if (fRes.status === 204 && !cReq) return;
-    if (!fRes.ok && fRes.status !== 204) { info.textContent = 'Unavailable (' + fRes.status + ')'; return; }
-    let facts = null;
-    if (fRes.status === 200) {
-      rev = fRes.headers.get('X-Office-Revision') || '';
-      lastFactsRev = rev;
-      facts = await fRes.json();
+    // Fetch the first desk links in parallel. Subsequent facts tell us whether
+    // those links or any rows in the conversation list have actually changed.
+    const isLive = st.view === 'live';
+    const [response, initial] = await Promise.all([
+      read(apiUrl('/facts', { view: st.view, range: st.range, back: curBack() }), page?.rev),
+      isLive && !page?.convRev ? read(apiUrl('/conversations')) : null,
+    ]);
+    if (!current()) return;
+    if (!response.ok) throw new Error('facts');
+    const changed = response.status !== 204;
+    const linksChanged = isLive && response.headers.get('X-Office-Conversations') !== page?.convRev;
+    const [facts, links] = await Promise.all([
+      changed ? response.json() : page.facts,
+      initial || (linksChanged ? read(apiUrl('/conversations'), page.convRev) : null),
+    ]);
+    if (links && !links.ok) throw new Error('conversations');
+    const meta = links?.status === 200 ? await links.json() : null;
+    if (!current()) return;
+    if (changed || meta) {
+      const keys = meta?.keys ?? page?.keys ?? {};
+      const signature = isLive ? liveDrawing(facts, keys) : null;
+      const repaint = !isLive || signature !== page?.signature;
+      page = {
+        facts, keys, signature, width: page?.width,
+        rev: response.headers.get('X-Office-Revision') || '',
+        convRev: meta ? links.headers.get('X-Office-Revision') : page?.convRev,
+      };
+      if (meta) conversations.update(meta.groups || []);
       if (typeof facts.now?.local_date === 'string') today = facts.now.local_date;
-    }
-    if (cReq) {
-      const cRes = await cReq;
-      if (cRes.status === 200) {
-        lastConvRev = cRes.headers.get('X-Office-Revision') || '';
-        const meta = await cRes.json();
-        liveKeys = meta.keys || {};
-        conversations.update(meta.groups || []);
+      if (repaint || drawingWidth() !== page.width) {
+        redraw();
+        drawConsole();
       }
-    }
-    if (!facts) return;
-    const width = Math.min(1600, Math.max(480, consoleWidth()));
-    const scale = st.zoom ? 2.5 : 2;
-    const raw = reqView === 'timelapse'
-      ? renderTimelapse(facts, { width, card: true, scale })
-      : renderSvg(facts, {
-          view: reqView === 'live' ? 'all' : reqView, width, card: true, scale, quiet: st.quiet, theme: st.theme, surface: 'browser', liveClock: true,
-          conversation: reqView === 'live' ? (d => liveKeys[d.id] ? { key: liveKeys[d.id], agent: d.entrypoint || d.agent } : undefined) : undefined,
-        });
-    const beat = onBeat(raw, 'to-', reqView === 'live' ? 440000 : undefined);
-    if (beat !== drawnSvg || force) {
-      const focused = document.activeElement?.dataset?.conversation;
-      if (useSvg || !canvasRenderer.mount(art, beat, { paused: !isVisible() })) {
-        canvasRenderer.clear(art);
-        art.innerHTML = beat;
-        playDomMoments();
-      }
-      drawnSvg = beat;
-      if (focused) {
-        const escKey = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(focused) : String(focused).replace(/["\\]/g, '\\$&');
-        art.querySelector('[data-conversation="' + escKey + '"]')?.focus({ preventScroll: true });
-      }
-    }
+    } else if (drawingWidth() !== page.width) redraw();
+    const replay = st.view === 'timelapse' && facts.timeline;
     const c = facts.live.counts;
-    lastStatusText = facts.range.label + ' · ' + c.desks + ' desks · ' + c.busy + ' busy · ' + c.waiting + ' asking · ' + (useSvg ? 'svg' : 'canvas') + ' · native Rust';
-    document.title = 'The Office · ' + c.desks + ' desks';
-    drawConsole();
+    const sessions = replay && replay.desks.length + (replay.more || 0);
+    const count = replay ? sessions + (sessions === 1 ? ' session' : ' sessions') : c.desks + ' desks';
+    const summary = replay ? replay.label + ' · ' + count : facts.range.label + ' · ' + count + ' · ' + c.busy + ' busy · ' + c.waiting + ' asking';
+    document.title = 'The Office · ' + count;
+    lastStatusText = summary + ' · ' + (useSvg ? 'svg' : 'canvas') + ' · native Rust';
     foot();
+  } catch {
+    if (current()) {
+      lastStatusText = st.view === 'timelapse' ? 'Could not read the replay. Choose a range to retry.' : 'Could not refresh the office.';
+      foot();
+    }
   } finally {
-    busy = false;
-    if (reading) { reading = false; drawConsole(); }
-    if (again) refresh(false);
+    if (pending === controller) {
+      pending = null;
+      if (reading) { reading = false; drawConsole(); }
+      if (again) { again = false; refresh(); }
+    }
   }
 }
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target?.isContentEditable || ['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName) || stopped) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target?.isContentEditable || ['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName) || stopped || byId('office-recap')?.open) return;
   const k = String(e.key || '').toLowerCase();
   const n = Number(e.key);
   if (n >= 1 && n <= 6) { e.preventDefault(); choose(VIEWS[n - 1][0]); return; }
@@ -619,7 +674,7 @@ function connectEvents() {
   es = stream;
   stream.addEventListener('open', () => { if (stream !== es) return; live = true; foot(); });
   stream.addEventListener('error', () => { if (stream !== es) return; live = false; foot(); });
-  stream.addEventListener('change', () => { if (stream === es && isVisible()) refresh(false); });
+  stream.addEventListener('change', () => { if (stream === es && isVisible() && st.view !== 'timelapse' && !curBack()) refresh(); });
   stream.addEventListener('bye', () => { if (stream !== es) return; stopped = true; live = false; disconnectEvents(); foot(); });
 }
 function disconnectEvents() {
@@ -631,7 +686,8 @@ function becameVisible() {
     canvasRenderer.resume();
     art.querySelector('svg')?.unpauseAnimations?.();
     connectEvents();
-    refresh(false);
+    if (st.view !== 'timelapse' || !page) refresh();
+    else if (drawingWidth() !== page.width) redraw();
   } else {
     canvasRenderer.pause();
     art.querySelector('svg')?.pauseAnimations?.();
@@ -653,8 +709,10 @@ if (stop) stop.addEventListener('click', async () => {
 if (typeof ResizeObserver === 'function') {
   let raf = 0, rsz = 0;
   new ResizeObserver(() => {
-    if (consoleWidth() !== lastConsoleW && !raf) raf = requestAnimationFrame(() => { raf = 0; drawConsole(); });
-    clearTimeout(rsz); rsz = setTimeout(() => { if (!stopped && isVisible()) refresh(true); }, 250);
+    if (consoleWidth() === lastConsoleW) return;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawConsole(); });
+    clearTimeout(rsz);
+    rsz = setTimeout(() => { if (page && drawingWidth() !== page.width) redraw(); }, 250);
   }).observe(byId('console'));
 }
 
@@ -684,15 +742,18 @@ async function boot() {
   document.body.classList.remove('plain');
   drawConsole();
   connectEvents();
-  refresh(true);
+  refresh();
 }
 boot();"#;
 
-fn dashboard_html(nonce: &str, stoppable: bool) -> String {
-    let stop_btn = if stoppable {
-        "<button id=\"stop\" type=\"button\">Stop</button>"
+fn dashboard_html(nonce: &str, owner: bool) -> String {
+    let (recap_btn, stop_btn) = if owner {
+        (
+            "<button id=\"recap\" type=\"button\">Your Agent Recap</button> ",
+            "<button id=\"stop\" type=\"button\">Stop</button>",
+        )
     } else {
-        ""
+        ("", "")
     };
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>The Office</title>\
@@ -702,7 +763,7 @@ fn dashboard_html(nonce: &str, stoppable: bool) -> String {
 <div class=\"deck\" id=\"deck-lapse\" hidden><img alt=\"\" aria-hidden=\"true\"><div class=\"keys\" id=\"lapse\" role=\"toolbar\" aria-label=\"Timelapse\"></div></div>\
 <div class=\"deck\" id=\"deck-strip\" hidden><img alt=\"\" aria-hidden=\"true\"><div class=\"keys\" id=\"strip\" role=\"toolbar\" aria-label=\"Pages\"></div></div></div>\
 <div class=\"studio\" id=\"studio\"><label><select id=\"theme\" aria-label=\"Office style\"><option value=\"auto\">Auto season</option><option value=\"classic\">Classic</option><option value=\"christmas\">Christmas</option><option value=\"nye\">New Year's Eve</option></select></label>\
-<div><button id=\"recap\" type=\"button\">Your Agent Recap</button> <button id=\"conv-toggle\" type=\"button\">Conversations (e)</button></div></div>\
+<div>{recap_btn}<button id=\"conv-toggle\" type=\"button\">Conversations (e)</button></div></div>\
 <section id=\"conversations\" aria-label=\"Conversations by project\" hidden></section>\
 <div class=\"stage\"><div id=\"art\" role=\"img\" aria-label=\"The Office\"></div></div>\
 <div id=\"meta\"><span class=\"dot\" id=\"dot\"></span><span id=\"info\">Opening…</span>{stop_btn}</div>\
@@ -779,7 +840,9 @@ struct State {
     generation: u64,
     last_seen: Instant,
     cached_snap: Option<(Instant, u64, ScanSnapshot, String, String)>, // (at, gen, snap, revision, status_json)
+    cached_conversations: Option<(String, String)>, // (revision, public desk keys and grouped rows)
     facts_cache: Vec<CachedFacts>,
+    replay_requests: Vec<replay::Request>,
     versions: Vec<(String, String, String)>, // (revision, view, json) bounded ring for /export & /player
     git_cache: Arc<Mutex<GitCacheState>>,
     lib_cache: HashMap<String, CachedAsset>,
@@ -792,6 +855,22 @@ struct State {
     watcher: Option<OfficeWatcher>,
     wake_write_fd: i32,
     wake_tx: Arc<Mutex<Option<i32>>>,
+}
+
+// A cached month can outlive the export history. Keep the version we just
+// served available even on a conditional hit, without copying it again.
+fn remember_version(versions: &mut Vec<(String, String, String)>, facts: &FactsSnapshot) {
+    if !matches!(facts.view.as_str(), "timelapse" | "month") {
+        return;
+    }
+    if let Some(pos) = versions.iter().position(|(rev, _, _)| rev == &facts.revision) {
+        versions[pos..].rotate_left(1);
+        return;
+    }
+    if versions.len() >= MAX_VERSIONS {
+        versions.remove(0);
+    }
+    versions.push((facts.revision.clone(), facts.view.clone(), facts.json.clone()));
 }
 
 impl State {
@@ -848,6 +927,7 @@ impl State {
             }
             self.desk_keys = next_keys;
             self.open_targets = next_targets;
+            self.cached_conversations = None;
             self.cached_snap = Some((Instant::now(), self.generation, snap, revision, status_json));
         }
         self.cached_snap.as_ref().unwrap()
@@ -891,10 +971,20 @@ impl State {
         Some(w.finish())
     }
 
-    fn conversations_json(&mut self) -> (String, String) {
-        let _ = self.ensure_snapshot();
-        let (_, _, snap, rev, _) = self.cached_snap.as_ref().unwrap();
-        let rev = rev.clone();
+    fn conversations_json(&mut self) -> &(String, String) {
+        self.ensure_snapshot();
+        if self.cached_conversations.is_none() {
+            // The headcount revision misses title and open-target changes.
+            // Derive the validator from the exact rows the user can interact with.
+            let body = self.conversation_rows();
+            let rev = sha256_hex(body.as_bytes())[..16].to_string();
+            self.cached_conversations = Some((rev, body));
+        }
+        self.cached_conversations.as_ref().unwrap()
+    }
+
+    fn conversation_rows(&self) -> String {
+        let (_, _, snap, _, _) = self.cached_snap.as_ref().unwrap();
         // Map openable desk IDs -> opaque 22-char capability keys (never paths or session IDs).
         let mut w = JsonWriter::with_capacity(snap.desks.len() * 256 + 256);
         w.raw("{\"keys\":{");
@@ -1005,7 +1095,7 @@ impl State {
             w.raw("]}");
         }
         w.raw("]}");
-        (rev, w.finish())
+        w.finish()
     }
 
     fn spawn_git_fetch(&self, from_iso: String, from_day: String, repos: Vec<PathBuf>) {
@@ -1062,7 +1152,7 @@ impl State {
     }
 
     fn get_or_build_facts(&mut self, view: &str, range: &str, back: u32, wants_gz: bool) -> (String, Vec<u8>, bool) {
-        let is_now = view != "timelapse" && back == 0;
+        let is_now = back == 0;
         let cur_gen = self.generation;
         if let Some(pos) = self.facts_cache.iter().position(|e| {
             e.key.0 == view
@@ -1071,6 +1161,7 @@ impl State {
                 && (!is_now || (e.cached_gen == cur_gen && e.at.elapsed() < CACHE_TTL))
         }) {
             let entry = &mut self.facts_cache[pos];
+            remember_version(&mut self.versions, &entry.facts);
             if wants_gz && entry.gzip.is_none() {
                 entry.gzip = gzip_level2(entry.facts.json.as_bytes());
             }
@@ -1118,13 +1209,7 @@ impl State {
             None
         };
         let rev = facts.revision.clone();
-        if let Some(pos) = self.versions.iter().position(|(r, _, _)| r == &rev) {
-            self.versions.remove(pos);
-        }
-        if self.versions.len() >= MAX_VERSIONS {
-            self.versions.remove(0);
-        }
-        self.versions.push((rev.clone(), facts.view.clone(), facts.json.clone()));
+        remember_version(&mut self.versions, &facts);
         let (out_bytes, used_gz) = match gz.as_ref() {
             Some(g) if wants_gz => (g.clone(), true),
             _ => (facts.json.as_bytes().to_vec(), false),
@@ -1671,11 +1756,13 @@ fn read_validated_preferences(path: &std::path::Path) -> String {
         .unwrap_or_else(|| "null".to_string())
 }
 
-fn handle_client(mut stream: TcpStream, state: &mut State) {
+fn handle_client(mut stream: TcpStream, shared: &Arc<Mutex<State>>) {
     let Some(req) = read_http_request(&mut stream) else {
         return;
     };
-    let nonce = "";
+    let mut guard = shared.lock().unwrap();
+    let state = &mut *guard;
+    let nonce = String::new();
     let head_only = req.method == "HEAD";
     let Some(host) = req.headers.get("host") else {
         send_plain(&mut stream, &nonce, 403, "Forbidden", head_only, b"Forbidden");
@@ -2223,7 +2310,20 @@ document.getElementById('stage').innerHTML=svg;</script></body></html>"
                 .headers
                 .get("accept-encoding")
                 .is_some_and(|v| v.to_ascii_lowercase().contains("gzip"));
+            if view == "timelapse" {
+                let request = replay::Request {
+                    stream, range: range.to_string(), wants_gz, head_only,
+                    revision: req.headers.get("x-office-revision").cloned(),
+                };
+                drop(guard);
+                replay::serve(shared, request);
+                return;
+            }
             let (rev, body, used_gz) = state.get_or_build_facts(view, range, back, wants_gz);
+            let mut extra = vec![("X-Office-Facts", "theoffice/1"), ("X-Office-Revision", rev.as_str())];
+            if view == "live" {
+                extra.push(("X-Office-Conversations", state.conversations_json().0.as_str()));
+            }
             if req.headers.get("x-office-revision").map(String::as_str) == Some(rev.as_str()) {
                 send_reply(
                     &mut stream,
@@ -2232,18 +2332,17 @@ document.getElementById('stage').innerHTML=svg;</script></body></html>"
                         status: 204,
                         reason: "No Content",
                         content_type: "application/json; charset=utf-8",
-                        extra: &[("X-Office-Facts", "theoffice/1"), ("X-Office-Revision", &rev)],
+                        extra: &extra,
                         head_only: true,
                         body: &[],
                     },
                 );
                 return;
             }
-            let extra: Vec<(&str, &str)> = if used_gz {
-                vec![("X-Office-Facts", "theoffice/1"), ("X-Office-Revision", &rev), ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")]
-            } else {
-                vec![("X-Office-Facts", "theoffice/1"), ("X-Office-Revision", &rev), ("Vary", "Accept-Encoding")]
-            };
+            if used_gz {
+                extra.push(("Content-Encoding", "gzip"));
+            }
+            extra.push(("Vary", "Accept-Encoding"));
             send_reply(
                 &mut stream,
                 &nonce,
@@ -2275,7 +2374,7 @@ document.getElementById('stage').innerHTML=svg;</script></body></html>"
                         status: 204,
                         reason: "No Content",
                         content_type: "application/json; charset=utf-8",
-                        extra: &[("X-Office-Revision", &rev)],
+                        extra: &[("X-Office-Revision", rev)],
                         head_only: true,
                         body: &[],
                     },
@@ -2289,7 +2388,7 @@ document.getElementById('stage').innerHTML=svg;</script></body></html>"
                     status: 200,
                     reason: "OK",
                     content_type: "application/json; charset=utf-8",
-                    extra: &[("X-Office-Revision", &rev)],
+                    extra: &[("X-Office-Revision", rev)],
                     head_only,
                     body: body.as_bytes(),
                 },
@@ -2694,7 +2793,9 @@ fn main() {
         generation: 0,
         last_seen: Instant::now(),
         cached_snap: None,
+        cached_conversations: None,
         facts_cache: Vec::new(),
+        replay_requests: Vec::new(),
         versions: Vec::new(),
         git_cache,
         lib_cache: HashMap::new(),
@@ -2752,8 +2853,7 @@ fn main() {
                 while let Ok((stream, _)) = listener.accept() {
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_nodelay(true);
-                    let mut st = shared_state.lock().unwrap();
-                    handle_client(stream, &mut st);
+                    handle_client(stream, &shared_state);
                     if SHUTDOWN_FLAG.load(Ordering::Acquire) {
                         break;
                     }

@@ -20,6 +20,12 @@ hot and always-on paths without Node.js.
   - `/facts` (`theoffice/1`, gzip + `X-Office-Revision` 204), `/conversations`, `/status`, `/status.svg`, `/waiting`, `/history`, `/recap`, `/export`, `/player`, `/snapshot`, `/events` (SSE), `/attention` (owner-only SSE), `/conversation`, `/preferences`, `/shutdown`
   - `/lib/<allowlisted>.mjs` (45 pure zero-Node modules incl. `svg-client.mjs` and `svg-drawlist.mjs`) + baked `/lib/recap-atlas.json` (`recap-atlas.json.gz`, ETag/304, gzip/`gunzip`)
 
+### Timelapse
+
+When a dashboard requests a replay, `office-daemon` runs `lib/native-replay.mjs` with Node.js 24+ on a background worker. This uses the same collector and public facts as the portable dashboard. Concurrent requests for the same range share a result. Live and headcount continue to run in Rust. The tray and JS launcher pass the installed Node path through `THEOFFICE_NODE`. A standalone daemon can also find Node on `PATH`.
+
+Embedded clients such as Ultra use `office-core` directly. Their replay only shows main sessions with recorded time slots in the local checkpoint files. With no recorded slots, the replay is empty.
+
 ## Build & Verify
 
 Requires `rustc`/`cargo` and static `libzstd.a` (set `ZSTD_LIB_DIR` if outside Homebrew paths).

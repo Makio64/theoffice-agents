@@ -4,51 +4,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
+import { Element, Stream } from './helpers/dashboard-dom.mjs'
 import { dashboardPage } from '../plugin/lib/dashboard-page.mjs'
 import { recapScript } from '../plugin/lib/recap-page.mjs'
 
 const LIB = new URL('../plugin/lib/', import.meta.url)
 
-class Element {
-  constructor(tag = 'div', id = '') {
-    this.tagName = tag.toUpperCase();this.id = id;this.listeners = new Map();this.children = [];this.attributes = new Map();this.parent = null
-    this.style = {};this.dataset = {};this.hidden = false;this.disabled = false;this.value = '';this.innerHTML = '';this._text = '';this.className = '';this.src = ''
-    this.classList = { remove: (name) => { this.className = this.className.split(' ').filter((c) => c && c !== name).join(' ') } }
-  }
-  get textContent() { return this._text + this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join('') }
-  set textContent(value) { this.children = [];this._text = String(value) }
-  addEventListener(type, listener) { const list = this.listeners.get(type) ?? [];list.push(listener);this.listeners.set(type, list) }
-  dispatch(type, event = {}) { for (const listener of this.listeners.get(type) ?? []) listener({ target: this, button: 0, ...event }) }
-  click() { if (!this.disabled) this.dispatch('click') }
-  append(...children) {
-    for (const child of children) {
-      if (typeof child !== 'string') { child.parent?.children.splice(child.parent.children.indexOf(child), 1);child.parent = this }
-      this.children.push(child)
-    }
-  }
-  remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1);this.parent = null } }
-  replaceChildren(...children) { for (const c of this.children) if (typeof c !== 'string') c.parent = null;this.children = [];this._text = '';this.append(...children) }
-  setAttribute(name, value) { this.attributes.set(name, String(value)) }
-  getAttribute(name) { return this.attributes.get(name) ?? null }
-  removeAttribute(name) { this.attributes.delete(name) }
-  querySelector(selector) { return this.children.find((c) => typeof c !== 'string' && c.tagName === selector.toUpperCase()) ?? null }
-  /** The key whose `data-id` is `id`, among this holder's buttons. */
-  key(id) { return this.children.find((c) => c.dataset?.id === id) ?? null }
-}
-
-class Stream {
-  static all = []
-  constructor(url) { this.url = new URL(url);this.listeners = new Map();this.closed = false;Stream.all.push(this) }
-  addEventListener(type, listener) { const list = this.listeners.get(type) ?? [];list.push(listener);this.listeners.set(type, list) }
-  emit(type, data = {}) { for (const listener of this.listeners.get(type) ?? []) listener({ data: JSON.stringify(data) }) }
-  close() { this.closed = true }
-}
-
 /**
  * The page in a stand-in browser. `revisions(url)` names the revision each snapshot answers with (default: a new one
  * each time); `withModules` hands the page's loader the real console modules.
  */
-function browser({ shared = false, groups, revisions = null, conditional = false, withModules = false, selection = { view: 'live', range: 'week', back: 0 }, stoppable = true, stopped = false, today = '2026-11-07', hash = '' } = {}) {
+function browser({ shared = false, groups, preview = false, revisions = null, conditional = false, withModules = false, selection = { view: 'live', range: 'week', back: 0 }, stoppable = true, stopped = false, today = '2026-11-07', hash = '' } = {}) {
   const elements = new Map()
   const timers = new Map()
   let timerId = 0
@@ -89,9 +55,10 @@ function browser({ shared = false, groups, revisions = null, conditional = false
     requests.push(parsed)
     validators.push(options.headers?.['X-Office-Revision'])
     const n = ++count
+    const first_light = preview && options.headers?.['X-Office-Preview'] === '1'
     const revision = revisions ? revisions(parsed, n) : `revision${n}`
     const response = conditional && validators.at(-1) === revision ? { ok: true, status: 204 } :
-      { ok: true, status: 200, json: async () => ({ svg: `<svg><text>${revision}</text></svg>`, text: 'The office', groups, revision, status: '◉ 1 working', label: 'This week', alt: 'The Office, alt', today }) }
+      { ok: true, status: 200, json: async () => ({ first_light, svg: `<svg><text>${revision}</text></svg>`, text: 'The office', groups, revision, status: '◉ 1 working', label: 'This week', alt: 'The Office, alt', today }) }
     if (defer) { const wait = defer;defer = null;await wait }
     return response
   }
@@ -561,9 +528,25 @@ test('pausing a shared browser closes only this stream and resumes on an immedia
   assert.equal(app.posts.length, 0)
 })
 
-test('with svg-client loaded and /facts available, dashboard renders client-side with zero /snapshot calls and instant local quiet/zoom toggles', async () => {
+test('Live keeps its first desks while waiting for one automatic full read, even without a nudge', async () => {
+  const app = browser({ preview: true })
+  const finish = app.deferNext()
+  await app.open()
+  assert.deepEqual(app.validators, [undefined, 'revision1'])
+  app.runTimers(400)
+  assert.match(app.el('drawing').innerHTML, /revision1/)
+  finish()
+  await flush()
+  assert.match(app.el('drawing').innerHTML, /revision2/)
+  assert.equal(app.requests.length, 2)
+})
+
+test('client-side /facts renders interactive desks, keeping links and groups on local quiet/zoom toggles', async () => {
   const fs = await import('node:fs')
   const sample = JSON.parse(fs.readFileSync(new URL('./fixtures/facts-sample.json', import.meta.url), 'utf8'))
+  const key = 'desktop-key_0123456789'
+  Object.assign(sample.live.desks[2], { agent: 'codex', conversation: { key, agent: 'codex' } })
+  sample.groups = [{ id: '1', name: 'App', conversations: [{ id: '2', title: 'Review', key, state: 'asking', children: [] }] }]
   const elements = new Map(), timers = new Map(), factsReqs = [], snapReqs = [], validators = []
   let timerId = 0
   const window = new Element(), document = new Element()
@@ -582,7 +565,6 @@ test('with svg-client loaded and /facts available, dashboard renders client-side
   const fetch = async (url, options = {}) => {
     const parsed = new URL(url)
     if (parsed.pathname === '/preferences') return { ok: true }
-    if (parsed.pathname === '/conversations') return { ok: false, status: 404 }
     if (parsed.pathname === '/snapshot') { snapReqs.push(parsed); return { ok: false, status: 404 } }
     if (parsed.pathname === '/facts') {
       factsReqs.push(parsed)
@@ -620,7 +602,16 @@ test('with svg-client loaded and /facts available, dashboard renders client-side
   await flush()
   assert.equal(factsReqs.length, beforeLocal, 'quiet and zoom toggles re-render locally with zero network fetch')
   assert.equal(snapReqs.length, beforeSnap, 'no /snapshot calls on local quiet/zoom toggles')
-  assert.match(document.getElementById('drawing').innerHTML, /^<svg/)
+  assert.match(document.getElementById('drawing').innerHTML, new RegExp('data-conversation="' + key + '"'))
+  assert.equal(document.getElementById('conversations').hidden, false)
+  for (const key of ['2', '1']) document.dispatch('keydown', { key, preventDefault() {} })
+  await flush()
+  assert.equal(document.getElementById('conversations').hidden, false, 'a rapid return to an unchanged Live page restores the list')
+  for (const [key, hidden] of [['2', true], ['1', false]]) {
+    document.dispatch('keydown', { key, preventDefault() {} })
+    await flush()
+    assert.equal(document.getElementById('conversations').hidden, hidden)
+  }
 })
 
 test('an address ending in #recap opens Your Agent Recap once, and the address left behind opens the office', async () => {

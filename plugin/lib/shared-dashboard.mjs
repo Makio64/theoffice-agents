@@ -112,7 +112,10 @@ export function trustedNativeBinary(name, binDir = path.join(path.dirname(fileUR
 async function launchNativeDaemon(bin, port, idleMs, timeoutMs = 5_000) {
   const { spawn } = await import('node:child_process')
   const args = ['--port', String(port), '--shared', '--idle', String(Math.round(idleMs / 60_000)), '--print-ready']
-  const child = spawn(bin, args, { detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+  const child = spawn(bin, args, {
+    detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+    env: { ...process.env, THEOFFICE_NODE: process.execPath },
+  })
   return new Promise((resolve, reject) => {
     let out = ''
     const timer = setTimeout(() => { child.stdout?.destroy(); reject(new Error('Native daemon timed out')) }, timeoutMs)
