@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { dashboardPage } from '../plugin/lib/dashboard-page.mjs'
+import { recapScript } from '../plugin/lib/recap-page.mjs'
 
 const LIB = new URL('../plugin/lib/', import.meta.url)
 
@@ -47,7 +48,7 @@ class Stream {
  * The page in a stand-in browser. `revisions(url)` names the revision each snapshot answers with (default: a new one
  * each time); `withModules` hands the page's loader the real console modules.
  */
-function browser({ shared = false, groups, revisions = null, conditional = false, withModules = false, selection = { view: 'live', range: 'week', back: 0 }, stoppable = true, stopped = false, today = '2026-11-07' } = {}) {
+function browser({ shared = false, groups, revisions = null, conditional = false, withModules = false, selection = { view: 'live', range: 'week', back: 0 }, stoppable = true, stopped = false, today = '2026-11-07', hash = '' } = {}) {
   const elements = new Map()
   const timers = new Map()
   let timerId = 0
@@ -78,7 +79,7 @@ function browser({ shared = false, groups, revisions = null, conditional = false
     for (const element of elements.values()) { if (element.tagName === selector.toUpperCase()) found.push(element);walk(element) }
     return [...new Set(found)]
   }
-  const location = { href: 'http://127.0.0.1:1234/?token=local' }
+  const location = { href: `http://127.0.0.1:1234/?token=local${hash}`, hash }
   let count = 0
   const fetch = async (url, options = {}) => {
     const parsed = new URL(url)
@@ -99,10 +100,15 @@ function browser({ shared = false, groups, revisions = null, conditional = false
   // the page loads the console's modules from its server (/lib/); here they come from the checkout
   assert.ok(script.includes("import('/lib/'+name)"), 'the page loads the console from its own server')
   script = script.replace("import('/lib/'+name)", '__load(name)')
+  // and its recap is only counted (test/recap-page.test.mjs plays it)
+  let recaps = 0
+  assert.ok(script.includes(recapScript()), 'the page carries the recap')
+  script = script.replace(recapScript(), () => 'const openRecap=()=>{__recap()};')
   Stream.all = []
   const context = {
     window, document, parent, location, fetch, URL, console, Promise, JSON, Math, Number, String, Object, Array, Set, Map, Boolean, encodeURIComponent, decodeURIComponent,
     EventSource: Stream,
+    __recap: () => { recaps++ },
     __load: (name) => (withModules ? import(new URL(name, LIB).href) : Promise.reject(new Error('no modules'))),
     history: { replaceState(_, __, url) { location.href = url.href } },
     localStorage: { getItem() { return null }, setItem() {} },
@@ -112,7 +118,8 @@ function browser({ shared = false, groups, revisions = null, conditional = false
   vm.runInNewContext(script, context)
   const stream = () => Stream.all.filter((s) => !s.closed).at(-1) ?? null
   return {
-    elements, timers, requests, validators, posts, document, context, stream,
+    elements, timers, requests, validators, posts, document, context, stream, location,
+    recaps: () => recaps,
     el: (id) => document.getElementById(id),
     emit(data, source = parent) { window.dispatch('message', { source, origin: 'vscode-webview://native', data }) },
     key(key) { document.dispatch('keydown', { key, preventDefault() {} }) },
@@ -614,4 +621,12 @@ test('with svg-client loaded and /facts available, dashboard renders client-side
   assert.equal(factsReqs.length, beforeLocal, 'quiet and zoom toggles re-render locally with zero network fetch')
   assert.equal(snapReqs.length, beforeSnap, 'no /snapshot calls on local quiet/zoom toggles')
   assert.match(document.getElementById('drawing').innerHTML, /^<svg/)
+})
+
+test('an address ending in #recap opens Your Agent Recap once, and the address left behind opens the office', async () => {
+  for (const [hash, stopped, opens] of [['#recap', false, 1], ['', false, 0], ['#svg', false, 0], ['#recap', true, 0]]) {
+    const page = browser({ hash, stopped })
+    assert.equal(page.recaps(), opens, `${hash} ${stopped}`)
+    if (opens) assert.equal(page.location.href, 'http://127.0.0.1:1234/?token=local')
+  }
 })

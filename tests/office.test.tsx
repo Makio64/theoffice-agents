@@ -98,6 +98,9 @@ const ICON: Record<string, string> = { 'tab-all': '◉', 'tab-today': '◷', 'ta
 const BROWSER_KEY = ['browser', 'o', '⧉ Browser']
 /** The Frame key, after the switches on every surface: The Office on a screen of its own. */
 const FRAME_KEY = ['frame', 'f', 'Frame']
+/** The Recap key, the last on every surface: Your Agent Recap in the browser. */
+const RECAP_KEY = ['recap', 'r', 'Recap']
+const RECAP_URL = `http://127.0.0.1:51994/?token=${'r'.repeat(32)}#recap`
 /** Where the frame stands, as scripts/dashboard.mjs `--frame … --json` answers: off, and on the network. */
 const FRAME_TOKEN = 'f'.repeat(32)
 const FRAME_URLS = [`http://192.168.1.20:3375/frame?token=${FRAME_TOKEN}`, `http://studio-mac.local:3375/frame?token=${FRAME_TOKEN}`]
@@ -275,7 +278,7 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
     }
     if (String(e.argv[1]).endsWith('/scripts/dashboard.mjs')) {
       if (world.delay.browser) await clock.sleep(world.delay.browser)
-      const a = world.browser ?? { exitCode: 0, stdout: `${BROWSER_URL}\n` }
+      const a = world.browser ?? { exitCode: 0, stdout: `${e.argv.includes('--recap') ? RECAP_URL : BROWSER_URL}\n` }
       if (a.error) throw new Error(a.error)
       return { value: { exitCode: a.exitCode ?? 0, stdout: a.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -1439,13 +1442,13 @@ test('/theoffice takes open, close or a tab; any other word only gets the usage 
   // its one command (PEEK's two test commands are registered beside it)
   expect(w.commands.map(c => c.name).filter(name => name !== 'peek' && name !== 'close-by-hand')).toEqual(['theoffice'])
   const registered = w.commands.find(c => c.name === 'theoffice')
-  expect(registered?.argumentHint).toBe('[live|today|week|month|work|timelapse|close|browser|frame]')
+  expect(registered?.argumentHint).toBe('[live|today|week|month|work|timelapse|close|browser|recap|frame]')
   expect(registered?.description).toContain('pixel-art')
 
   expect((await $.command.run(command(''))).text).toBe('The Office is open.')
   // the old style words (and their flags) are words it does not know: on a pane that is on screen none of them closes it
   for (const word of ['pixel', 'ascii', 'PIXEL', '--style pixel', '--style=ascii', '/pixel', 'banana', 'open banana', 'close pixel', 'week banana', 'constructor', 'what they did', 'frame banana', 'frame on off', 'week frame', 'on']) {
-    expect((await $.command.run(command(word))).text).toBe("Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link).")
+    expect((await $.command.run(command(word))).text).toBe("Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link).")
   }
   expect((await peek($)).tab).toBe(null)
   expect(w.opens).toBe(1)
@@ -2052,14 +2055,14 @@ test('a narrow dock gets lines that fit: none wider than the pane', WITH_PEEK, a
     await ui.unmount()
   }
   // off the terminal: no text art, the SVG sized to the pane (about 8 px a cell, 320 px at least), and the tabs, the
-  // Live tab's Quiet and the Zoom (the desktop's hidden behind its pixel menu, for their hotkeys)
+  // Live tab's Quiet, the Zoom, the Frame and the Recap (the desktop's hidden behind its pixel menu, for their hotkeys)
   for (const surface of ['desktop', 'mobile'] as const) {
     for (const columns of [50, 62, 90]) {
       const ui = await $.ui.mount(pane(surface, columns))
       expect(await artLines(ui)).toEqual([])
       const source = String((await ui.find({ type: 'Svg' }))?.props.source)
       expect(source).toMatch(new RegExp(`^<svg [^>]*width="${Math.max(320, Math.ceil(columns * 9))}"`))
-      expect(await ui.findAll({ type: 'Button' })).toHaveLength(9)
+      expect(await ui.findAll({ type: 'Button' })).toHaveLength(10)
       await ui.unmount()
     }
   }
@@ -2127,8 +2130,8 @@ test('the tab row: Office, Today, Week, Month, What they did, Timelapse, each wi
     // Browser key, which opens the same tab in pixel art in the browser)
     const icons = surface === 'vscode' || surface === 'mobile'
     const row = icons ? TABS.map(([k, h, l]) => [k, h, tabText(k, l)]) : TABS.map(t => [...t])
-    const quiet = surface === 'terminal' ? [BROWSER_KEY, FRAME_KEY]
-      : [['live-quiet', 'q', icons ? '⊘ Quiet' : 'Quiet'], ['zoom', 'z', icons ? '⊕ Zoom' : 'Zoom'], ['frame', 'f', icons ? '▣ Frame' : 'Frame']]
+    const quiet = surface === 'terminal' ? [BROWSER_KEY, FRAME_KEY, RECAP_KEY]
+      : [['live-quiet', 'q', icons ? '⊘ Quiet' : 'Quiet'], ['zoom', 'z', icons ? '⊕ Zoom' : 'Zoom'], ['frame', 'f', icons ? '▣ Frame' : 'Frame'], ['recap', 'r', icons ? '★ Recap' : 'Recap']]
     expect(buttons.map(b => [b.key, b.props.hotkey, b.text])).toEqual([...row, ...quiet])
     expect(buttons.map(b => b.props.variant)).toEqual(['primary', 'secondary', 'secondary', 'secondary', 'secondary', 'secondary', ...quiet.map(() => 'secondary')])
     expect(await ui.find({ key: 'mode' })).toBeUndefined()
@@ -2840,14 +2843,15 @@ test('a click on the pixel menu picks its tab: the key drawn pressed while held,
   const ui = await $.ui.mount(pane('desktop', 100))
   await ui.resize({ columns: 100, rows: 2, in: 'tabs' })
   const row = (await menuOf(ui, 'tabs'))!
-  // the six tabs, the Office lit, then its Quiet switch, the Zoom and the Frame (its icon alone), off; nothing under it on the Office tab
+  // the six tabs, the Office lit, then its Quiet switch, the Zoom and the Frame (its icon alone), off, and the Recap at the edge; nothing under it on the Office tab
   expect(row.keys.map(k => [k.id, k.label, k.short, k.icon, k.isOn === true])).toEqual([
     ['all', 'Live', 'Live', 'live', true], ['today', 'Today', 'Today', 'today', false], ['week', 'Week', 'Week', 'week', false],
     ['month', 'Month', 'Month', 'month', false], ['work', 'What they did', 'Work', 'work', false], ['timelapse', 'Timelapse', 'Lapse', 'timelapse', false],
     ['quiet', 'Quiet', 'Quiet', 'quiet', false], ['zoom', 'Zoom', 'Zoom', 'zoom', false], ['frame', 'Frame', 'Frame', 'frame', false],
+    ['recap', 'Recap', 'Recap', 'recap', false],
   ])
-  for (const k of row.keys.slice(-3)) expect(k).toMatchObject({ isSwitch: true })
-  for (const k of row.keys.slice(-3)) expect(k.isHidden).toBeUndefined()
+  for (const k of row.keys.slice(-4, -1)) expect(k).toMatchObject({ isSwitch: true })
+  for (const k of row.keys.slice(-4)) expect(k.isHidden).toBeUndefined()
   expect(row.keys.filter(k => k.isIcon).map(k => k.id)).toEqual(['frame'])
   expect([row.row, row.width, row.joined]).toEqual(['tabs', 900, false])
   // it draws itself, an image (no frame, so the pointer reaches it), the row as lib/svg-menu.mjs draws it
@@ -2996,7 +3000,7 @@ test('the Zoom key: pressed, every tab is drawn bigger at once (the same width i
   const [zw, zh, zu] = boxOf(await sourceOf(ui))
   expect([zw, zu]).toEqual([900, 360])
   expect(zh).toBeGreaterThan(height)
-  expect((await menuOf(ui, 'tabs'))!.keys.at(-2)).toMatchObject({ id: 'zoom', isSwitch: true, isOn: true })
+  expect((await menuOf(ui, 'tabs'))!.keys.at(-3)).toMatchObject({ id: 'zoom', isSwitch: true, isOn: true })
   expect((await ui.find({ key: 'zoom' }))?.props.variant).toBe('primary') // its hidden Button follows
   expect(w.store.get('zoom')).toBe(true)
   expect(played(w, /\/page\.mp3$/)).toHaveLength(turns) // no page turns
@@ -3006,7 +3010,7 @@ test('the Zoom key: pressed, every tab is drawn bigger at once (the same width i
   await ui.press({ key: 'tab-today' })
   await w.clock.settle()
   expect(boxOf(await sourceOf(ui))[2]).toBe(360)
-  expect((await menuOf(ui, 'tabs'))!.keys.at(-2)).toMatchObject({ id: 'zoom', isOn: true })
+  expect((await menuOf(ui, 'tabs'))!.keys.at(-3)).toMatchObject({ id: 'zoom', isOn: true })
 
   // its Button (hotkey z) turns it off: as before
   await ui.press({ key: 'zoom' })
@@ -3026,7 +3030,7 @@ test('the next session draws every tab as the Zoom was left', WITH_PEEK, async (
   await w.clock.settle()
   const ui = await $.ui.mount(pane('desktop', 100))
   expect(boxOf(await sourceOf(ui))[2]).toBe(360)
-  expect((await menuOf(ui, 'tabs'))!.keys.at(-2)).toMatchObject({ id: 'zoom', isOn: true })
+  expect((await menuOf(ui, 'tabs'))!.keys.at(-3)).toMatchObject({ id: 'zoom', isOn: true })
   await ui.unmount()
 })
 
@@ -3205,8 +3209,8 @@ test('a Today run that fails says why on its tab, keeps the tabs, and backs off 
   await ui.press({ key: 'tab-today' })
   await w.clock.settle()
   expect((await ui.find({ type: 'Text', text: /could not read today's hours yet/ }))?.text).toContain('exited with code 3')
-  // the tabs, the Zoom, the Frame and the strip (the past may still be read) stay, their keys hidden Buttons
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(11)
+  // the tabs, the Zoom, the Frame, the Recap and the strip (the past may still be read) stay, their keys hidden Buttons
+  expect(await ui.findAll({ type: 'Button' })).toHaveLength(12)
   expect(await ui.find({ key: 'period' })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
   expect(w.logs.some(l => l.startsWith('theoffice: today refresh failed'))).toBe(true)
@@ -3267,7 +3271,7 @@ test('the terminal always draws text, never an Svg, with no switch; a desktop at
       expect(await ui.find({ type: 'Svg' })).toBeUndefined()
       expect(await ui.find({ key: 'mode' })).toBeUndefined()
       expect(await ui.find({ key: 'tabs' })).toBeUndefined()
-      expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual([...TABS.map(t => t[0]), 'browser', 'frame'])
+      expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual([...TABS.map(t => t[0]), 'browser', 'frame', 'recap'])
       const colors = new Set((await ui.findAll({ type: 'Text' })).map(t => t.props.color).filter(Boolean))
       expect(colors.has(ROLE_TERM.busy.color)).toBe(true) // the theme's colors
       expect([...colors].some(c => /^#/.test(String(c)))).toBe(false)
@@ -3391,9 +3395,9 @@ test('the Timelapse tab runs the week once and draws its replay: one looping, in
   ])
   // every key still a Button, hidden, for its hotkey (the picked range the primary one, Export last)
   const buttons = await ui.findAll({ type: 'Button' })
-  expect(buttons.map(b => [b.key, b.props.hotkey, b.text])).toEqual([...TABS.map(t => [...t]), ['zoom', 'z', 'Zoom'], FRAME_KEY, ...LAPSE_ROW.map(r => [...r])])
+  expect(buttons.map(b => [b.key, b.props.hotkey, b.text])).toEqual([...TABS.map(t => [...t]), ['zoom', 'z', 'Zoom'], FRAME_KEY, RECAP_KEY, ...LAPSE_ROW.map(r => [...r])])
   expect((await ui.find({ key: 'tab-timelapse' }))?.props.variant).toBe('primary')
-  expect(buttons.slice(8).map(b => [b.props.variant, b.props.dimColor])).toEqual([['secondary', true], ['primary', false], ['secondary', true], ['secondary', false]])
+  expect(buttons.slice(9).map(b => [b.props.variant, b.props.dimColor])).toEqual([['secondary', true], ['primary', false], ['secondary', true], ['secondary', false]])
   expect(await ui.find({ type: 'Text', text: /^Saved to/ })).toBeUndefined() // nothing exported yet
 
   // the SVG replays itself: no frame clock
@@ -3533,7 +3537,7 @@ test('a terminal draws the text replay, which the frame clock moves only while t
   await w.clock.settle()
   const ui = await $.ui.mount(pane('terminal', 100))
   // the tabs and its row, no Svg, the replay from its first frame
-  expect((await ui.findAll({ type: 'Button' })).map(b => [b.key, b.props.hotkey, b.text])).toEqual([...TABS.map(t => [...t]), BROWSER_KEY, FRAME_KEY, ...LAPSE_ROW.map(r => [...r])])
+  expect((await ui.findAll({ type: 'Button' })).map(b => [b.key, b.props.hotkey, b.text])).toEqual([...TABS.map(t => [...t]), BROWSER_KEY, FRAME_KEY, RECAP_KEY, ...LAPSE_ROW.map(r => [...r])])
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
   expect((await peek($)).frame).toBe(0)
   const first = await artLines(ui)
@@ -3945,7 +3949,7 @@ test('a timelapse run that fails says why and which press tries again, keeps the
   expect((await ui.find({ type: 'Text', text: /could not replay/ }))?.text)
     .toBe('The Office could not replay this week yet: the collector exited with code 4. Press Week to try again.')
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(12) // the tabs, the Zoom, the Frame and its row stay, hidden behind the pixel menu
+  expect(await ui.findAll({ type: 'Button' })).toHaveLength(13) // the tabs, the Zoom, the Frame, the Recap and its row stay, hidden behind the pixel menu
   expect((await peek($)).lapseTrouble).toBe('the collector exited with code 4')
   expect(w.logs.some(l => l.startsWith('theoffice: the week timelapse failed'))).toBe(true)
   expect((await peek($)).trouble).toBe(null) // the week's facts are fine
@@ -4128,6 +4132,64 @@ test('a terminal attached to the pane has a Browser key for the tab on screen; /
   await desk.unmount()
 })
 
+// ---------------------------------------------------------------- the Recap: the story of the year, in the browser
+
+test('the Recap key opens Your Agent Recap in the browser from any tab and surface, one page at a time, and moves nothing in the pane; /theoffice recap does the same', WITH_PEEK, async ($, on) => {
+  const w = engine(on)
+  await attachedTerminal($)
+  await $.command.run(command('week'))
+  await w.clock.settle()
+  const pages = () => w.runs.filter(r => String(r.argv[1]).endsWith('/scripts/dashboard.mjs')).map(r => [r.argv.slice(2), r.timeoutMs])
+  const RUN = [['--recap', '--open'], 20_000]
+
+  // the desktop: the coral key at the edge of the pixel menu, a click of it, then its hidden Button's hotkey
+  const ui = await $.ui.mount(pane('desktop', 100))
+  await ui.resize({ columns: 100, rows: 2, in: 'tabs' })
+  const before = (await menuOf(ui, 'tabs'))!
+  expect(before.keys.at(-1)).toEqual({ id: 'recap', label: 'Recap', short: 'Recap', icon: 'recap' })
+  const at = keyCell(before, 'recap', 100)
+  w.delay.browser = 2_000
+  await ui.pointer({ type: 'down', x: at, y: 0, button: 'left', in: 'tabs' })
+  await ui.pointer({ type: 'up', x: at, y: 0, button: 'left', in: 'tabs' })
+  await w.clock.advance(1_000)
+  await ui.press({ key: 'recap' }) // one is under way: ignored
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  w.delay.browser = 0
+  expect(pages()).toEqual([RUN])
+  expect(w.toasts.at(-1)).toEqual({ text: 'Your Agent Recap is open in your browser.', timeoutMs: 10_000 })
+  expect((await menuOf(ui, 'tabs'))!.keys).toEqual(before.keys)
+  expect((await peek($)).tab).toBe('week')
+  // and from the Frame's panel, which stays on screen
+  await ui.press({ key: 'frame' })
+  await w.clock.settle()
+  await ui.press({ key: 'recap' })
+  await w.clock.settle()
+  expect(pages().filter(([argv]) => String(argv) === '--recap,--open')).toHaveLength(2)
+  expect((await peek($)).framePanel).toBe(true)
+  await ui.press({ key: 'frame' })
+  await w.clock.settle()
+  await ui.unmount()
+
+  for (const surface of ['terminal', 'vscode', 'mobile'] as const) {
+    const other = await $.ui.mount(pane(surface, 90))
+    const count = pages().length
+    await other.press({ key: 'recap' })
+    await w.clock.settle()
+    expect(pages().slice(count)).toEqual([RUN])
+    await other.unmount()
+  }
+
+  expect((await $.command.run(command('recap'))).text).toBe(`Your Agent Recap is open in your browser: ${RECAP_URL}`)
+  expect((await $.command.run(command('recap week'))).text).toMatch(/^Usage: /) // the recap has no tab
+  w.browser = { exitCode: 3, stdout: '' }
+  expect((await $.command.run(command('recap'))).text).toBe('Your Agent Recap could not open in your browser: the server exited with code 3.')
+  w.browser = { exitCode: 0, stdout: `${RECAP_URL.replace('#recap', '#elsewhere')}\n` }
+  expect((await $.command.run(command('recap'))).text).toBe('Your Agent Recap could not open in your browser: the server named no page.')
+  expect((await peek($)).tab).toBe('week')
+  expect(w.opens).toBe(1)
+})
+
 // ---------------------------------------------------------------- the Frame: the office on a screen of its own
 
 /** The launcher's runs for the frame, as [what it was asked after `--frame`, its wait]. */
@@ -4143,7 +4205,7 @@ test('the Frame key opens its panel in place of the drawing and only asks where 
   const ui = await $.ui.mount(pane('desktop', 100))
   await ui.resize({ columns: 100, rows: 2, in: 'tabs' })
   const office = String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect((await menuOf(ui, 'tabs'))!.keys.at(-1)).toEqual({ id: 'frame', label: 'Frame', short: 'Frame', icon: 'frame', isSwitch: true, isIcon: true })
+  expect((await menuOf(ui, 'tabs'))!.keys.at(-2)).toEqual({ id: 'frame', label: 'Frame', short: 'Frame', icon: 'frame', isSwitch: true, isIcon: true })
   expect(await menuOf(ui, 'frame-row')).toBeUndefined()
   expect(frameRuns(w)).toEqual([]) // nothing of the frame runs until its key is pressed
   const turns = played(w, /\/page\.mp3$/).length
@@ -4177,7 +4239,7 @@ test('the Frame key opens its panel in place of the drawing and only asks where 
   expect(await ui.find({ key: 'frame-links' })).toBeUndefined()
   // its keys are Buttons too, hidden, for their hotkeys: the tabs (none the primary one), the Zoom, the Frame (primary), the row
   expect((await ui.findAll({ type: 'Button' })).map(b => [b.key, b.props.hotkey, b.text, b.props.variant])).toEqual([
-    ...TABS.map(t => [...t, 'secondary']), ['zoom', 'z', 'Zoom', 'secondary'], ['frame', 'f', 'Frame', 'primary'],
+    ...TABS.map(t => [...t, 'secondary']), ['zoom', 'z', 'Zoom', 'secondary'], ['frame', 'f', 'Frame', 'primary'], [...RECAP_KEY, 'secondary'],
     ['frame-start', 't', 'Turn on', 'secondary'], ['frame-back', 'b', '‹ Back', 'secondary'],
   ])
   expect((await ui.find({ key: 'menu-keys' }))?.props.display).toBe('none')
@@ -4350,12 +4412,12 @@ test('off the desktop the Frame is a Button after the switches and its row Butto
 
   // a terminal: the words, and once it is on the code a phone's camera reads off the terminal
   const text = await $.ui.mount(pane('terminal', 100))
-  expect((await ui_keys(text)).slice(-2)).toEqual(['browser', 'frame'])
+  expect((await ui_keys(text)).slice(-3)).toEqual(['browser', 'frame', 'recap'])
   await text.press({ key: 'frame' })
   await w.clock.settle()
   expect(await text.find({ type: 'Svg' })).toBeUndefined()
   expect(await artLines(text)).toEqual(frameText({ link: LINK_OFF, columns: 100 }).map(l => l || ' '))
-  expect((await ui_keys(text))).toEqual([...TABS.map(t => t[0]), 'frame', 'frame-start', 'frame-back'])
+  expect((await ui_keys(text))).toEqual([...TABS.map(t => t[0]), 'frame', 'recap', 'frame-start', 'frame-back'])
   await text.press({ key: 'frame-start' })
   await w.clock.settle()
   const lines = await artLines(text)

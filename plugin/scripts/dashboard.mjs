@@ -11,6 +11,8 @@
 // screen is asked for the new one), `--local` keeps it on this computer (to look at it before a screen is given the
 // address), `--view` and `--rotate MINUTES` only change the address printed. `--status` starts nothing and says where the
 // frame stands; `--json` answers in one line a program reads (the pane's Frame key, hooks/register.tsx) instead of words.
+// `--recap` opens Your Agent Recap (the pane's Recap key): on the shared server when it ships this very recap, else on a
+// server of this copy's own, since the shared one may be an older copy's (a menu bar app not updated yet) or the native one.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -35,19 +37,21 @@ const FRAME_PORTS = 10
  * a frame taken for gone while it only answers late would be started twice, on a port it already holds.
  */
 const FRAME_WAIT = { start: 15_000, look: 4_000, stop: 8_000 }
-const USAGE = 'Usage: node scripts/dashboard.mjs [--view live|today|week|month|work|timelapse] [--range yesterday|week|month] [--back N] [--quiet] [--zoom] [--port 0] [--open] [--detach] [--reuse] [--idle MINUTES]\n       node scripts/dashboard.mjs --frame [--view live|today|week|month|work] [--rotate MINUTES] [--port N] [--local] [--open] [--detach] [--stop] [--new-link] [--status] [--json]'
+const USAGE = 'Usage: node scripts/dashboard.mjs [--view live|today|week|month|work|timelapse] [--range yesterday|week|month] [--back N] [--quiet] [--zoom] [--port 0] [--open] [--detach] [--reuse] [--idle MINUTES]\n       node scripts/dashboard.mjs --recap [--open] [--idle MINUTES]\n       node scripts/dashboard.mjs --frame [--view live|today|week|month|work] [--rotate MINUTES] [--port N] [--local] [--open] [--detach] [--stop] [--new-link] [--status] [--json]'
 
 export function dashboardArgs(argv) {
   const options = { port: 0, open: false, detach: false, child: false, reuse: false, idleMs: 0 }
   // a frame's own flags, kept apart: `options.frame` is there only when --frame is
   const frame = { on: false, stop: false, newLink: false, local: false, status: false, json: false, rotate: 0 }
   const selection = new URLSearchParams()
+  let isRecap = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--open') options.open = true
     else if (arg === '--detach') options.detach = true
     else if (arg === '--reuse') options.reuse = true
     else if (arg === '--frame') frame.on = true
+    else if (arg === '--recap') isRecap = true
     else if (arg === '--stop') frame.stop = true
     else if (arg === '--new-link') frame.newLink = true
     else if (arg === '--local') frame.local = true
@@ -77,6 +81,11 @@ export function dashboardArgs(argv) {
       options.port = Number(raw)
     } else throw new Error(USAGE)
   }
+  if (isRecap) {
+    // the recap alone: no tab of the office, no port, and always a server that outlives this launcher
+    if (selection.size || ['--frame', '--stop', '--new-link', '--local', '--status', '--json', '--rotate', '--port', '--reuse', '--child'].some((flag) => argv.includes(flag))) throw new Error(USAGE)
+    return { ...options, detach: true, idleMs: argv.includes('--idle') ? options.idleMs : IDLE_MINUTES * 60_000, recap: true }
+  }
   if (!frame.on && !argv.includes('--port')) options.reuse = true
   if (options.reuse && !argv.includes('--idle')) options.idleMs = IDLE_MINUTES * 60_000
   if (selection.size) options.selection = require('../lib/dashboard.mjs').dashboardSelection(selection)
@@ -92,8 +101,8 @@ export function dashboardArgs(argv) {
   return options
 }
 
-/** The running server's address, when the ready file names one that answers; else null. */
-export async function runningDashboard(file = readyFile(), { timeoutMs = 1500 } = {}) {
+/** The running server's address, when the ready file names one that answers (and ships the recap `recap` marks); else null. */
+export async function runningDashboard(file = readyFile(), { timeoutMs = 1500, recap } = {}) {
   let ready
   try {
     const stat = fs.lstatSync(file)
@@ -104,6 +113,7 @@ export async function runningDashboard(file = readyFile(), { timeoutMs = 1500 } 
   } catch { return null }
   try {
     const answer = await fetch(ready.url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
+    if (recap !== undefined && answer.headers.get('X-Office-Recap') !== recap) return null
     return answer.ok && answer.headers.get('X-Office-Actions') === ACTIONS_VERSION ? ready.url : null
   } catch { return null }
 }
@@ -364,8 +374,33 @@ async function startLocal(options) {
   return dashboard.url
 }
 
+/** Where a server started for the recap alone keeps its address, beside the shared one's. */
+export function recapReadyFile(file = readyFile()) {
+  return path.join(path.dirname(file), 'recap-ready.json')
+}
+
+/** `--recap`: the page that opens on Your Agent Recap, from a running server that ships this copy's recap or a new one. */
+export async function recapDashboard({ idleMs = IDLE_MINUTES * 60_000 } = {}) {
+  const recap = require('../lib/dashboard.mjs').recapBuild()
+  const own = recapReadyFile()
+  const running = await Promise.all([readyFile(), own].map((file) => runningDashboard(file, { recap })))
+  let url = running.find(Boolean)
+  if (!url) {
+    url = (await detachDashboard(0, null, { idleMs, timeoutMs: 15_000 })).url
+    // kept so the next press opens it again; without it the next press only starts another
+    try { keepPrivate(own, { url }) } catch {}
+  }
+  return `${addressFor(url)}#recap`
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const options = dashboardArgs(argv)
+  if (options.recap) {
+    const url = await recapDashboard(options)
+    process.stdout.write(`${url}\n`)
+    if (options.open) openBrowser(url)
+    return
+  }
   if (options.frame) return frameMain(options)
   let url
   if (options.reuse) {

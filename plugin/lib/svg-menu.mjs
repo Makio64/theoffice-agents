@@ -3,7 +3,8 @@
 // type (lib/svg-console.mjs TYPE: the drawing's bold monospace, as text, sharp at the pane's scale). One row a call: the tabs, or on the Timelapse its ranges and Export. The key on screen is lit, the
 // yellow of a lit window in a faint glow, level with the others, and goes nowhere unless it may be pressed again (a
 // range of the Timelapse, for a fresh replay); a key held down sinks as the strip's do; an action (Export) is a coral
-// key at the right end, as NOW is on the strip, and while it works its letters blink, one <set> as the strip's LED.
+// key at the right end, as NOW is on the strip, and while it works its letters blink, one <set> as the strip's LED. The
+// Recap, at the end of the tabs' row, is such a key.
 // Joined, the row's foot is square and sits flush on the deck under it (the image hangs from its foot, so a pane that
 // draws it narrower than asked leaves its sliver above, never between the decks); a row `under` another has its top
 // square instead, so the two read as one console.
@@ -59,6 +60,8 @@ const ICON = {
   yesterday: ['....##...', '..###..+.', '.###..+++', '###....+.', '###......', '###......', '####....#', '.#######.', '..#####..'],
   // down into the tray
   export: ['...###...', '...###...', '...###...', '.#######.', '..#####..', '...###...', '#...#...#', '#.......#', '#########'],
+  // a trophy: Your Agent Recap
+  recap: ['.#######.', '#########', '#.#####.#', '#.#####.#', '.#######.', '...###...', '....#....', '...###...', '..#####..'],
   // the Month's export row. What: the wall calendar (the month's page), the directory board, the whole building, the stats
   calendar: ['.#.....#.', '+++++++++', '+++++++++', '#.......#', '#.#.#.#.#', '#.......#', '#.#.#.#.#', '#.......#', '#########'],
   directory: ['#########', '#.......#', '#+.####.#', '#.......#', '#+.###..#', '#.......#', '#+.####.#', '#.......#', '#########'],
@@ -106,7 +109,7 @@ const LADDER = [
   { tier: 'tiny', words: 'none', icons: 'all', pad: 1, ig: 0, gap: 2, cap: 20 },
 ]
 
-const isAction = (k) => k.icon === 'export'
+const isAction = (k) => k.icon === 'export' || k.icon === 'recap'
 /** A switch: lit while on, pressed again to turn it off, its face the same either way (isSwitch). */
 const isSwitch = (k) => k.isSwitch === true
 /** A key that stands apart at the right end: an action, Back or a switch (cream keys, as the others are). */

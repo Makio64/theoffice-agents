@@ -83,6 +83,18 @@ export const PAGE_MODULES = [
 const RECAP_ART = 'recap-atlas.json'
 const LIB_DIR = path.dirname(fileURLToPath(import.meta.url))
 
+/**
+ * The recap this copy of The Office ships, as a short mark of its files: a server answers it on its page (the
+ * X-Office-Recap header), so the pane's Recap key (scripts/dashboard.mjs `--recap`) never opens an older one's.
+ */
+export function recapBuild() {
+  const mark = createHash('sha256')
+  for (const name of fs.readdirSync(LIB_DIR).filter((file) => /^(?:recap-[\w-]+|annual-recap|dashboard-page)\.mjs$/.test(file)).sort()) {
+    mark.update(`${name}\0`).update(fs.readFileSync(path.join(LIB_DIR, name)))
+  }
+  return mark.digest('base64url').slice(0, 22)
+}
+
 /** Only harmless view preferences are persisted; storage is fixed by the host, never selected by an HTTP request. */
 export function dashboardPreferences(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some((key) => !['view', 'range', 'quiet', 'zoom', 'theme', 'backs'].includes(key))) throw new Error('Invalid preferences')
@@ -586,6 +598,7 @@ export function frameOptions(params) {
 export async function startDashboard({ port = 0, renderer = renderDashboard, collectFacts = collect, collectYear = annualRecap, opener, cacheMs = 5000, initialSelection = null, preferenceFile = path.join(defaultCacheDir(), 'dashboard-preferences.json'), sharedToken = null, hostTokens = [], hostParams = [], localhostAlias = false, stoppable = true, watcher = watchOffice, idleMs = 0, frame = null } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be an integer from 0 to 65535')
   if (!Number.isInteger(idleMs) || idleMs < 0) throw new Error('idleMs must be a whole number of milliseconds')
+  const recapMark = recapBuild() // of the files this server started with, whatever replaces them later
   const initial = initialSelection == null ? null : dashboardSelection(dashboardSelectionParams(initialSelection))
   const token = randomBytes(24).toString('base64url')
   const paneTokens = hostTokens.map(hostToken)
@@ -1284,6 +1297,7 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
       if (url.pathname === '/') {
         const reqNonce = randomBytes(18).toString('base64url')
         headers['X-Office-Actions'] = ACTIONS_VERSION
+        headers['X-Office-Recap'] = recapMark
         headers['Content-Security-Policy'] = pageCsp(reqNonce)
         if (req.method === 'HEAD') return send(200, undefined, 'text/html; charset=utf-8')
         const { dashboardPage } = require('./dashboard-page.mjs')

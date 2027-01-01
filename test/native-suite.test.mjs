@@ -166,7 +166,7 @@ test('office-mcp serves all 6 agents natively without Node or daemon, enforces p
   const init = await call('initialize', { protocolVersion: '2025-11-25' })
   assert.equal(init.result.protocolVersion, '2025-11-25')
   assert.equal(init.result.serverInfo.name, 'theoffice')
-  assert.equal(init.result.serverInfo.version, '2.0.1')
+  assert.equal(init.result.serverInfo.version, '2.0.2')
   assert.match(init.result.serverInfo.icons?.[0]?.src ?? '', /^data:image\/png;base64,/)
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 

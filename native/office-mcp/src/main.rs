@@ -28,7 +28,7 @@ use office_core::scanner::{LiveScannerCache, scan_live_snapshot};
 
 const OFFICE_UI: &str = "ui://theoffice/dashboard.html";
 const MIME: &str = "text/html;profile=mcp-app";
-const VERSION: &str = "2.0.1";
+const VERSION: &str = "2.0.2";
 const MAX_LINE_BYTES: usize = 1024 * 1024;
 const VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const RANGES: &[&str] = &["yesterday", "week", "month"];

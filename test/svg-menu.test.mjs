@@ -329,3 +329,24 @@ test('the Zoom is a switch at the right edge, Quiet beside it: on any tab, press
   }
   assert.ok(menuIconSvg('zoom').includes('<path'), 'its magnifier')
 })
+
+test('the Recap is a coral key at the right edge, after the switches: always a zone, its word kept while any key has one, never moved by a switch', () => {
+  const keys = (on, isQuiet, isZoomed) => [...withZoom(on, isQuiet, isZoomed), { id: 'frame', label: 'Frame', short: 'Frame', icon: 'frame', isSwitch: true, isIcon: true },
+    { id: 'recap', label: 'Recap', short: 'Recap', icon: 'recap' }]
+  for (let width = 320; width <= 2400; width += 11) {
+    for (const tab of ['all', 'week']) {
+      const row = renderMenu({ keys: keys(tab, false, false), width })
+      const spans = [...row.zones, ...row.still].sort((a, b) => a.x - b.x)
+      const recap = row.zones.find((z) => z.id === 'recap')
+      assert.deepEqual(spans.at(-1), recap, `${tab} ${width}: the last key`)
+      assert.equal(recap.x + recap.w, row.W - 6, `${tab} ${width}: at the edge`)
+      spans.forEach((z, i) => i && assert.ok(spans[i - 1].x + spans[i - 1].w <= z.x, `${tab} ${width}: nothing overlaps`))
+      assert.equal(row.source.includes('>Recap</text>'), !['icons', 'tiny'].includes(row.tier), `${tab} ${width}: ${row.tier}`)
+      assert.match(row.source, /#e07a61/, `${tab} ${width}: coral`)
+      assert.deepEqual(renderMenu({ keys: keys(tab, true, true), width }).zones.at(-1), row.zones.at(-1), `${tab} ${width}`)
+    }
+  }
+  // the tabs keep their names in a pane as narrow as this
+  assert.ok(['words', 'tight', 'short', 'full'].includes(renderMenu({ keys: keys('all', false, false), width: 600 }).tier))
+  assert.ok(menuIconSvg('recap').includes('<path'), 'its trophy')
+})

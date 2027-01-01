@@ -9,9 +9,9 @@ import { once } from 'node:events'
 import vm from 'node:vm'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { PAGE_MODULES, startDashboard, renderDashboard } from '../plugin/lib/dashboard.mjs'
+import { ACTIONS_VERSION, PAGE_MODULES, recapBuild, startDashboard, renderDashboard } from '../plugin/lib/dashboard.mjs'
 import { monthStats } from '../plugin/lib/month-stats.mjs'
-import { addressFor, dashboardArgs, detachDashboard, readyFile, runningDashboard } from '../plugin/scripts/dashboard.mjs'
+import { addressFor, dashboardArgs, detachDashboard, readyFile, recapReadyFile, runningDashboard } from '../plugin/scripts/dashboard.mjs'
 import { SAMPLE, clone, emptyFacts, monthFacts, timelapseFacts } from './helpers/facts.mjs'
 import { fileURLToPath } from 'node:url'
 import { permits } from './helpers/permits.mjs'
@@ -737,6 +737,63 @@ test('--reuse finds the running server, hands it back on the tab asked for, and 
     fs.writeFileSync(file, JSON.stringify({ url }))
     assert.equal(await runningDashboard(file), null, url)
   }
+})
+
+test('--recap takes no tab, port or frame, and always outlives its launcher', () => {
+  const options = dashboardArgs(['--recap', '--open'])
+  assert.deepEqual([options.recap, options.open, options.detach, options.reuse, options.idleMs], [true, true, true, false, 30 * 60_000])
+  assert.equal(dashboardArgs(['--recap', '--idle', '5']).idleMs, 5 * 60_000)
+  assert.equal(dashboardArgs(['--open']).recap, undefined)
+  for (const more of [['--view', 'week'], ['--back', '1'], ['--quiet'], ['--zoom'], ['--port', '0'], ['--reuse'], ['--frame'], ['--frame', '--status'], ['--json']]) {
+    assert.throws(() => dashboardArgs(['--recap', ...more]), /^Error: Usage: /, more.join(' '))
+  }
+})
+
+test('--recap opens the shared server only when it ships this very recap, else one of its own, found again by the next press', { skip: process.platform === 'win32' && 'permissions' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theoffice-recap-'))
+  const script = fileURLToPath(new URL('../plugin/scripts/dashboard.mjs', import.meta.url))
+  const env = { ...process.env, THEOFFICE_CACHE_DIR: dir, THEOFFICE_NO_OPEN: '1' }
+  const ports = new Set()
+  const recap = async () => {
+    const child = spawn(process.execPath, [script, '--recap', '--open'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (chunk) => { out += chunk })
+    await once(child, 'exit')
+    assert.match(out, /^http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]{32}#recap\n$/)
+    const url = new URL(out.trim())
+    ports.add(url.href)
+    return url
+  }
+  t.after(async () => {
+    for (const href of ports) await fetch(routeOf(href, '/shutdown'), { method: 'POST', headers: { Origin: new URL(href).origin } }).catch(() => {})
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  // an older copy of The Office, or the native server: it speaks the shared protocol and names no recap, or another
+  const marks = [undefined, 'another-recap']
+  const older = http.createServer((req, res) => {
+    res.setHeader('X-Office-Actions', ACTIONS_VERSION)
+    if (marks[0]) res.setHeader('X-Office-Recap', marks[0])
+    res.end()
+  })
+  older.listen(0, '127.0.0.1')
+  await once(older, 'listening')
+  t.after(() => older.close())
+  const old = `http://127.0.0.1:${older.address().port}/?token=${'o'.repeat(32)}`
+  fs.writeFileSync(readyFile(dir), JSON.stringify({ url: old, pid: process.pid }), { mode: 0o600 })
+  assert.equal(await runningDashboard(readyFile(dir)), old)
+  const own = await recap()
+  assert.notEqual(own.port, new URL(old).port)
+  assert.equal(permits(recapReadyFile(readyFile(dir)), 0o600), 0o600)
+  assert.equal((await fetch(own, { method: 'HEAD' })).headers.get('x-office-recap'), recapBuild())
+  marks.shift()
+  assert.equal((await recap()).href, own.href, 'the next press finds it again')
+  assert.equal(JSON.parse(fs.readFileSync(readyFile(dir), 'utf8')).url, old, 'the shared address is left alone')
+
+  // the shared server of this very copy is opened as it is
+  const app = await startDashboard({ renderer: async () => drawing() })
+  t.after(() => app.close())
+  fs.writeFileSync(readyFile(dir), JSON.stringify({ url: app.url, pid: process.pid }), { mode: 0o600 })
+  assert.equal((await recap()).port, new URL(app.url).port)
 })
 
 test('two launches with --reuse share one server and its address stays private', { skip: process.platform === 'win32' && 'permissions' }, async (t) => {

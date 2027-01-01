@@ -140,13 +140,17 @@ const SAVED_TOAST_MS = 10_000 // a toast that names a file stays long enough to 
 const PAGE_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.html$/
 // The file a Month export names on its first line: an absolute path to the page, the SVG, the CSV or the JSON it saved.
 const FILE_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.(?:html|svg|csv|json)$/
-const USAGE = "Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link)."
+const USAGE = "Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link)."
 // The browser's office (scripts/dashboard.mjs): one local server for the machine (`--reuse`), opened on the pane's tab.
 // Its first line is the page's address, a capability URL on this computer only.
 const BROWSER_WORD = 'browser'
 const BROWSER_HOTKEY = 'o'
 const BROWSER_TIMEOUT_MS = 20_000
-const BROWSER_URL_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/\?token=[\w-]{32}(?:&[\w=&-]*)?$/
+const BROWSER_URL_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/\?token=[\w-]{32}(?:&[\w=&-]*)?(?:#recap)?$/
+// The Recap key: Your Agent Recap, the story of the year, which only a browser plays (scripts/dashboard.mjs `--recap`).
+// The launcher finds or starts a server that ships this plugin's own recap, never an older copy's.
+const RECAP_KEY = 'recap' // its id in the pixel menu, its Button's key, and the word /theoffice takes
+const RECAP_HOTKEY = 'r'
 // The Frame key: The Office on a screen of its own, a tablet on a stand, a picture frame, a spare monitor
 // (scripts/dashboard.mjs --frame): a server that answers on the person's network at one link that only looks. Nothing
 // starts it but the person: the key opens a panel that says what it is and where it stands (`--status`), and Turn on,
@@ -1958,6 +1962,20 @@ async function openInBrowser($: EngineInterface, asked?: OfficeTab): Promise<{ u
   try {
     if (view === 'all' && (await read($, quiet))) argv.push('--quiet')
     if (await read($, zoom)) argv.push('--zoom')
+  } catch (error) {
+    return { why: `the server did not start (${errorText(error)})` }
+  }
+  return launchPage($, argv)
+}
+
+/** Opens Your Agent Recap in the person's browser; the pane stays as it is. Hands back what openInBrowser does. */
+async function openRecap($: EngineInterface): Promise<{ url: string } | { why: string }> {
+  return launchPage($, ['node', `${$.plugin.root}/scripts/dashboard.mjs`, '--recap', '--open'])
+}
+
+/** Runs the launcher, which opens the page it names on its first line: that address, checked, or why there is none. */
+async function launchPage($: EngineInterface, argv: string[]): Promise<{ url: string } | { why: string }> {
+  try {
     const ran = await $.process.run(argv, { timeoutMs: BROWSER_TIMEOUT_MS })
     if (ran.exitCode !== 0) return { why: `the server exited with code ${ran.exitCode}` }
     const url = (ran.stdout.split('\n', 1)[0] ?? '').trim()
@@ -1969,14 +1987,24 @@ async function openInBrowser($: EngineInterface, asked?: OfficeTab): Promise<{ u
 
 /** The pane's Browser key: The Office opens in the browser, and a toast says so, or why not. */
 async function pressBrowser($: EngineInterface): Promise<void> {
+  return pressPage($, () => openInBrowser($), 'The Office', 'The Office is open in your browser, in pixel art. It updates by itself.')
+}
+
+/** The pane's Recap key, on every tab and surface: the recap opens in the browser, and a toast says so, or why not. */
+async function pressRecap($: EngineInterface): Promise<void> {
+  return pressPage($, () => openRecap($), 'Your Agent Recap', 'Your Agent Recap is open in your browser.')
+}
+
+/** One page opening in the browser at a time, `what` it is for the toast that says why it did not, `said` once it has. */
+async function pressPage($: EngineInterface, open: () => Promise<{ url: string } | { why: string }>, what: string, said: string): Promise<void> {
   if (isOpeningBrowser) return
   isOpeningBrowser = true
   try {
-    const opened = await openInBrowser($)
+    const opened = await open()
     if ('why' in opened) {
-      $.ui.log(`theoffice: the browser's office did not open: ${opened.why}`, { to: 'debug' })
-      $.ui.toast(`The Office could not open in your browser: ${opened.why}.`)
-    } else $.ui.toast('The Office is open in your browser, in pixel art. It updates by itself.', { timeoutMs: SAVED_TOAST_MS })
+      $.ui.log(`theoffice: ${what} did not open in the browser: ${opened.why}`, { to: 'debug' })
+      $.ui.toast(`${what} could not open in your browser: ${opened.why}.`)
+    } else $.ui.toast(said, { timeoutMs: SAVED_TOAST_MS })
   } finally {
     isOpeningBrowser = false
   }
@@ -2255,10 +2283,11 @@ async function pixelSource($: EngineInterface, surface: string, facts: OfficeFac
 /**
  * What `/theoffice` was asked: a leading `/` dropped, case ignored. No word at all toggles; `open` and `close` say
  * which (`close` wins over every other word); a tab's name (TAB_WORDS) opens or raises the pane on that tab, the last
- * one named winning; `browser` opens The Office in the browser instead, on the tab named or the pane's; any other word
- * makes it `unknown`, which changes nothing, so a typo or a word from an older version never closes or opens the pane.
+ * one named winning; `browser` opens The Office in the browser instead, on the tab named or the pane's; `recap`, alone,
+ * opens Your Agent Recap there; any other word makes it `unknown`, which changes nothing, so a typo or a word from an
+ * older version never closes or opens the pane.
  */
-function readCommand(args: unknown): { action: 'toggle' | 'open' | 'close' | 'browser' | 'frame' | 'unknown'; tab?: OfficeTab; act?: FrameAct } {
+function readCommand(args: unknown): { action: 'toggle' | 'open' | 'close' | 'browser' | 'recap' | 'frame' | 'unknown'; tab?: OfficeTab; act?: FrameAct } {
   const words = String(args ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean).map(w => w.replace(/^\/+/, ''))
   // `frame`, alone or with one of its own words after it (on, off, new): never mixed with a tab or another word
   if (words[0] === FRAME_KEY) {
@@ -2266,6 +2295,7 @@ function readCommand(args: unknown): { action: 'toggle' | 'open' | 'close' | 'br
     const act = words.length === 2 ? FRAME_WORDS.get(words[1] ?? '') : undefined
     return act ? { action: 'frame', act } : { action: 'unknown' }
   }
+  if (words[0] === RECAP_KEY && words.length === 1) return { action: 'recap' }
   if (words.some(word => word !== 'open' && word !== 'close' && word !== BROWSER_WORD && !TAB_WORDS.has(word))) return { action: 'unknown' }
   if (words.includes('close')) return { action: 'close' }
   let tab: OfficeTab | undefined
@@ -2599,6 +2629,18 @@ function frameButton(Button: ElementConstructor<ButtonProps>, isOpen: boolean, t
   )
 }
 
+/**
+ * The Recap key as a Button (`recap`, hotkey r), the last key on every surface: Your Agent Recap in the person's browser.
+ * A press only calls `open`.
+ */
+function recapButton(Button: ElementConstructor<ButtonProps>, open: () => void, hasIcons: boolean): RenderElement {
+  return (
+    <Button key={RECAP_KEY} hotkey={RECAP_HOTKEY} variant="secondary" onPress={open}>
+      {hasIcons ? '★ Recap' : 'Recap'}
+    </Button>
+  )
+}
+
 /** The tabs as Buttons (keys `tab-<view>`, hotkeys 1 to 6), the selected one primary (none while the Frame's panel is on screen). */
 function tabButtons(Button: ElementConstructor<ButtonProps>, selected: OfficeTab | null, choose: (next: OfficeTab) => void, hasIcons: boolean): RenderElement[] {
   return TABS.map(t => (
@@ -2620,7 +2662,8 @@ type MenuProps = {
 /**
  * The tabs as keys of the pixel menu, the picked one lit, then three switches apart at the right end, each lit while on:
  * the Live tab's Quiet (on any other tab its room kept and nothing drawn in it, isHidden, so the tabs never move), the
- * Zoom, on every tab, and at the edge the Frame, its icon alone (isIcon) so the tabs keep their names' room. While the
+ * Zoom, on every tab, and the Frame, its icon alone (isIcon) so the tabs keep their names' room; at the edge the Recap,
+ * a coral key as Export is: it opens in the browser, so it is never lit. While the
  * Frame's panel is on screen (`isFraming`) it is the lit key: no tab is, so each can be pressed to go back to it, and
  * Quiet keeps its room empty as off the Live tab.
  */
@@ -2629,7 +2672,8 @@ function tabKeys(selected: OfficeTab, isQuiet = false, isZoomed = false, isFrami
   const quietKey: MenuKey = { id: QUIET, label: 'Quiet', short: 'Quiet', icon: 'quiet', isSwitch: true, ...(isQuiet ? { isOn: true } : {}) }
   const zoomKey: MenuKey = { id: ZOOM, label: 'Zoom', short: 'Zoom', icon: 'zoom', isSwitch: true, ...(isZoomed ? { isOn: true } : {}) }
   const frameKey: MenuKey = { id: FRAME_KEY, label: 'Frame', short: 'Frame', icon: 'frame', isSwitch: true, isIcon: true, ...(isFraming ? { isOn: true } : {}) }
-  return [...tabs, selected === 'all' && !isFraming ? quietKey : { ...quietKey, isHidden: true }, zoomKey, frameKey]
+  const recapKey: MenuKey = { id: RECAP_KEY, label: 'Recap', short: 'Recap', icon: 'recap' }
+  return [...tabs, selected === 'all' && !isFraming ? quietKey : { ...quietKey, isHidden: true }, zoomKey, frameKey, recapKey]
 }
 
 /** The keys of the Frame's row where it stands: Turn on while it is off (or not known yet), Turn off and New link while it is on. */
@@ -2984,7 +3028,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'theoffice',
       description: 'Open or close The Office: a live, pixel-art pane of your coding agents (in a terminal, in your browser)',
-      argumentHint: '[live|today|week|month|work|timelapse|close|browser|frame]',
+      argumentHint: '[live|today|week|month|work|timelapse|close|browser|recap|frame]',
     }).catch(error => $.ui.log(`theoffice: /theoffice is not registered (${errorText(error)}); the band's button still opens the pane`, { to: 'debug' }))
     await restoreTab($).catch(() => undefined)
     await restoreQuiet($).catch(() => undefined)
@@ -3038,6 +3082,11 @@ export const register: Register = on => {
     if (asked.action === 'unknown') return { text: USAGE }
     // `frame`: The Office on a screen of its own, where it stands or turned on, off, or given a new link as asked
     if (asked.action === 'frame') return { text: await commandFrame($, asked.act) }
+    // `recap`: Your Agent Recap in the browser, the pane left as it is
+    if (asked.action === 'recap') {
+      const opened = await openRecap($)
+      return { text: 'why' in opened ? `Your Agent Recap could not open in your browser: ${opened.why}.` : `Your Agent Recap is open in your browser: ${opened.url}` }
+    }
     if (asked.action === 'browser' || (isConsole && asked.action !== 'close')) {
       if (isConsole && asked.tab) await pickTab($, asked.tab) // the console's next /theoffice opens it there again
       const opened = await openInBrowser($, asked.tab)
@@ -3115,6 +3164,11 @@ export const register: Register = on => {
     const wasQuiet = shown?.keys.some(k => k.id === QUIET && k.isOn === true) === true
     const wasZoomed = shown?.keys.some(k => k.id === ZOOM && k.isOn === true) === true
     const wasFraming = shown?.keys.some(k => k.id === FRAME_KEY && k.isOn === true) === true
+    // the Recap: opened in the browser, as its Button would; nothing of the row moves
+    if (id === RECAP_KEY) {
+      void pressRecap($)
+      return heard
+    }
     // the Frame: its panel on or off at once, as its Button would, on any tab
     if (id === FRAME_KEY) {
       void toggleFrame($)
@@ -3212,7 +3266,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     drawings.delete(e.surface)
     if (e.surface === 'terminal') {
       const { Box, Button, Text } = $.ui.resolve(e)
-      const tabs = tabRow(Box, Button, view, choose, false, [browserButton(Button, () => void pressBrowser($)), frameButton(Button, false, toggleFrameKey, false)])
+      const tabs = tabRow(Box, Button, view, choose, false, [browserButton(Button, () => void pressBrowser($)), frameButton(Button, false, toggleFrameKey, false), recapButton(Button, () => void pressRecap($), false)])
       const controls = lapseRow(Box, Button, Text, shownLapse, chooseLapse, save, isSaving, null)
       if (facts === null) return pending(Box, Text, tabs, waitingLapse(await read($, lapseTrouble), shownLapse), controls)
       try {
@@ -3243,7 +3297,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
       menus.set(e.surface, { tabs: tabsProps, lapse: lapseProps })
       const keys = [
         ...tabButtons(Button, view, choose, false), zoomButton(Button, isZoomed, toggleZoomKey, false), frameButton(Button, false, toggleFrameKey, false),
-        ...lapseButtons(Button, shownLapse, chooseLapse, save, isSaving),
+        recapButton(Button, () => void pressRecap($), false), ...lapseButtons(Button, shownLapse, chooseLapse, save, isSaving),
       ]
       const tabsMenu = h('Client', { key: MENU_TABS, module: './menu.tsx', width: '100%', props: tabsProps })
       const lapseMenu = h('Client', { key: MENU_LAPSE, module: './menu.tsx', width: '100%', props: lapseProps })
@@ -3251,7 +3305,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
       controls = page ? savedLine(Text, page) : undefined
     } else {
       menus.delete(e.surface)
-      tabs = tabRow(Box, Button, view, choose, true, [zoomButton(Button, isZoomed, toggleZoomKey, true), frameButton(Button, false, toggleFrameKey, true)])
+      tabs = tabRow(Box, Button, view, choose, true, [zoomButton(Button, isZoomed, toggleZoomKey, true), frameButton(Button, false, toggleFrameKey, true), recapButton(Button, () => void pressRecap($), true)])
       controls = lapseRow(Box, Button, Text, shownLapse, chooseLapse, save, isSaving, page)
     }
     if (facts === null) return pending(Box, Text, tabs, waitingLapse(await read($, lapseTrouble), shownLapse), controls)
@@ -3334,7 +3388,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
   // a terminal has no Svg: it draws the text version, its tabs and rows as Buttons
   if (e.surface === 'terminal') {
     const { Box, Button, Text } = $.ui.resolve(e)
-    const tabs = tabRow(Box, Button, view, choose, false, [browserButton(Button, () => void pressBrowser($)), frameButton(Button, false, toggleFrameKey, false)])
+    const tabs = tabRow(Box, Button, view, choose, false, [browserButton(Button, () => void pressBrowser($)), frameButton(Button, false, toggleFrameKey, false), recapButton(Button, () => void pressRecap($), false)])
     const row = strip ? periodRow(Box, Button, Text, strip, name, step, isMonth ? [exportToggle(Button, ask, isSavingMonth, toggle)] : []) : undefined
     const controls = stack(Box, 'month-controls', [row, ask === null ? null : exportRow(Box, Button, Text, ask, answer)])
     if (facts === null) {
@@ -3402,7 +3456,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     const keys = [
       ...tabButtons(Button, view, choose, false), ...(view === 'all' ? [quietButton(Button, isQuiet, toggleQuietKey, false)] : []),
       zoomButton(Button, isZoomed, toggleZoomKey, false), frameButton(Button, false, toggleFrameKey, false),
-      ...(pixelStrip ? [...stepButtons(Button, pixelStrip.back, step), ...toggleKey] : []), ...(pixelAsk === null ? [] : exportButtons(Button, pixelAsk, answer)),
+      recapButton(Button, () => void pressRecap($), false), ...(pixelStrip ? [...stepButtons(Button, pixelStrip.back, step), ...toggleKey] : []), ...(pixelAsk === null ? [] : exportButtons(Button, pixelAsk, answer)),
     ]
     tabs = pixelMenu(Box, tabsMenu, !!pixelStrip, under, keys, askMenu)
     controls = stack(Box, 'month-controls', [askRow, saved])
@@ -3410,7 +3464,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     menus.delete(e.surface)
     tabs = tabRow(Box, Button, view, choose, true, [
       ...(view === 'all' ? [quietButton(Button, isQuiet, toggleQuietKey, true)] : []), zoomButton(Button, isZoomed, toggleZoomKey, true),
-      frameButton(Button, false, toggleFrameKey, true),
+      frameButton(Button, false, toggleFrameKey, true), recapButton(Button, () => void pressRecap($), true),
     ])
     // the strip's keys hidden beside it, as the menu holds them
     const paging = pixelStrip ? (
@@ -3484,7 +3538,7 @@ async function frameTree($: EngineInterface, e: RenderInput<'Pane'>, columns: nu
     menus.delete(e.surface)
     return (
       <Box flexDirection="column" gap={1}>
-        {tabRow(Box, Button, null, choose, false, [frameButton(Button, true, back, false)])}
+        {tabRow(Box, Button, null, choose, false, [frameButton(Button, true, back, false), recapButton(Button, () => void pressRecap($), false)])}
         {frameRow(Box, Button, Text, link, busy, act, back)}
         <Box key="frame-text" flexDirection="column">
           {frameText({ link, columns }).map((line, i) => <Text key={`frame-line-${i}`} mono wrap="truncate-end">{line || ' '}</Text>)}
@@ -3505,14 +3559,14 @@ async function frameTree($: EngineInterface, e: RenderInput<'Pane'>, columns: nu
     menus.set(e.surface, { tabs: tabsProps, frame: rowProps })
     const keys = [
       ...tabButtons(Button, null, choose, false), zoomButton(Button, isZoomed, () => void toggleZoom($), false), frameButton(Button, true, back, false),
-      ...frameButtons(Button, link, busy, act, back),
+      recapButton(Button, () => void pressRecap($), false), ...frameButtons(Button, link, busy, act, back),
     ]
     const tabsMenu = h('Client', { key: MENU_TABS, module: './menu.tsx', width: '100%', props: tabsProps })
     const rowMenu = h('Client', { key: MENU_FRAME, module: './menu.tsx', width: '100%', props: rowProps })
     tabs = pixelMenu(Box, tabsMenu, true, rowMenu, keys)
   } else {
     menus.delete(e.surface)
-    tabs = tabRow(Box, Button, null, choose, true, [zoomButton(Button, isZoomed, () => void toggleZoom($), true), frameButton(Button, true, back, true)])
+    tabs = tabRow(Box, Button, null, choose, true, [zoomButton(Button, isZoomed, () => void toggleZoom($), true), frameButton(Button, true, back, true), recapButton(Button, () => void pressRecap($), true)])
     controls = frameRow(Box, Button, Text, link, busy, act, back)
   }
   try {

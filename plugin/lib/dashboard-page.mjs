@@ -576,6 +576,6 @@ if(!restartUntil){
   }).catch(()=>{});
 }
 if(restartUntil)ended(restartUntil);
-else{drawConsole();foot();connect();refresh(true)}
+else{drawConsole();foot();connect();refresh(true);if(location.hash==='#recap'){const url=new URL(location.href);url.hash='';history.replaceState(null,'',url);byId('recap').click()}}
 </script></body></html>`
 }
