@@ -173,6 +173,15 @@ fn resolve_range(opts: &FactsOptions, snap: &ScanSnapshot) -> (String, String, S
         "week"
     };
     let n = opts.back as i64;
+    // Page labels (period.mjs) include the year outside the current year.
+    let page_day = |day: &str| {
+        let label = day_label_ymd(day);
+        if n > 0 && day.get(..4) != today.get(..4) {
+            format!("{label} {}", day.get(..4).unwrap_or(""))
+        } else {
+            label
+        }
+    };
     let mut days = Vec::new();
     let label = match kind {
         "yesterday" => {
@@ -183,7 +192,7 @@ fn resolve_range(opts: &FactsOptions, snap: &ScanSnapshot) -> (String, String, S
         }
         "today" => {
             let d = add_days_ymd(today, -n);
-            let l = day_label_ymd(&d);
+            let l = page_day(&d);
             days.push(d);
             l
         }
@@ -225,7 +234,7 @@ fn resolve_range(opts: &FactsOptions, snap: &ScanSnapshot) -> (String, String, S
             for i in 0..7 {
                 days.push(add_days_ymd(&start, i));
             }
-            format!("{} → {}", day_label_ymd(&days[0]), day_label_ymd(days.last().map(String::as_str).unwrap_or("")))
+            format!("{} → {}", page_day(&days[0]), page_day(&days[6]))
         }
     };
     let from_ms = parse_ymd(&days[0])
@@ -1420,5 +1429,32 @@ mod tests {
         assert_eq!(v.get("timeline").and_then(|t| t.get_str("kind")), Some("week"));
         assert!(v.get("accounts").and_then(Value::as_array).is_some());
         assert_eq!(out.revision.len(), 16);
+    }
+
+    #[test]
+    fn past_pages_name_their_year_outside_this_one() {
+        // Same names as period.mjs pageLabel, on dates of their own so the turn of the year is checked all year.
+        let label = |view: &str, back: u32, today: &str| {
+            let mut now = local_now(1_798_590_631_000);
+            now.local_date = today.into();
+            let snap = ScanSnapshot {
+                now_ms: 1_798_590_631_000,
+                now,
+                headcount: HeadcountReport::from_desks(&[], 1_798_590_631_000),
+                desks: vec![],
+                watch_files: vec![],
+                homes: vec![],
+                notes: vec![],
+            };
+            resolve_range(&FactsOptions { view: view.into(), back, ..Default::default() }, &snap).4
+        };
+        assert_eq!(label("today", 0, "2027-01-01"), "Fri 1 Jan");
+        assert_eq!(label("today", 1, "2027-01-01"), "Thu 31 Dec 2026");
+        assert_eq!(label("today", 1, "2027-01-05"), "Mon 4 Jan");
+        assert_eq!(label("week", 0, "2027-01-01"), "Sat 26 Dec → Fri 1 Jan");
+        assert_eq!(label("week", 1, "2027-01-01"), "Mon 21 Dec 2026 → Sun 27 Dec 2026");
+        assert_eq!(label("week", 1, "2027-01-05"), "Mon 28 Dec 2026 → Sun 3 Jan");
+        assert_eq!(label("month", 0, "2027-01-01"), "Tue 1 Dec → Fri 1 Jan");
+        assert_eq!(label("month", 1, "2027-01-01"), "December 2026");
     }
 }

@@ -4,25 +4,25 @@ version = 4
 
 [[package]]
 name = "office-core"
-version = "2.0.2"
+version = "2.0.3"
 
 [[package]]
 name = "office-daemon"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "office-core",
 ]
 
 [[package]]
 name = "office-history"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "office-core",
 ]
 
 [[package]]
 name = "office-mcp"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "office-core",
 ]
