@@ -1,6 +1,6 @@
 # Install The Office
 
-The Office 2.1.0 shows the work of your coding agents in a live pixel-art dashboard. These steps install the Claude Code plugin from a chat in the desktop app or a terminal.
+The Office 2.0.4 shows the work of your coding agents in a live pixel-art dashboard. These steps install the Claude Code plugin from a chat in the desktop app or a terminal.
 
 ## 1. Install the plugin
 

@@ -99,7 +99,7 @@ Then start a new session and type `/theoffice`. You need Node.js 24+ and Claude 
 
 In **Live**, teammates share a long workbench under warm lamps and city windows. A helper catches an envelope, the meeting room cheers a completed task, and two agents on break clink mugs. Watch the cat pick a warm monitor for a nap.
 
-In the local dashboard, **Office style** lets you choose Classic, Christmas, New Year’s Eve or the automatic seasonal decorations. The lit tree and waving snowman stay through New Year’s Day. Open **Your Agent Recap** and the cast carries your year into the building, box by box. Then take the lift through twelve pixel-art cards. Guess who worked the most, play your top genres on an arcade machine, meet everyone who came in on your busiest day and find out what kind of office you run. Every picture answers a tap, and you can save any card as a PNG. [How the recap counts activity](docs/guide.md#your-agent-recap)
+In the local dashboard, **Office style** lets you choose Classic, Christmas, New Year’s Eve or the automatic seasonal decorations. The lit tree and waving snowman stay through New Year’s Day. Open **Your Agent Recap** and the cast carries your year into the building, box by box. Then take the lift through twelve pixel-art cards. Guess who worked the most, play your top genres on an arcade machine, meet everyone who came in on your busiest day and find out what kind of office you run. Every picture answers a tap, and **Share** makes a video of one card or of the whole year. [How the recap counts activity](docs/guide.md#your-agent-recap)
 
 ## Jump back to a conversation
 

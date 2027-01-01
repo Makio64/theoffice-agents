@@ -10,8 +10,9 @@ export type MenuArt =
   | 'calendar' | 'directory' | 'building' | 'stats' | 'png' | 'svg' | 'gif' | 'video' | 'page' | 'csv' | 'json' | 'back'
   // the Frame key and its row: the screen, on and off, a new link
   | 'frame' | 'power' | 'renew'
-  // the Recap key: a trophy, a coral key apart at the right end as Export is
-  | 'recap'
+  // the Recap key: a trophy, a coral key apart at the right end as Export is; its row: the cards by turns, out to share, what
+  // goes out, whether it names projects, a site
+  | 'recap' | 'prev' | 'next' | 'share' | 'card' | 'year' | 'names' | 'post'
 
 /** A standalone glyph shares the desktop menu's bitmap and default key colours. */
 export type MenuIconOptions = {

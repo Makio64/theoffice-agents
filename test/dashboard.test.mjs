@@ -217,6 +217,15 @@ test('/facts with default renderer skips loading svg.mjs/ascii.mjs entirely and 
   assert.equal((await fetch(factsUrl, { headers: { 'X-Office-Revision': rev } })).status, 204)
 })
 
+test('the score of a year\'s film is served beside the page\'s modules, as it is, and nothing else of its folder', async t => {
+  const app = await startDashboard({ port: 0, preferenceFile: null, watcher: null, collectFacts: async () => emptyFacts() })
+  t.after(() => app.close())
+  const res = await fetch(new URL('/lib/recap-year.aac', app.url), { headers: { 'Accept-Encoding': 'gzip' } })
+  assert.deepEqual([res.status, res.headers.get('content-type'), res.headers.get('content-encoding')], [200, 'audio/aac', null])
+  assert.ok(Buffer.from(await res.arrayBuffer()).equals(fs.readFileSync(new URL('../plugin/sounds/recap-year.aac', import.meta.url))))
+  for (const name of ['page.mp3', 'README.md', '..%2Fsounds%2Fpage.mp3']) assert.equal((await fetch(new URL(`/lib/${name}`, app.url))).ok, false)
+})
+
 test('PAGE_MODULES has zero node:* imports, closes cleanly over svg-client.mjs, and gates svg-client on default renderer', async t => {
   const libDir = new URL('../plugin/lib/', import.meta.url)
   const allowed = new Set(PAGE_MODULES)

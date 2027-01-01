@@ -289,7 +289,7 @@ export function progressFile(file) {
  * since a drawing names projects and session titles. A symlinked folder is refused rather than followed. Throws an
  * error whose `code` ends the sentence the caller prints. `mtimeMs`: the file's time, instead of the moment it was written.
  */
-function writePrivate(file, text, mtimeMs) {
+export function writePrivate(file, text, mtimeMs) {
   const dir = path.dirname(file)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const st = fs.lstatSync(dir)
@@ -514,7 +514,7 @@ function openPage(file, o, env = process.env) {
 }
 
 /** Run an opener or a revealer as openPage does: detached and unwaited, silent when it fails, never under THEOFFICE_NO_OPEN. */
-function launch({ cmd, args, options }, o, env = process.env) {
+export function launch({ cmd, args, options }, o, env = process.env) {
   if (env.THEOFFICE_NO_OPEN && !['0', 'false'].includes(String(env.THEOFFICE_NO_OPEN).toLowerCase())) return
   const quiet = (err) => { if (o.debug) process.stderr.write(`[theoffice] open failed: ${err?.stack ?? err}\n`) }
   try {

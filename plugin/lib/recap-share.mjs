@@ -1,4 +1,4 @@
-// PURE: a card of the Agent Recap as it goes out of the building: the words of a post about it, the year without its
+// PURE: a card of the Agent Recap, or its whole year, as it goes out of the building: the words of a post about it, the year without its
 // projects' names, and the frame around the picture that says where it comes from. Nothing here sends anything: the player
 // (lib/recap-player.mjs) shows the reader all of it first, and each way out is a key they press.
 import { H, Sheet, W } from './recap-stage.mjs'
@@ -47,6 +47,18 @@ export function postOf(item, data, facts) {
     credits: () => [`That’s a wrap on ${year}: ${lead} of work by my coding agents.`, work && `${work}.`],
   }
   return `${[...says[item.id](), data.partial === true && 'Still counting.', 'What does your year look like?'].filter(Boolean).join(' ')}\n\n${SITE}`
+}
+
+/** A post about the whole year, beside its film (lib/recap-year.mjs): what its cards lead with; it names no project. */
+export function postOfYear(data, tracks) {
+  if (data.sample) return `The Office turns your coding agents’ year into a pixel-art film.\n\n${SITE}`
+  const { year, totals: t } = data, of = (id) => tracks.find((item) => item.id === id), [cover, agents, beat, type] = ['cover', 'agents', 'beat', 'type'].map(of)
+  const says = [
+    t.agent_minutes ? `My coding agents worked ${cover.lead} minutes in ${year}.` : `My coding agents ran ${cover.lead} sessions in ${year}.`,
+    agents?.rows.length > 1 && `${agents.lead} did ${agents.rows[0][1]} of it.`,
+    beat && `Busiest month: ${beat.lead}.`, type && `Office type: ${type.lead}.`, data.partial === true && 'Still counting.', 'What does your year look like?',
+  ]
+  return `${says.filter(Boolean).join(' ')}\n\n${SITE}`
 }
 
 /** Where a post can be started, the reader's own words and hand to finish it. */

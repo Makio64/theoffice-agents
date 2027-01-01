@@ -140,7 +140,8 @@ function forgetReady(file) {
   try { if (JSON.parse(fs.readFileSync(file, 'utf8'))?.pid === process.pid) fs.unlinkSync(file) } catch {}
 }
 
-function openBrowser(url) {
+/** Opens `url` in the person's browser, unwaited. */
+export function openBrowser(url) {
   if (process.env.THEOFFICE_NO_OPEN === '1') return
   const [command, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]]
   const child = spawn(command, args, { stdio: 'ignore', detached: true, windowsHide: true })

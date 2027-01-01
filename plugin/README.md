@@ -30,7 +30,7 @@ The menu bar, browser, Codex and Antigravity share one local dashboard for your 
 
 For a separate dashboard, specify an explicit port (`--port 0` chooses a free port). In that window, **Stop server** turns off activity tracking across tabs. **Restart server** brings the office back for up to 30 minutes after you stop, or less with a shorter idle timeout. After that, open The Office again.
 
-Press **Recap** in the pane's menu (the trophy, or `r`), type `/theoffice recap`, or open **Your Agent Recap** in the dashboard, for a pixel-art story of your year: the busiest teams and projects, percentages by agent and kind of work, your busiest day with everyone who worked it, longest measured prompt, longest active session and work streaks. The recap reads local history on demand. It counts characters without displaying prompt text. **Share** on every card makes a short video of it, saves it and starts a post on X or LinkedIn. Project names stay hidden unless you show them, and nothing is sent until you post it.
+Press **Recap** in the pane's menu (the trophy, or `r`), type `/theoffice recap`, or open **Your Agent Recap** in the dashboard, for a pixel-art story of your year. The Claude desktop app tells it in the pane; a terminal, VS Code, mobile and the dashboard open it in your browser. It has: the busiest teams and projects, percentages by agent and kind of work, your busiest day with everyone who worked it, longest measured prompt, longest active session and work streaks. The recap reads local history on demand. It counts characters without displaying prompt text. **Share** makes a short video of the card, or one film of your whole year with its music, saves it and starts a post on X or LinkedIn. Project names stay hidden unless you show them, and nothing is sent until you post it. The desktop pane films with the Chrome, Edge, Brave or Chromium already on your computer.
 
 ## Meet the cast
 
@@ -117,7 +117,7 @@ The Claude Code plugin and the portable plugin share a collector. The Claude Cod
 - **Asks [novibenolife](https://novibenolife.com), if you have it,** about the agents it has no reader for (`novi <range> --facts --no-ingest`). `THEOFFICE_NO_NOVI=1` turns it off.
 - **Keeps a private cache** in `$THEOFFICE_CACHE_DIR` if set, otherwise in the plugin data folder Claude Code provides (under `~/.claude/plugins/data/`) or `~/.cache/theoffice/`. Activity summaries can include titles, file paths and commit subjects, even after transcripts are removed. The dashboard can index them in its own SQLite file, `history-v1.sqlite`. Drawings and exports made with `--pixel` and `--export` go in the cache's `pixel/` folder. The `--html` option saves a page in the current directory or at the path you choose.
 - **Plays one sound**, a page turn, when you switch tabs or pages.
-- **Opens a browser page only when you ask** (`/theoffice browser`, the terminal pane's **⧉ Browser** key, the **Recap** key, an export with *open*, or the dashboard): a local server on `127.0.0.1` with a random access token. The server stores its private address in your cache (`dashboard-ready.json`) and stops by default after 30 minutes without a client. The menu bar keeps its connection while its window is hidden. While a page is open, the server looks every second and a half at your Claude sessions' records (`~/.claude/sessions/*.json`, which say a session's status) and at the size and time of their transcripts and of the other agents' session files, to know when to redraw. It reads no transcript's contents for that.
+- **Opens a browser page only when you ask** (`/theoffice browser`, the terminal pane's **⧉ Browser** key, the **Recap** key off the desktop app, a **Post on** key, an export with *open*, or the dashboard): a local server on `127.0.0.1` with a random access token. The server stores its private address in your cache (`dashboard-ready.json`) and stops by default after 30 minutes without a client. The menu bar keeps its connection while its window is hidden. While a page is open, the server looks every second and a half at your Claude sessions' records (`~/.claude/sessions/*.json`, which say a session's status) and at the size and time of their transcripts and of the other agents' session files, to know when to redraw. It reads no transcript's contents for that.
 - **Listens on your network only if you turn a frame on yourself** (the Frame key's **Turn on**, `/theoffice frame on`, or `node scripts/dashboard.mjs --frame`; opening the Frame's panel only asks whether one runs, and nothing else ever starts it): a second server, on port 3375 or the next free one, that other devices on your network can reach, so a tablet or a picture frame can show the office. It answers one link, with a random token of its own kept in `~/.cache/theoffice/frame.json` (readable by you only; one place for the computer, so the pane, the skill and a terminal all find the same frame) so the screen's address stays good across restarts. That link only looks: it gets the frame's page, the drawings of now (project names, session titles, what each agent is doing) and the signal that they changed; it cannot turn the calendar's pages, export, change a setting or stop the server, and the browser page's own link is refused from any other device. The page travels over your network unencrypted, so anyone on it who has the link sees what the frame shows: use it on a network you trust, and `--frame --new-link` if the link got out. It runs until you stop it (`--frame --stop`) or the computer restarts.
 - **Local by default.** No telemetry. The host receives the local link or counts when you use its tools. Chat exports share the requested content. Only enable Frame on a trusted network as it shares over unencrypted HTTP. The Claude Code pane asks `theoffice.makio.io` for the newest version number once a day and sends nothing with it. `THEOFFICE_NO_UPDATE_CHECK=1` turns that off.
 
@@ -135,7 +135,9 @@ The pane runs only `node`, on the plugin's own script, through Claude Code's `$.
 | You press Export on the Timelapse | `node <plugin>/scripts/office.mjs timelapse <range> --export --open` |
 | You press Export on the Month | `node <plugin>/scripts/office.mjs month [--back <N>] --export <calendar\|directory\|whole\|stats> --as <png\|svg\|gif\|video\|html\|csv\|json> --open [--stdin]` |
 | You open The Office in a terminal (`/theoffice [tab]`, **🏢 Open The Office**), or type `/theoffice browser [tab]` | `node <plugin>/scripts/dashboard.mjs --detach --reuse --open --view <tab> [--back <N>] [--range <range>] [--quiet] [--zoom]` |
-| You press the Recap key, or type `/theoffice recap` | `node <plugin>/scripts/dashboard.mjs --recap --open` |
+| You press the Recap key, or type `/theoffice recap`, in the desktop app | `node <plugin>/scripts/recap.mjs --year <year> [--art] [--quick]` |
+| You press **Save video** or **Post on …** in the Recap's row | `node <plugin>/scripts/recap.mjs --film <year\|card> --year <year> --stdin [--named] [--post <X\|LinkedIn>]` |
+| You press the Recap key, or type `/theoffice recap`, anywhere else (or the desktop app has no browser to film with) | `node <plugin>/scripts/dashboard.mjs --recap --open` |
 | You press the Frame key, or type `/theoffice frame`: is a frame running? (starts nothing) | `node <plugin>/scripts/dashboard.mjs --frame --status --json` |
 | You press **Turn on** in the Frame's row, or type `/theoffice frame on` | `node <plugin>/scripts/dashboard.mjs --frame --detach --json` |
 | You press **New link**, or type `/theoffice frame new` | `node <plugin>/scripts/dashboard.mjs --frame --detach --new-link --json` |
@@ -145,13 +147,15 @@ The pane runs only `node`, on the plugin's own script, through Claude Code's `$.
 
 `office.mjs` itself runs `git` and `novi` as described above, and `claude plugin marketplace update` then `claude plugin update` for an update you asked for; and an export's `--open` hands the saved file to your system's opener (`open` on macOS, `xdg-open` on Linux, `start` on Windows), which shows it in your browser. `dashboard.mjs` starts the local server in the background (or finds the one already running), hands its page's address to the same opener, and prints that address. With `--frame` it starts, finds or stops the frame's server instead and answers where it stands in one line (whether it runs, and its addresses), which the pane checks before it draws any of it.
 
+`recap.mjs --film` starts a Chrome, Edge, Brave or Chromium that is already on your computer, without a window, to compress the video: Node cannot. It runs in an empty profile of its own that is deleted afterwards, never yours, and may only reach one page on `127.0.0.1`, under a secret address that closes with the film. The script then shows the video in its folder and, for **Post on …**, opens that site's own post form in your browser with a few words in it. Set `THEOFFICE_BROWSER` to the browser it should use.
+
 On macOS, activating a supported desk uses `/usr/bin/open` for Codex or Antigravity. Antigravity also uses `/usr/bin/osascript` to select the exact conversation ID through Accessibility. Neither command runs in the background to monitor desks. A Frame link cannot open conversations.
 
 ### What goes where
 
 The Claude Code mod starts the commands above through `$.process.run`. Its `prompt.submit` hook never reads the prompt.
 
-- **To its own script, nothing else:** the arguments above and, for a Month export with `--stdin`, the month's activity the pane already shows, on the script's standard input, so the file matches the screen. The script writes the export into the plugin's cache folder.
+- **To its own script, nothing else:** the arguments above and, for a Month export with `--stdin`, the month's activity the pane already shows, on the script's standard input, so the file matches the screen; for the Recap's video, the year the pane already shows. The scripts write exports and videos into the plugin's cache folder.
 - **Back to the pane:** the script's answer (activity counts, session titles, project names) as JSON on its standard output.
 - **To your browser.** The local dashboard uses `127.0.0.1` and a random access token generated when the server starts. Keep the link private. A Frame you enable uses a different token and can be viewed on your network by anyone with the link.
 
@@ -163,12 +167,13 @@ The pane also reads, with Claude Code's own file calls (`$.fs`), the collector's
 - `prompt.submit`, `turn.complete`: ask the pane to look for new activity a moment later. They never read your prompt or Claude's reply, and pass both on unchanged.
 - `command.run` (`/theoffice`): opens or closes the pane; in a terminal, or with `browser`, opens The Office in your browser instead; with `frame`, shows where the frame stands, and turns it on, off or gives it a new link only with `on`, `off` or `new` after it.
 - `ui.render`: draws the pane, and the **🏢 Open The Office** button above the prompt while the pane is closed.
-- `ui.message`: a click on the pixel menu (`hooks/menu.tsx`: the tabs, the switches, the Frame's row) or the page strip (`hooks/period.tsx`), the two small views drawn inside the pane.
+- `ui.message`: a click on the pixel menu (`hooks/menu.tsx`: the tabs, the switches, the Frame's and the Recap's rows), the page strip (`hooks/period.tsx`) or an arrow of the Recap (`hooks/recap.tsx`), the views drawn inside the pane.
 - `ui.close`: notes that you closed the pane.
 
-### Two files that aren't code
+### Three files that aren't code
 
 - `sounds/page.mp3`: the page-turn sound the pane plays with Claude Code's `$.audio.play` when you switch tabs or pages. Nothing runs it.
+- `sounds/recap-year.aac`: the music of the Recap's film of the year. The pane never plays it.
 - `assets/icon.png`: the plugin's icon.
 
 ## Privacy

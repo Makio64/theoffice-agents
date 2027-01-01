@@ -50,6 +50,10 @@ for (const f of seen) {
   libBytes += fs.statSync(dst).size
 }
 
+// The sound of a year's film, where the recap fetches it
+const score = path.join(libSrc, '..', 'sounds', 'recap-year.aac')
+if (fs.existsSync(score)) fs.copyFileSync(score, path.join(stageLib, 'recap-year.aac'))
+
 // Include baked recap sprite atlas (gunzipped so ultra://app/lib/recap-atlas.json serves straight from mmap .upak).
 let atlasBytes = 0
 if (fs.existsSync(atlasGz)) {

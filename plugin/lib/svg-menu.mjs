@@ -13,7 +13,8 @@
 // key `isHidden` keeps its room and draws nothing (Quiet off the Live tab), so the tabs stand where they do on every tab.
 // A key `isIcon` is its icon alone at every width (the Frame key, the last switch): the tabs keep their names' room.
 // The Frame's row is a deck like the export's: its LED says whether the frame is on, its keys turn it on or off and
-// renew its link, and Back stands apart.
+// renew its link, and Back stands apart. So is the Recap's: its LED says the year and the card, its keys turn the cards and
+// the years and share them, then ask what goes out and where to.
 // The Month's export row is one more such deck, under the strip: an amber LED at its left asks the question (EXPORT, then
 // CALENDAR AS), the keys answer it (what to export, then how), and Back stands apart at the right end as an action
 // would, a cream key. Its LED goes before any key's words as the pane narrows.
@@ -76,6 +77,14 @@ const ICON = {
   csv: ['#########', '#+++#+++#', '#########', '#...#...#', '#########', '#...#...#', '#########'],
   json: ['.##...##.', '.#.....#.', '.#.....#.', '#..+.+..#', '.#.....#.', '.#.....#.', '.##...##.'],
   back: ['...#.....', '..##.....', '.#######.', '########.', '.#######.', '..##.....', '...#.....'],
+  // the Recap's row: the card before and the one after, out to the world, a card, a year of them, who sees a name, and a site
+  prev: ['.....##..', '....##...', '...##....', '..##.....', '...##....', '....##...', '.....##..'],
+  next: ['..##.....', '...##....', '....##...', '.....##..', '....##...', '...##....', '..##.....'],
+  share: ['....+....', '...+++...', '..+++++..', '....+....', '.##.+.##.', '.#..+..#.', '.#.....#.', '.#.....#.', '.#######.'],
+  card: ['.#######.', '.#.....#.', '.#.+++.#.', '.#.+++.#.', '.#.....#.', '.#.###.#.', '.#.....#.', '.#######.'],
+  year: ['..######.', '..#....#.', '######.#.', '#....#.#.', '#.++.#.#.', '#.++.###.', '#....#...', '######...'],
+  names: ['#########', '#.......#', '#.+++++.#', '#.......#', '#.++++..#', '#.......#', '#########'],
+  post: ['########.', '#......#.', '#.++++.#.', '#......#.', '#.+++..#.', '#......#.', '###.####.', '..#.#....', '..##.....'],
   // the Frame: a screen on its stand, a lit window on it; its row: the power mark (on and off), a link made anew
   frame: ['#########', '#.......#', '#.++.++.#', '#.++.++.#', '#.......#', '#########', '....#....', '...###...', '.#######.'],
   power: ['....#....', '..#.#.#..', '.#..#..#.', '#...#...#', '#.......#', '#.......#', '.#.....#.', '..#####..'],
@@ -109,7 +118,7 @@ const LADDER = [
   { tier: 'tiny', words: 'none', icons: 'all', pad: 1, ig: 0, gap: 2, cap: 20 },
 ]
 
-const isAction = (k) => k.icon === 'export' || k.icon === 'recap'
+const isAction = (k) => k.icon === 'export' || k.icon === 'recap' || k.icon === 'share'
 /** A switch: lit while on, pressed again to turn it off, its face the same either way (isSwitch). */
 const isSwitch = (k) => k.isSwitch === true
 /** A key that stands apart at the right end: an action, Back or a switch (cream keys, as the others are). */

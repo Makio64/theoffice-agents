@@ -77,10 +77,12 @@ export const PAGE_MODULES = [
   'svg-live.mjs', 'svg-loading.mjs', 'svg-month.mjs', 'svg-roof.mjs', 'svg-street.mjs', 'svg-timelapse.mjs', 'svg-today.mjs', 'svg-week.mjs', 'svg-work.mjs',
   'activity.mjs', 'cast.mjs', 'conversation-list.mjs', 'format.mjs', 'live-moments.mjs', 'model.mjs',
   'recap-player.mjs', 'recap-tracks.mjs', 'recap-facts.mjs', 'recap-scenes.mjs', 'recap-cards.mjs', 'recap-calendar.mjs', 'recap-quiz.mjs', 'recap-poster.mjs', 'recap-arcade.mjs', 'recap-busiest.mjs',
-  'recap-share.mjs', 'recap-film.mjs', 'recap-titles.mjs', 'recap-touch.mjs', 'recap-set.mjs', 'recap-stage.mjs', 'recap-type.mjs',
+  'recap-share.mjs', 'recap-film.mjs', 'recap-titles.mjs', 'recap-touch.mjs', 'recap-set.mjs', 'recap-stage.mjs', 'recap-type.mjs', 'recap-year.mjs', 'recap-deck.mjs',
 ]
 /** The office's sprites the recap paints with, baked from the drawing kit when first asked for (lib/recap-atlas.mjs). */
 const RECAP_ART = 'recap-atlas.json'
+/** The sound of a year's film (sounds/), as it is streamed: the film keeps its packets as they are (lib/recap-film.mjs). */
+const RECAP_SOUND = 'recap-year.aac'
 const LIB_DIR = path.dirname(fileURLToPath(import.meta.url))
 
 /**
@@ -1192,11 +1194,17 @@ export async function startDashboard({ port = 0, renderer = renderDashboard, col
       if (!here || (req.headers.origin && req.headers.origin !== here)) return send(403, 'Forbidden')
       const url = new URL(req.url, here)
       lastSeen = Date.now()
-      const lib = /^\/lib\/([\w-]+\.(?:mjs|json))$/.exec(url.pathname)?.[1]
-      if (lib && own && url.origin === here && (lib === RECAP_ART || PAGE_MODULES.includes(lib)) && !url.search) {
+      const lib = /^\/lib\/([\w-]+\.(?:mjs|json|aac))$/.exec(url.pathname)?.[1]
+      if (lib && own && url.origin === here && (lib === RECAP_ART || lib === RECAP_SOUND || PAGE_MODULES.includes(lib)) && !url.search) {
         if (lib === 'svg-client.mjs' && renderer !== renderDashboard) return send(404, 'Not found')
         if (!['GET', 'HEAD'].includes(req.method)) return send(405, 'Method not allowed')
         const { httpRepresentation, sendHttpRepresentation } = require('./http-response.mjs')
+        if (lib === RECAP_SOUND) {
+          const file = path.join(LIB_DIR, '..', 'sounds', lib)
+          if (!fs.existsSync(file)) return send(404, 'Not found')
+          if (!modules.has(lib)) modules.set(lib, httpRepresentation(fs.readFileSync(file), { compressible: false }))
+          return await sendHttpRepresentation(req, res, { ...headers, 'Content-Type': 'audio/aac' }, modules.get(lib))
+        }
         if (!modules.has(lib)) modules.set(lib, httpRepresentation(lib === RECAP_ART ? JSON.stringify(require('./recap-atlas.mjs').recapAtlas()) : fs.readFileSync(path.join(LIB_DIR, lib))))
         return await sendHttpRepresentation(req, res, { ...headers, 'Content-Type': `${lib === RECAP_ART ? 'application/json' : 'text/javascript'}; charset=utf-8` }, modules.get(lib))
       }

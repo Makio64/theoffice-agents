@@ -14,8 +14,9 @@ import type { Engine, Plugin } from 'claude-code/testing'
 import type { JsonValue, On } from 'claude-code'
 
 import SAMPLE from './fixtures/facts-sample'
+import RECAP from './fixtures/recap-sample'
 import { lapseFacts } from './fixtures/timelapse-sample'
-import type { OfficeBacks, OfficeDesk, OfficeFacts, OfficeFrameLink, OfficeTab, OfficeTimeline, OfficeUnit } from '../plugin/types'
+import type { OfficeBacks, OfficeDesk, OfficeFacts, OfficeFrameLink, OfficeRecap, OfficeTab, OfficeTimeline, OfficeUnit } from '../plugin/types'
 import type { Line } from '../plugin/lib/ascii.mjs'
 import { ROLE_HEX, ROLE_TERM, renderOffice, renderStatus } from '../plugin/lib/ascii.mjs'
 import { renderTimelapseText, timelapseFrames } from '../plugin/lib/ascii-timelapse.mjs'
@@ -98,9 +99,16 @@ const ICON: Record<string, string> = { 'tab-all': '◉', 'tab-today': '◷', 'ta
 const BROWSER_KEY = ['browser', 'o', '⧉ Browser']
 /** The Frame key, after the switches on every surface: The Office on a screen of its own. */
 const FRAME_KEY = ['frame', 'f', 'Frame']
-/** The Recap key, the last on every surface: Your Agent Recap in the browser. */
+/** The Recap key, the last on every surface: Your Agent Recap, in the pane on the desktop, in the browser anywhere else. */
 const RECAP_KEY = ['recap', 'r', 'Recap']
 const RECAP_URL = `http://127.0.0.1:51994/?token=${'r'.repeat(32)}#recap`
+/** The film scripts/recap.mjs names, and the year it reads: the sample one under the year asked for, its art only when asked. */
+const FILM = '/Users/clawd/.cache/theoffice/pixel/agent-recap-2026.mp4'
+const recapAnswer = (argv: readonly string[], over: Record<string, unknown> = {}): Answer => {
+  const { art, data, ...said } = RECAP
+  const year = Number(argv[argv.indexOf('--year') + 1])
+  return { stdout: `${JSON.stringify({ ...said, year, data: { ...data, year }, ...(argv.includes('--art') ? { art } : {}), ...over })}\n` }
+}
 /** Where the frame stands, as scripts/dashboard.mjs `--frame … --json` answers: off, and on the network. */
 const FRAME_TOKEN = 'f'.repeat(32)
 const FRAME_URLS = [`http://192.168.1.20:3375/frame?token=${FRAME_TOKEN}`, `http://studio-mac.local:3375/frame?token=${FRAME_TOKEN}`]
@@ -180,7 +188,10 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
      */
     isFrameOn: false,
     frame: undefined as Answer | undefined,
-    delay: { light: 0, lapse: 0, export: 0, month: 0, browser: 0, frame: 0 },
+    /** What scripts/recap.mjs answers: a year (left unset: the sample one, whole; `partial` what two seconds read of it), and a film. */
+    recap: undefined as ((argv: readonly string[]) => Answer) | undefined,
+    film: undefined as Answer | undefined,
+    delay: { light: 0, lapse: 0, export: 0, month: 0, browser: 0, frame: 0, film: 0 },
     toasts: [] as { text: string; timeoutMs?: number }[],
     plays: [] as Play[],
     cueMs: 300,
@@ -291,6 +302,13 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
       if (a.error) throw new Error(a.error)
       return { value: { exitCode: a.exitCode ?? 0, stdout: a.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    if (String(e.argv[1]).endsWith('/scripts/recap.mjs')) {
+      const isFilm = e.argv.includes('--film')
+      if (isFilm && world.delay.film) await clock.sleep(world.delay.film)
+      const a = isFilm ? world.film ?? { stdout: `${FILM}\n` } : world.recap?.(e.argv) ?? recapAnswer(e.argv)
+      if (a.error) throw new Error(a.error)
+      return { value: { exitCode: a.exitCode ?? 0, stdout: a.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (world.gate) await world.gate
     const [, , view, range, flag] = e.argv
     if (view === 'month' && e.argv.includes('--export')) {
@@ -350,6 +368,13 @@ type Peeked = {
   framePanel: boolean
   frameLink: OfficeFrameLink | null
   frameBusy: string | null
+  /** The recap told in the pane, the year it tells (its cards, how it was read), and what a film is made for now. */
+  recap: OfficeRecap | null
+  recapYear: { year: number; cards: number; isPartial: boolean; rev: number } | null
+  hasRecapArt: boolean
+  recapTrouble: string | null
+  recapBusy: string | null
+  recapSaved: string | null
 }
 
 /**
@@ -387,6 +412,12 @@ const PEEK: Plugin = {
       const framePanel = await $.state.get({ plugin: 'theoffice', key: 'framePanel' })
       const frameLink = await $.state.get({ plugin: 'theoffice', key: 'frameLink' })
       const frameBusy = await $.state.get({ plugin: 'theoffice', key: 'frameBusy' })
+      const recap = await $.state.get({ plugin: 'theoffice', key: 'recapPanel' })
+      const recapYear = (await $.state.get({ plugin: 'theoffice', key: 'recapYear' })).value ?? null
+      const recapArt = await $.state.get({ plugin: 'theoffice', key: 'recapArt' })
+      const recapTrouble = await $.state.get({ plugin: 'theoffice', key: 'recapTrouble' })
+      const recapBusy = await $.state.get({ plugin: 'theoffice', key: 'recapBusy' })
+      const recapSaved = await $.state.get({ plugin: 'theoffice', key: 'recapSaved' })
       const facts = snapshot.value ?? null
       const peeked: Peeked = {
         version: snapshot.version,
@@ -414,6 +445,12 @@ const PEEK: Plugin = {
         framePanel: framePanel.value ?? false, // never written: its default
         frameLink: frameLink.value ?? null,
         frameBusy: frameBusy.value ?? null,
+        recap: recap.value ?? null,
+        recapYear: recapYear && { year: recapYear.year, cards: recapYear.cards.length, isPartial: recapYear.isPartial, rev: recapYear.rev },
+        hasRecapArt: Boolean(recapArt.value),
+        recapTrouble: recapTrouble.value ?? null,
+        recapBusy: recapBusy.value ?? null,
+        recapSaved: recapSaved.value ?? null,
       }
       return { text: JSON.stringify(peeked) }
     })
@@ -1586,7 +1623,7 @@ test('/theoffice takes open, close or a tab; any other word only gets the usage 
   expect((await $.command.run(command(''))).text).toBe('The Office is open.')
   // the old style words (and their flags) are words it does not know: on a pane that is on screen none of them closes it
   for (const word of ['pixel', 'ascii', 'PIXEL', '--style pixel', '--style=ascii', '/pixel', 'banana', 'open banana', 'close pixel', 'week banana', 'constructor', 'what they did', 'frame banana', 'frame on off', 'week frame', 'on']) {
-    expect((await $.command.run(command(word))).text).toBe("Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|update|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; update installs its newest version; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link).")
+    expect((await $.command.run(command(word))).text).toBe("Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|update|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap tells Your Agent Recap, the story of your year, in the pane in the desktop app and in your browser anywhere else; update installs its newest version; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link).")
   }
   expect((await peek($)).tab).toBe(null)
   expect(w.opens).toBe(1)
@@ -2959,7 +2996,7 @@ test('off the desktop the strip is its Buttons around the page\'s name: a termin
 type MenuRowProps = { row: 'tabs' | 'lapse' | 'export' | 'frame-row'; keys: MenuKey[]; width: number; joined: boolean; under?: boolean; prompt?: string }
 
 /** The props the pixel menu's row `key` (its Client) was drawn with. */
-async function menuOf(ui: Finder, key: 'tabs' | 'lapse' | 'export' | 'frame-row'): Promise<MenuRowProps | undefined> {
+async function menuOf(ui: Finder, key: 'tabs' | 'lapse' | 'export' | 'frame-row' | 'recap-row'): Promise<MenuRowProps | undefined> {
   return (await ui.find({ key }))?.props.props as MenuRowProps | undefined
 }
 
@@ -4270,53 +4307,52 @@ test('a terminal attached to the pane has a Browser key for the tab on screen; /
   await desk.unmount()
 })
 
-// ---------------------------------------------------------------- the Recap: the story of the year, in the browser
+// ---------------------------------------------------------------- the Recap: the story of the year
 
-test('the Recap key opens Your Agent Recap in the browser from any tab and surface, one page at a time, and moves nothing in the pane; /theoffice recap does the same', WITH_PEEK, async ($, on) => {
+/** The recap's reader and its films, as [what it was asked, its wait]. */
+const recapRuns = (w: ReturnType<typeof engine>) => w.runs.filter(r => String(r.argv[1]).endsWith('/scripts/recap.mjs')).map(r => [r.argv.slice(2), r.timeoutMs])
+/** A click on a key of the pixel row `id` of the recap, the mouse on it from press to release. */
+async function clickRecap(ui: Finder & { pointer: (e: { type: 'down' | 'up'; x: number; y: number; button: 'left'; in: string }) => Promise<unknown> }, id: string): Promise<void> {
+  const x = keyCell((await menuOf(ui, 'recap-row'))!, id, 100)
+  await ui.pointer({ type: 'down', x, y: 0, button: 'left', in: 'recap-row' })
+  await ui.pointer({ type: 'up', x, y: 0, button: 'left', in: 'recap-row' })
+}
+const JAN_2 = Date.UTC(2027, 0, 2, 12)
+
+test('off the desktop the Recap key opens Your Agent Recap in the browser from any tab, one page at a time, and moves nothing in the pane; /theoffice recap does the same', WITH_PEEK, async ($, on) => {
   const w = engine(on)
-  await attachedTerminal($)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(command('week'))
   await w.clock.settle()
   const pages = () => w.runs.filter(r => String(r.argv[1]).endsWith('/scripts/dashboard.mjs')).map(r => [r.argv.slice(2), r.timeoutMs])
   const RUN = [['--recap', '--open'], 20_000]
 
-  // the desktop: the coral key at the edge of the pixel menu, a click of it, then its hidden Button's hotkey
-  const ui = await $.ui.mount(pane('desktop', 100))
-  await ui.resize({ columns: 100, rows: 2, in: 'tabs' })
-  const before = (await menuOf(ui, 'tabs'))!
-  expect(before.keys.at(-1)).toEqual({ id: 'recap', label: 'Recap', short: 'Recap', icon: 'recap' })
-  const at = keyCell(before, 'recap', 100)
-  w.delay.browser = 2_000
-  await ui.pointer({ type: 'down', x: at, y: 0, button: 'left', in: 'tabs' })
-  await ui.pointer({ type: 'up', x: at, y: 0, button: 'left', in: 'tabs' })
-  await w.clock.advance(1_000)
-  await ui.press({ key: 'recap' }) // one is under way: ignored
-  await w.clock.advance(1_000)
-  await w.clock.settle()
-  w.delay.browser = 0
-  expect(pages()).toEqual([RUN])
-  expect(w.toasts.at(-1)).toEqual({ text: 'Your Agent Recap is open in your browser.', timeoutMs: 10_000 })
-  expect((await menuOf(ui, 'tabs'))!.keys).toEqual(before.keys)
-  expect((await peek($)).tab).toBe('week')
-  // and from the Frame's panel, which stays on screen
-  await ui.press({ key: 'frame' })
-  await w.clock.settle()
-  await ui.press({ key: 'recap' })
-  await w.clock.settle()
-  expect(pages().filter(([argv]) => String(argv) === '--recap,--open')).toHaveLength(2)
-  expect((await peek($)).framePanel).toBe(true)
-  await ui.press({ key: 'frame' })
-  await w.clock.settle()
-  await ui.unmount()
-
   for (const surface of ['terminal', 'vscode', 'mobile'] as const) {
     const other = await $.ui.mount(pane(surface, 90))
     const count = pages().length
+    w.delay.browser = 2_000
     await other.press({ key: 'recap' })
+    await w.clock.advance(1_000)
+    await other.press({ key: 'recap' }) // one is under way: ignored
+    await w.clock.advance(1_000)
     await w.clock.settle()
+    w.delay.browser = 0
     expect(pages().slice(count)).toEqual([RUN])
+    expect(w.toasts.at(-1)).toEqual({ text: 'Your Agent Recap is open in your browser.', timeoutMs: 10_000 })
     await other.unmount()
   }
+  // and from the Frame's panel, which stays on screen
+  const ui = await $.ui.mount(pane('vscode', 90))
+  await ui.press({ key: 'frame' })
+  await w.clock.settle()
+  const count = pages().length
+  await ui.press({ key: 'recap' })
+  await w.clock.settle()
+  expect(pages().slice(count)).toEqual([RUN])
+  expect(await peek($)).toMatchObject({ framePanel: true, recap: null })
+  await ui.press({ key: 'frame' })
+  await w.clock.settle()
+  await ui.unmount()
 
   expect((await $.command.run(command('recap'))).text).toBe(`Your Agent Recap is open in your browser: ${RECAP_URL}`)
   expect((await $.command.run(command('recap week'))).text).toMatch(/^Usage: /) // the recap has no tab
@@ -4326,6 +4362,213 @@ test('the Recap key opens Your Agent Recap in the browser from any tab and surfa
   expect((await $.command.run(command('recap'))).text).toBe('Your Agent Recap could not open in your browser: the server named no page.')
   expect((await peek($)).tab).toBe('week')
   expect(w.opens).toBe(1)
+  expect(recapRuns(w)).toEqual([]) // never the pane's own reader
+})
+
+test('on the desktop the Recap key tells the year in the pane: read in two goes, its cards turned by the row and by the arrows beside them, another year read once it is stopped at; a tab, the Frame or Back puts it away', WITH_PEEK, async ($, on) => {
+  const w = engine(on, {}, JAN_2)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(command('week'))
+  await w.clock.settle()
+  w.recap = argv => recapAnswer(argv, argv.includes('--quick') ? { partial: true, left: 40 } : {})
+  const ui = await $.ui.mount(pane('desktop', 100))
+  await ui.resize({ columns: 100, rows: 2, in: 'tabs' })
+  const before = (await menuOf(ui, 'tabs'))!
+  expect(before.keys.at(-1)).toEqual({ id: 'recap', label: 'Recap', short: 'Recap', icon: 'recap' })
+  const at = keyCell(before, 'recap', 100)
+  await ui.pointer({ type: 'down', x: at, y: 0, button: 'left', in: 'tabs' })
+  await ui.pointer({ type: 'up', x: at, y: 0, button: 'left', in: 'tabs' })
+
+  // at once: the year just over, its key lit and no tab, the recap in place of the drawing; no browser
+  expect((await peek($)).recap).toEqual({ year: 2026, index: 0, share: null, isNamed: false })
+  expect((await menuOf(ui, 'tabs'))!.keys.filter(k => k.isOn).map(k => k.id)).toEqual(['recap'])
+  expect(await ui.find({ key: 'period' })).toBeUndefined()
+  const view = await ui.find({ key: 'recap-view' })
+  expect([view?.type, view?.props.module, view?.props.width]).toEqual(['Client', 'hooks/recap.tsx', '100%'])
+  expect(view?.props.props).toMatchObject({ year: 2026, data: null, isEmpty: false, trouble: null, isOver: true })
+  expect((await menuOf(ui, 'recap-row'))!.keys.filter(k => !k.isHidden).map(k => k.label)).toEqual(['2025', '2027', 'Back'])
+
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  expect(recapRuns(w)).toEqual([[['--year', '2026', '--art', '--quick'], 45_000], [['--year', '2026'], 260_000]])
+  expect(await peek($)).toMatchObject({ recapYear: { year: 2026, cards: RECAP.cards.length, isPartial: false, rev: 2 }, hasRecapArt: true, tab: 'week' })
+  expect(w.runs.filter(r => String(r.argv[1]).endsWith('/scripts/dashboard.mjs'))).toEqual([])
+  const row = (await menuOf(ui, 'recap-row'))!
+  expect([row.row, row.under, row.prompt, row.width]).toEqual(['recap-row', true, `2026 1/${RECAP.cards.length}`, 900])
+  expect(row.keys.filter(k => !k.isHidden).map(k => k.id)).toEqual(['next', 'older', 'newer', 'share', 'back'])
+  expect((await ui.find({ key: 'menu-keys' }))?.props.display).toBe('none')
+  const letters = (await ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(Boolean)
+  expect(new Set(letters).size).toBe(letters.length) // no letter for two keys
+
+  // the region: two pictures one over the other, drawn by the module from the year
+  await ui.resize({ columns: 100, rows: 46, in: 'recap-view' })
+  await w.clock.advance(200)
+  const drawn = await ui.findAll({ type: 'Svg', in: 'recap-view' })
+  expect(drawn).toHaveLength(2)
+  expect(String(drawn[1]?.props.source)).toMatch(/^<svg [^>]*width="900".*data:image\/png;base64,/s)
+  expect(String(drawn[1]?.props.alt)).toMatch(new RegExp(`^Your Agent Recap of 2026, card 1 of ${RECAP.cards.length}\\. `))
+
+  // the row, its hotkeys, the arrows beside the card; never before the first, and past the last the first again
+  await ui.resize({ columns: 100, rows: 2, in: 'recap-row' })
+  await clickRecap(ui, 'next')
+  await w.clock.settle()
+  expect((await peek($)).recap?.index).toBe(1)
+  await ui.press({ key: 'recap-prev' })
+  await ui.post({ step: -1 }, { in: 'recap-view' })
+  expect((await peek($)).recap?.index).toBe(0)
+  await ui.pointer({ type: 'down', x: 84, y: 23, button: 'left', in: 'recap-view' }) // the arrow at the card's right
+  await w.clock.settle()
+  expect((await peek($)).recap?.index).toBe(1)
+  for (const data of [{ step: 7 }, { step: '1' }, [1], null, { row: 'recap-row', id: 'next' }]) await ui.post(data as JsonValue, { in: 'recap-view' })
+  for (const data of [{ row: 'tabs', id: 'next' }, { row: 'recap-row', id: 'save' }, { row: 'recap-row', id: 'card' }]) await ui.post(data, { in: 'recap-row' })
+  expect((await peek($)).recap).toEqual({ year: 2026, index: 1, share: null, isNamed: false })
+  for (let i = 1; i < RECAP.cards.length - 1; i++) await ui.press({ key: 'recap-next' })
+  expect((await menuOf(ui, 'recap-row'))!.keys.find(k => k.id === 'next')?.label).toBe('Replay')
+  await ui.press({ key: 'recap-next' })
+  expect((await peek($)).recap?.index).toBe(0)
+
+  // leafing through the years reads only the one stopped at; this year is the last there is
+  const runs = recapRuns(w).length
+  await ui.press({ key: 'recap-older' })
+  await w.clock.advance(100)
+  await ui.press({ key: 'recap-older' })
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  expect(recapRuns(w).slice(runs)).toEqual([[['--year', '2024', '--quick'], 45_000], [['--year', '2024'], 260_000]])
+  for (let i = 0; i < 3; i++) await ui.press({ key: 'recap-newer' })
+  expect((await menuOf(ui, 'recap-row'))!.keys.find(k => k.id === 'newer')?.isHidden).toBe(true)
+  await ui.post({ row: 'recap-row', id: 'newer' }, { in: 'recap-row' })
+  expect((await peek($)).recap?.year).toBe(2027)
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+
+  // put away by Back, a tab, the Frame and its own key; the year read stays for the next press, which reads nothing
+  await ui.press({ key: 'recap-older' })
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  const read = recapRuns(w).length
+  await ui.press({ key: 'recap-back' })
+  expect(await peek($)).toMatchObject({ recap: null, tab: 'week' })
+  for (const away of ['recap', 'frame', 'tab-month']) {
+    await ui.press({ key: 'recap' })
+    await w.clock.advance(1_000)
+    await w.clock.settle()
+    expect((await peek($)).recap?.year).toBe(2026)
+    await ui.press({ key: away })
+    await w.clock.settle()
+    expect((await peek($)).recap).toBe(null)
+  }
+  expect((await peek($)).framePanel).toBe(false)
+  expect(recapRuns(w)).toHaveLength(read)
+  await ui.unmount()
+
+  // the pane closed lets all of it go
+  await $.command.run(command('recap'))
+  expect((await peek($)).recap?.year).toBe(2026)
+  await $.command.run(command('close'))
+  await w.clock.settle()
+  expect(await peek($)).toMatchObject({ recap: null, recapYear: null, hasRecapArt: false })
+})
+
+test('Share films the card or the whole year, names hidden until asked for, one film at a time; where nothing can film, the browser\'s recap opens', WITH_PEEK, async ($, on) => {
+  const w = engine(on, {}, JAN_2)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // the command opens the pane on it in the desktop app
+  expect((await $.command.run(command('recap'))).text).toBe('Your Agent Recap is in the pane.')
+  expect(w.opens).toBe(1)
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  expect((await $.command.run(command('recap'))).text).toBe('Your Agent Recap is in the pane.') // and never puts it away
+  const ui = await $.ui.mount(pane('desktop', 100))
+  await ui.resize({ columns: 100, rows: 2, in: 'recap-row' })
+  const ids = async () => (await menuOf(ui, 'recap-row'))!.keys.filter(k => !k.isHidden).map(k => k.id)
+  const films = () => recapRuns(w).filter(([argv]) => String(argv).includes('--film'))
+
+  await clickRecap(ui, 'share')
+  expect([(await menuOf(ui, 'recap-row'))!.prompt, await ids()]).toEqual(['Share', ['card', 'year', 'back']])
+  await clickRecap(ui, 'year')
+  const names = RECAP.named ? ['names'] : []
+  expect([(await menuOf(ui, 'recap-row'))!.prompt, await ids()]).toEqual(['Year', ['save', 'X', 'LinkedIn', ...names, 'back']])
+  expect((await ui.find({ key: 'recap-view' }))?.props.props).toMatchObject({ share: 'year', isNamed: false })
+
+  w.delay.film = 3_000
+  await clickRecap(ui, 'save')
+  await w.clock.advance(1_000)
+  expect((await menuOf(ui, 'recap-row'))!.keys[0]).toEqual({ id: 'save', label: 'Filming', short: 'Save', icon: 'video', isBusy: true })
+  await ui.press({ key: 'recap-X' }) // one is being made: ignored, and so is Back
+  await ui.press({ key: 'recap-back' })
+  await w.clock.advance(2_000)
+  await w.clock.settle()
+  w.delay.film = 0
+  expect(films()).toEqual([[['--film', 'year', '--year', '2026', '--stdin'], 130_000]])
+  expect(JSON.parse(w.runs.at(-1)!.stdin!)).toEqual({ ...RECAP.data, year: 2026 }) // the year on screen, as it was read
+  expect(w.toasts.at(-1)).toEqual({ text: `The film of 2026 is saved, shown in its folder: ${FILM}.`, timeoutMs: 10_000 })
+  expect(await peek($)).toMatchObject({ recapBusy: null, recapSaved: FILM, recap: { share: 'year' } })
+  expect((await ui.find({ type: 'Text', text: /^Saved to/ }))?.text).toBe(`Saved to ${FILM}`)
+
+  // a card that names projects, named once its switch is on, for a post
+  await ui.press({ key: 'recap-back' })
+  await ui.press({ key: 'recap-back' })
+  const named = RECAP.cards.findIndex(c => c.named)
+  for (let i = 0; i < named; i++) await ui.press({ key: 'recap-next' })
+  await ui.press({ key: 'recap-share' })
+  await ui.press({ key: 'recap-card' })
+  expect(await ids()).toEqual(['save', 'X', 'LinkedIn', 'names', 'back'])
+  await ui.press({ key: 'recap-names' })
+  await ui.press({ key: 'recap-LinkedIn' })
+  await w.clock.settle()
+  expect(films().at(-1)![0]).toEqual(['--film', RECAP.cards[named]!.id, '--year', '2026', '--stdin', '--named', '--post', 'LinkedIn'])
+  expect(w.toasts.at(-1)?.text).toBe(`The film of “${RECAP.cards[named]!.title}” is saved, shown in its folder: add it to your post on LinkedIn.`)
+
+  // no browser here that films: the recap opens in the person's own; anything else is said
+  w.film = { exitCode: 3 }
+  await ui.press({ key: 'recap-save' })
+  await w.clock.settle()
+  expect(w.runs.at(-1)!.argv.slice(2)).toEqual(['--recap', '--open'])
+  expect(w.toasts.at(-1)?.text).toMatch(/^No Chrome or Edge here to film with: /)
+  for (const [answer, why] of [[{ exitCode: 1 }, 'it exited with code 1'], [{ stdout: 'film.mp4\n' }, 'it named no file'], [{ error: 'spawn' }, 'it did not run']] as const) {
+    w.film = answer
+    await ui.press({ key: 'recap-save' })
+    await w.clock.settle()
+    expect(w.toasts.at(-1)?.text).toMatch(new RegExp(`could not be made: ${why}\\.$`))
+  }
+  expect(await peek($)).toMatchObject({ recapBusy: null, recapSaved: FILM })
+  await ui.unmount()
+})
+
+test('a year that cannot be read says so in the pane and is asked again on the next press; a year nobody worked in is told apart; an answer that is not a year is none', WITH_PEEK, async ($, on) => {
+  const w = engine(on, {}, JAN_2)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  w.recap = () => ({ exitCode: 1 })
+  await $.command.run(command('recap'))
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  const ui = await $.ui.mount(pane('desktop', 100))
+  const shown = async () => (await ui.find({ key: 'recap-view' }))?.props.props
+  expect(await shown()).toMatchObject({ data: null, isEmpty: false, trouble: 'The recap of 2026 could not be read: its reader exited with code 1.' })
+  for (const stdout of ['', '[]', 'null', '{"spec":"theoffice-recap/1","year":1999,"cards":[],"data":null}', '{"spec":"other","year":2026,"cards":[],"data":null}']) {
+    w.recap = () => ({ stdout })
+    await ui.press({ key: 'recap' })
+    await ui.press({ key: 'recap' })
+    await w.clock.advance(1_000)
+    await w.clock.settle()
+    expect((await peek($)).recapTrouble).toBe('The recap of 2026 could not be read: its reader said nothing to read.')
+  }
+  // what two seconds gave stays when the rest of it fails
+  w.recap = argv => (argv.includes('--quick') ? recapAnswer(argv, { partial: true, left: 9 }) : { exitCode: 1 })
+  await ui.press({ key: 'recap' })
+  await ui.press({ key: 'recap' })
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  expect(await peek($)).toMatchObject({ recapTrouble: null, recapYear: { isPartial: true } })
+
+  w.recap = argv => recapAnswer(argv, { data: null, cards: [] })
+  await ui.press({ key: 'recap-older' })
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  expect(await shown()).toMatchObject({ year: 2025, data: null, isEmpty: true, trouble: null })
+  expect((await menuOf(ui, 'recap-row'))!.keys.filter(k => !k.isHidden).map(k => k.id)).toEqual(['older', 'newer', 'back'])
+  await ui.unmount()
 })
 
 // ---------------------------------------------------------------- the Frame: the office on a screen of its own

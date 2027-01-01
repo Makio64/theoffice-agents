@@ -8,9 +8,10 @@
 // (lib/recap-quiz.mjs) and three come out of a poster (lib/recap-poster.mjs), the first time they are met; the lift goes
 // between all the others.
 //
-// Any card can be shared: its key opens a sheet over the screen with the card's film as it would go out (lib/recap-film.mjs),
-// or its picture where the browser cannot film, and the words of a post (lib/recap-share.mjs). Nothing leaves this computer
-// by itself: the reader saves the film, hands it to an app, or starts a post.
+// Any card can be shared, and so can the whole year (lib/recap-year.mjs): the key opens a sheet over the screen with the
+// film as it would go out (lib/recap-film.mjs), or a picture where the browser cannot film, and the words of a post
+// (lib/recap-share.mjs). Nothing leaves this computer by itself: the reader saves the film, hands it to an app, or starts
+// a post.
 import { recapFacts } from './recap-facts.mjs'
 import { recapTracks } from './recap-tracks.mjs'
 import { H, Sheet, W, clamp, ease, lerp } from './recap-stage.mjs'
@@ -18,10 +19,11 @@ import { dress, signal } from './recap-set.mjs'
 import { CALL, SCENES, carried, frame, ride, ticker } from './recap-scenes.mjs'
 import { ROUND } from './recap-quiz.mjs'
 import { LEAVE, OPENING, lookOf, opens, tell } from './recap-poster.mjs'
-import { FILM, film, filming } from './recap-film.mjs'
-import { NAMED, PICTURE, POSTS, framed, postOf, unnamed } from './recap-share.mjs'
+import { FILM, film, filming, soundOf } from './recap-film.mjs'
+import { NAMED, PICTURE, POSTS, framed, postOf, postOfYear, unnamed } from './recap-share.mjs'
 import { press, settle, slid, spotAt, untouched } from './recap-touch.mjs'
 import { maskOf, onForeign } from './recap-type.mjs'
+import { YEAR, yearFilm } from './recap-year.mjs'
 
 const EXPORT = 5 // a shared card's pixels to one of the art's: 1320 × 1650, its frame counted in
 const STRIP = 19 // the strip's height while the rest of a year is read (ticker())
@@ -39,6 +41,10 @@ export function warm(atlas = null) {
     .then((atlas) => { onForeign(foreignLetters()); dress(atlas); return true })
     .catch(() => { art = null; return false })
 }
+
+let sound = null
+/** The sound a year's film is cut on, fetched once; null where the office has none, and the film is silent. */
+const scoreOf = () => (sound ??= fetch('/lib/recap-year.aac').then(async (r) => (r.ok ? soundOf(new Uint8Array(await r.arrayBuffer())) : null)).catch(() => null))
 
 // What the recap's own faces have no letter for, drawn by the browser and read back as pixels. Kanji and emoji fill the line;
 // the rest stands on it beside the faces' letters, its tails hanging under, a little lower if it wears its marks on top.
@@ -170,7 +176,9 @@ html:has(#office-recap[open]){overflow:hidden}
 #office-recap .sheet canvas{flex:none;width:calc(${PICTURE.w * 0.44}*var(--px));height:calc(${PICTURE.h * 0.44}*var(--px));image-rendering:auto;outline:var(--u) solid #c9a24a}
 #office-recap .sheet .out{display:flex;gap:calc(7*var(--u))}
 #office-recap .sheet .say{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:calc(4*var(--u));min-width:0}
-#office-recap .sheet .top{display:flex;align-items:center;justify-content:space-between;width:100%;color:#ffcf2e}
+#office-recap .sheet .top{display:flex;align-items:center;gap:calc(3*var(--u));width:100%}
+#office-recap .sheet .top :last-child{margin-left:auto}
+#office-recap .sheet .top button[aria-pressed=true] i{background-color:#f6d860}
 #office-recap .sheet p{margin:0}
 #office-recap .sheet .post{flex:1;font-size:12px;overflow-wrap:anywhere;white-space:pre-line}
 #office-recap .sheet .ways{display:flex;flex-wrap:wrap;gap:calc(3*var(--u))}
@@ -279,12 +287,14 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   sheet.setAttribute('aria-label', 'Sharing')
   sheet.hidden = true
   const top = element('div', 'top'), say = element('div', 'say'), out = element('div', 'out'), ways = element('div', 'ways')
-  top.append(lettering('Share', 'bold'), button('Close sharing', () => shut(), '', lettering(CROSS)))
+  // what goes out: the card that is on, or the whole year
+  const parts = [['Share this card alone', 'This card', false], ['Share the whole year', 'Whole year', true]].map(([name, cap, all]) => button(name, () => { if (whole !== all) { whole = all; done(); write() } }, '', lettering(cap)))
+  top.append(...parts, button('Close sharing', () => shut(), '', lettering(CROSS)))
   const proof = element('canvas')
   proof.setAttribute('aria-hidden', 'true')
   const post = element('p', 'post')
   const named = button('', () => { bare = !bare; done(); write() })
-  say.append(top, post, named)
+  say.append(post, named)
   out.append(proof, say)
   const done = (words = '', bad = false) => { told.textContent = words; told.dataset.bad = String(bad) }
   const told = element('p', 'done')
@@ -306,7 +316,7 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   const keep = button('Save the video of this card', () => saveFilm() && done('Saved to your downloads.'), 'save', lettering(DISK), lettering('Save video'))
   const save = button('Save PNG of this card', download, 'save', lettering(DISK), lettering('Save PNG'))
   ways.append(...(thumb ? [pass, ...posts] : [...posts, pass]), keep, copies, save)
-  sheet.append(out, ways, told)
+  sheet.append(top, out, ways, told)
   screen.append(sheet)
 
   const notes = element('details'), summary = element('summary'), lines = element('div')
@@ -327,6 +337,8 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   let bare = true
   // the shared card's film: how the browser films (null: it cannot), whether it is at it, and the file. A new `take` ends the last
   let camera, take = 0, shooting = false, reel = null, rolled = 0, rollOf = null
+  // whether the sheet has the whole year, and that year's film as it was last cut, with its file once there is one
+  let whole = false, movie = null
 
   // ---- the screen
 
@@ -544,7 +556,8 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
       shut()
       return
     }
-    if (!sheet.hidden) { done(); write() }
+    // the whole year is the same from every card
+    if (!sheet.hidden && !(whole && movie?.of === data)) { done(); write() }
     const summary = [item.title, item.lead, item.caption].join(' · ')
     const rows = item.rows.map((row) => row.filter(Boolean).join(' · '))
     if (item.id === 'beat') data.monthly.forEach((minutes, month) => {
@@ -745,6 +758,8 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
     if (!tracks.length || on.name === 'quiz') return
     skip()
     bare = !data.sample
+    // the last card looks back on the year: that is what it shares first
+    whole = tracks[index].id === 'credits'
     done()
     write()
     sheet.hidden = false
@@ -758,10 +773,20 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
     share.setAttribute('aria-expanded', 'false')
     share.focus?.()
   }
-  /** Puts the card that is on into the sheet. */
+  // whether this browser films at all, as far as is known
+  const films = () => saves && camera !== null && Boolean(window.VideoEncoder)
+  /** The film of the year that is on, its names as the reader wants them; it is cut again only when one of those changes. */
+  function yearly() {
+    if (movie?.of !== data || movie.bare !== bare) movie = { of: data, bare, reel: null, ...yearFilm(open()?.data ?? data, kit, { over: Boolean(data.sample) || year < currentYear }) }
+    return movie
+  }
+  /** Puts the card that is on into the sheet, or the whole year. */
   function write() {
-    const item = score(tracks[index]), words = postOf(item, data, facts), names = NAMED.has(item.id)
-    shared(proof, 3)
+    const item = score(tracks[index]), words = whole ? postOfYear(data, tracks) : postOf(item, data, facts), names = whole ? yearly().named : NAMED.has(item.id)
+    parts.forEach((el, i) => el.setAttribute('aria-pressed', String(whole === Boolean(i))))
+    whole && films() ? enlarged(proof, yearly().at(YEAR.title), 3) : shared(proof, 3)
+    rename(keep, whole ? 'Save the video of the year' : 'Save the video of this card')
+    rename(save, whole ? 'Save PNG of the year' : 'Save PNG of this card')
     post.textContent = words
     for (const [i, to] of Object.values(POSTS).entries()) posts[i].href = to(words)
     named.hidden = !names
@@ -772,25 +797,26 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
     }
     save.hidden = !saves
     rolled = 0
-    rollOf = still ? null : scene()
+    rollOf = still ? null : !whole ? scene() : films() ? (t) => yearly().at(t) : null
     shoot()
   }
   // the ways out there are: with the film while there is one or it is being made, else with the picture
   function waysOut() {
-    const films = shooting || reel
-    keep.hidden = !films
-    copies.hidden = Boolean(films) || !saves || !window.ClipboardItem || !navigator.clipboard?.write
-    pass.hidden = !saves || !sends(films ? FILM.type : 'image/png')
+    const rolls = shooting || reel
+    keep.hidden = !rolls
+    copies.hidden = Boolean(rolls) || !saves || !window.ClipboardItem || !navigator.clipboard?.write
+    pass.hidden = !saves || !sends(rolls ? FILM.type : 'image/png')
     keep.disabled = pass.disabled = shooting
     for (const el of posts) el.setAttribute('aria-disabled', String(shooting))
   }
   // said a fifth at a time: a screen reader hears each of them
   const filmed = (k) => { const words = `Filming… ${Math.floor(k * 5) * 20}%`; if (told.textContent !== words) done(words) }
-  /** Films the card in the sheet, ahead of the key that sends it: a browser lets a page save and share only as a key goes down. */
+  /** Films what is in the sheet, ahead of the key that sends it: a browser lets a page save and share only as a key goes down. */
   async function shoot() {
-    const mine = ++take, stopped = () => mine !== take || !modal.open
-    reel = null
-    shooting = saves && camera !== null && Boolean(window.VideoEncoder)
+    const mine = ++take, stopped = () => mine !== take || !modal.open, all = whole ? yearly() : null
+    // a year's film takes a while: the one there is stays good
+    reel = all?.reel ?? null
+    shooting = !reel && films()
     waysOut()
     if (!shooting) return
     const big = document.createElement('canvas'), width = PICTURE.w * FILM.scale, height = PICTURE.h * FILM.scale
@@ -798,12 +824,17 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
       camera ??= await filming(width, height)
       if (stopped()) return
       if (camera) {
-        const at = scene()
-        reel = await film(camera, (n) => enlarged(big, at(n ? n / FILM.fps : null), FILM.scale), { stopped, onProgress: (k) => { if (!stopped()) filmed(k) } })
+        const sound = all && await scoreOf(), at = all ? (t) => all.at(t ?? YEAR.title) : scene()
+        if (stopped()) return
+        const made = await film(camera, (n) => enlarged(big, at(n ? n / FILM.fps : null), FILM.scale), { ...(all && { seconds: all.seconds, sound }), stopped, onProgress: (k) => { if (!stopped()) filmed(k) } })
+        if (stopped()) return
+        reel = made
+        if (all) all.reel = made
       }
-    } catch { camera = null } finally {
+    } catch { if (!stopped()) camera = null } finally {
       big.width = big.height = 0
-      if (!stopped()) { shooting = false; waysOut(); done() }
+      // without a camera the year goes out as a picture after all
+      if (!stopped()) { shooting = false; waysOut(); done(); if (all && !camera) write() }
     }
   }
   /** The card that is on as a film shows it: its picture at a second, or whole (null). */
@@ -814,18 +845,19 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   }
   /** Plays it in the sheet. */
   function roll(dt) {
-    rolled = (rolled + dt) % FILM.seconds
+    rolled = (rolled + dt) % (whole ? YEAR : FILM).seconds
     if (rollOf) enlarged(proof, rollOf(rolled), 3)
   }
   // whether this browser hands pictures to other apps
   const sends = (type) => { try { return Boolean(navigator.canShare?.({ files: [new File([], `card.${type.slice(6)}`, { type })] })) } catch { return false } }
-  const fileName = (type = 'png') => `agent-recap-${year}-${tracks[index].id}${data.partial === true ? '-partial' : ''}.${type}`
+  const fileName = (type = 'png') => `agent-recap-${year}${whole ? '' : `-${tracks[index].id}`}${data.partial === true ? '-partial' : ''}.${type}`
   // the year as it is shown outside: its projects numbered, unless the reader said otherwise
   const open = () => { if (!bare) return undefined; const blank = unnamed(data); return { data: blank, tracks: recapTracks(blank, kit), facts: recapFacts(blank, kit) } }
   // The card as it stands, or as it ends if it is still being told, in the office's frame; `k` pixels to one of the art's.
+  // A whole year is its last card, which counts it all.
   function shared(to, k = EXPORT) {
-    const item = tracks[index], art = new Sheet(), at = on.name === item.id ? clock() : 0
-    frame(art, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(index, open()), still: true })
+    const n = whole ? tracks.length - 1 : index, item = tracks[n], art = new Sheet(), at = on.name === item.id ? clock() : 0
+    frame(art, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(n, open()), still: true })
     return enlarged(to, framed(art, crewOf(data)), k)
   }
   const plain = document.createElement('canvas')

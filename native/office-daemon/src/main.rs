@@ -192,16 +192,19 @@ fn parse_args() -> Result<Config, String> {
 const PURE_LIB_MODULES: &[&str] = &[
     "activity.mjs", "cast.mjs", "conversation-list.mjs", "format.mjs",
     "live-moments.mjs", "model.mjs", "month-player.mjs", "period.mjs",
-    "recap-arcade.mjs", "recap-atlas.mjs", "recap-busiest.mjs", "recap-calendar.mjs", "recap-cards.mjs",
+    "recap-arcade.mjs", "recap-atlas.mjs", "recap-busiest.mjs", "recap-calendar.mjs", "recap-cards.mjs", "recap-deck.mjs",
     "recap-facts.mjs", "recap-film.mjs", "recap-player.mjs", "recap-poster.mjs", "recap-quiz.mjs",
     "recap-scenes.mjs", "recap-set.mjs", "recap-share.mjs", "recap-stage.mjs", "recap-titles.mjs",
-    "recap-touch.mjs", "recap-tracks.mjs", "recap-type.mjs",
+    "recap-touch.mjs", "recap-tracks.mjs", "recap-type.mjs", "recap-year.mjs",
     "svg-beat.mjs", "svg-canvas.mjs", "svg-client.mjs", "svg-console.mjs", "svg-cowork.mjs",
     "svg-drawlist.mjs", "svg-festive.mjs", "svg-kit.mjs", "svg-live.mjs", "svg-loading.mjs",
     "svg-menu.mjs", "svg-month.mjs", "svg-period.mjs", "svg-roof.mjs",
     "svg-street.mjs", "svg-timelapse.mjs", "svg-today.mjs", "svg-week.mjs",
     "svg-work.mjs", "svg.mjs", "timelapse-player.mjs",
 ];
+
+/// The sound of a year's film, in `sounds/` beside `lib/`; the film is silent without it.
+const RECAP_SOUND: &str = "recap-year.aac";
 
 const MAX_FACTS_CACHE: usize = 8;
 
@@ -1228,19 +1231,20 @@ impl State {
     }
 
     fn load_lib_asset(&mut self, name: &str) -> Option<&CachedAsset> {
-        if !PURE_LIB_MODULES.contains(&name) {
+        let is_sound = name == RECAP_SOUND;
+        if !is_sound && !PURE_LIB_MODULES.contains(&name) {
             return None;
         }
         if !self.lib_cache.contains_key(name) {
             let dir = self.lib_dir.as_ref()?;
-            let path = dir.join(name);
+            let path = if is_sound { dir.parent()?.join("sounds").join(name) } else { dir.join(name) };
             let meta = std::fs::symlink_metadata(&path).ok()?;
             if !meta.file_type().is_file() || meta.len() > 2 * 1024 * 1024 {
                 return None;
             }
             let plain = std::fs::read(&path).ok()?;
             let etag = format!("W/\"{}\"", &sha256_hex(&plain)[..22]);
-            let gzip = gzip_level2(&plain);
+            let gzip = if is_sound { None } else { gzip_level2(&plain) };
             self.lib_cache.insert(name.to_string(), CachedAsset { etag, plain, gzip });
         }
         self.lib_cache.get(name)
@@ -1844,7 +1848,7 @@ fn handle_client(mut stream: TcpStream, shared: &Arc<Mutex<State>>) {
             wants_gz,
             head_only,
             AssetView {
-                content_type: "text/javascript; charset=utf-8",
+                content_type: if lib_name == RECAP_SOUND { "audio/aac" } else { "text/javascript; charset=utf-8" },
                 etag: &asset.etag,
                 plain: &asset.plain,
                 gzip: asset.gzip.as_deref(),

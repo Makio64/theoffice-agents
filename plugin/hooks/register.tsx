@@ -63,8 +63,12 @@ import type {
   TextProps, Timer, UiOpenResult, UiPane,
 } from 'claude-code'
 
-import type { OfficeBacks, OfficeFacts, OfficeFrameLink, OfficeMonthFormat, OfficeMonthPart, OfficeMonthPreview, OfficeProgress, OfficeTab, OfficeTimeline, OfficeUnit } from '../types'
+import type {
+  OfficeBacks, OfficeFacts, OfficeFrameLink, OfficeJson, OfficeMonthFormat, OfficeMonthPart, OfficeMonthPreview, OfficeProgress, OfficeRecap, OfficeRecapWay, OfficeRecapYear, OfficeTab,
+  OfficeTimeline, OfficeUnit,
+} from '../types'
 import type { Line, View } from '../lib/ascii.mjs'
+import type { RecapPaneProps } from '../lib/recap-pane.mjs'
 import type { MenuArt, MenuKey } from '../lib/svg-menu.mjs'
 import { ROLE_TERM, renderOffice, renderStatus } from '../lib/ascii.mjs'
 import { renderTimelapseText, timelapseFrames } from '../lib/ascii-timelapse.mjs'
@@ -140,17 +144,27 @@ const SAVED_TOAST_MS = 10_000 // a toast that names a file stays long enough to 
 const PAGE_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.html$/
 // The file a Month export names on its first line: an absolute path to the page, the SVG, the CSV or the JSON it saved.
 const FILE_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.(?:html|svg|csv|json)$/
-const USAGE = "Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|update|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; update installs its newest version; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link)."
+const USAGE = "Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|update|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap tells Your Agent Recap, the story of your year, in the pane in the desktop app and in your browser anywhere else; update installs its newest version; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link)."
 // The browser's office (scripts/dashboard.mjs): one local server for the machine (`--reuse`), opened on the pane's tab.
 // Its first line is the page's address, a capability URL on this computer only.
 const BROWSER_WORD = 'browser'
 const BROWSER_HOTKEY = 'o'
 const BROWSER_TIMEOUT_MS = 20_000
 const BROWSER_URL_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/\?token=[\w-]{32}(?:&[\w=&-]*)?(?:#recap)?$/
-// The Recap key: Your Agent Recap, the story of the year, which only a browser plays (scripts/dashboard.mjs `--recap`).
-// The launcher finds or starts a server that ships this plugin's own recap, never an older copy's.
+// The Recap key: Your Agent Recap, the story of the year. The desktop app tells it in the pane (hooks/recap.tsx), in
+// place of the tab's drawing, from the year scripts/recap.mjs reads, under a row of its own: the cards by turns, the year
+// before, and Share, which films a card or the whole year. Everywhere else it opens in the browser (scripts/dashboard.mjs
+// `--recap`: the launcher finds or starts a server that ships this plugin's own recap, never an older copy's).
 const RECAP_KEY = 'recap' // its id in the pixel menu, its Button's key, and the word /theoffice takes
 const RECAP_HOTKEY = 'r'
+const RECAP_SETTLE_MS = 250 // someone leafing through the years reads only the one they stop at
+const RECAP_QUICK_MS = 45_000 // what two seconds read of it, a busy computer's start included
+const RECAP_READ_MS = 260_000 // all of it, a first time: the reader itself gives up after four minutes
+const RECAP_FILM_MS = 130_000
+const RECAP_SPEC = 'theoffice-recap/1'
+const NO_CAMERA = 3 // the code scripts/recap.mjs exits with where no browser can film
+// The film it names on its first line: an absolute path to an MP4
+const FILM_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.mp4$/
 // A newer version: the script keeps the look of the day for every session (lib/self-update.mjs), so most asks read a file
 const UPDATE_EVERY_MS = 6 * 3_600_000
 const UPDATE_CHECK_TIMEOUT_MS = 20_000
@@ -182,6 +196,8 @@ const MENU_TABS = 'tabs'
 const MENU_LAPSE = 'lapse'
 const MENU_EXPORT = 'export' // and the Month's export row, under its strip
 const MENU_FRAME = 'frame-row' // and the Frame's row, under the tabs while its panel is on screen
+const MENU_RECAP = 'recap-row' // and the Recap's, while it is told in the pane
+const RECAP_VIEW = 'recap-view' // the recap's own Client, whose arrows turn its cards
 const MAX_PAGES = 6 // pages of the past kept for a press back to them, the last read
 // A progress file older than this belongs to a run that stopped: it says nothing any more
 const PROGRESS_STALE_MS = 10_000
@@ -329,6 +345,14 @@ const FRAME_ACTS: Record<FrameAct, FrameSpec> = {
 }
 /** What the launcher takes for each (after `--frame`, before `--json`): it never starts anything for `status`. */
 const FRAME_ARGS: Record<FrameAsk, readonly string[]> = { status: ['--status'], start: ['--detach'], stop: ['--stop'], renew: ['--detach', '--new-link'] }
+/** The ways out of the recap's row, as its keys. */
+const RECAP_WAYS: readonly { way: OfficeRecapWay; label: string; short: string; art: MenuArt }[] = [
+  { way: 'save', label: 'Save video', short: 'Save', art: 'video' },
+  { way: 'X', label: 'Post on X', short: 'X', art: 'post' },
+  { way: 'LinkedIn', label: 'Post on LinkedIn', short: 'LinkedIn', art: 'post' },
+]
+/** The letters of the recap's keys; the years have none. */
+const RECAP_HOTKEYS: Record<string, string> = { prev: 'p', next: 'n', share: 's', back: BACK_HOTKEY, card: 'c', year: 'w', save: 'v', X: 'x', LinkedIn: 'l', names: 'm' }
 /** The words /theoffice frame takes after it. */
 const FRAME_WORDS: ReadonlyMap<string, FrameAct> = new Map([['on', 'start'], ['off', 'stop'], ['stop', 'stop'], ['new', 'renew']])
 
@@ -360,6 +384,12 @@ const onScreen = atom({ plugin: 'theoffice', key: 'onScreen' } as const, false)
 const framePanel = atom({ plugin: 'theoffice', key: 'framePanel' } as const, false) // the Frame key's panel in place of the tab's drawing
 const frameLink = atom({ plugin: 'theoffice', key: 'frameLink' } as const, null) // where the frame stands, as its launcher last said
 const frameBusy = atom({ plugin: 'theoffice', key: 'frameBusy' } as const, null) // what the launcher is asked right now
+const recapPanel = atom({ plugin: 'theoffice', key: 'recapPanel' } as const, null) // the recap told in place of the tab's drawing
+const recapYear = atom({ plugin: 'theoffice', key: 'recapYear' } as const, null) // the year it tells, as last read
+const recapArt = atom({ plugin: 'theoffice', key: 'recapArt' } as const, null) // what it is drawn with
+const recapTrouble = atom({ plugin: 'theoffice', key: 'recapTrouble' } as const, null)
+const recapBusy = atom({ plugin: 'theoffice', key: 'recapBusy' } as const, null) // what a film is being made for
+const recapSaved = atom({ plugin: 'theoffice', key: 'recapSaved' } as const, null) // the last film made
 const progress = atom({ plugin: 'theoffice', key: 'progress' } as const, null)
 const newVersion = atom({ plugin: 'theoffice', key: 'newVersion' } as const, null)
 
@@ -377,6 +407,7 @@ let hasTerminal = false // a terminal draws text, which reads `frame`; elsewhere
 // The session began in a terminal (a console): The Office opens in the browser there, never as the text pane. A terminal
 // attached to a session that began elsewhere (the desktop draws the pixel art) still draws the pane's text.
 let isConsole = false
+let isDesktop = false // it began in the desktop app, whose pane tells the recap itself
 let lastStatus: string | undefined
 let strikes = 0 // failed runs in a row while there is no snapshot
 let skip = 0 // heartbeats left to sit out after those
@@ -413,7 +444,7 @@ let pastRun: string | null = null
 // The props each surface's strip was last drawn with, which a click's answer hands it again with its next page.
 const strips = new Map<string, StripProps>()
 // Likewise for the pixel menu: the props each surface's rows were last drawn with
-const menus = new Map<string, { tabs?: MenuProps; lapse?: MenuProps; export?: MenuProps; frame?: MenuProps }>()
+const menus = new Map<string, { tabs?: MenuProps; lapse?: MenuProps; export?: MenuProps; frame?: MenuProps; recap?: MenuProps }>()
 
 let pickedLapse: Lapse = 'week' // the range the timelapse runs follow; the drawing reads the `lapse` state value
 // Each range's newest timelapse facts, so a range picked again is drawn at once while its own run goes on. The state
@@ -425,6 +456,8 @@ let isOpeningBrowser = false // one browser open at a time: a press while one ru
 let isUpdating = false // one update at a time: a press while one runs is ignored
 let updateAskedAt = -Infinity // when this session last asked whether a newer version is out
 let isFrameAsked = false // one run of the frame's launcher at a time: a press while one runs is ignored
+let recapRun = 0 // the recap's newest read: an older one still out drops its answer
+let isFilming = false // one film at a time: a press while one is made is ignored
 let savedLapse: Lapse | null = null // the range of the page in `lapseSaved`, when its name does not say (pageLapse)
 let isMonthExporting = false // one Month export at a time: a press while one runs is ignored
 // What each surface's timelapse drew last: the same facts at the same width hand the frame the same string without
@@ -1519,6 +1552,7 @@ async function pickTab($: EngineInterface, next: OfficeTab): Promise<void> {
  */
 async function selectTab($: EngineInterface, next: OfficeTab): Promise<void> {
   await closeFrame($)
+  await closeRecap($)
   await pickTab($, next)
   turnPage($)
   if (next !== 'month') await closeExport($)
@@ -1743,6 +1777,7 @@ async function selectLapse($: EngineInterface, next: Lapse): Promise<void> {
 async function restoreLapse($: EngineInterface): Promise<void> {
   if (!isExporting) await markExport($, false)
   if (!isMonthExporting) await markMonthExport($, false)
+  if (!isFilming) await markFilm($, null)
   pickedLapse = await read($, lapse)
   let kept: unknown
   try {
@@ -2080,7 +2115,7 @@ async function pressBrowser($: EngineInterface): Promise<void> {
   return pressPage($, () => openInBrowser($), 'The Office', 'The Office is open in your browser, in pixel art. It updates by itself.')
 }
 
-/** The pane's Recap key, on every tab and surface: the recap opens in the browser, and a toast says so, or why not. */
+/** The pane's Recap key where the pane cannot tell it: the recap opens in the browser, and a toast says so, or why not. */
 async function pressRecap($: EngineInterface): Promise<void> {
   return pressPage($, () => openRecap($), 'Your Agent Recap', 'Your Agent Recap is open in your browser.')
 }
@@ -2112,6 +2147,210 @@ async function pressOpen($: EngineInterface): Promise<void> {
   } catch (error) {
     $.ui.log(`theoffice: could not open the pane (${errorText(error)})`, { to: 'debug' })
   }
+}
+
+// ---------------------------------------------------------------- the recap: the story of the year, in the pane
+
+/**
+ * The Recap key on the desktop, pressed (its Button, the pixel menu's, or Back in its row): the recap comes on screen in
+ * place of the tab's drawing, on the year just over until January is, and is read; or it goes and the drawing is back.
+ */
+async function toggleRecap($: EngineInterface): Promise<void> {
+  try {
+    if ((await read($, recapPanel)) !== null) return await closeRecap($)
+    const now = new Date(await $.clock.now())
+    await closeFrame($)
+    await update($, recapPanel, () => ({ year: now.getFullYear() - (now.getMonth() === 0 ? 1 : 0), index: 0, share: null, isNamed: false }))
+    void readRecap($)
+  } catch (error) {
+    $.ui.log(`theoffice: could not press Recap (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/** The recap put away, as a tab pressed or the Frame's panel puts it away; the year read is kept while the pane is open. */
+async function closeRecap($: EngineInterface): Promise<void> {
+  recapRun++
+  try {
+    if ((await read($, recapPanel)) !== null) await update($, recapPanel, () => null)
+  } catch (error) {
+    $.ui.log(`theoffice: could not close the recap (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/**
+ * The year on screen, read (scripts/recap.mjs): first what two seconds give of it, which the cards are told from, then all
+ * of it, the card on screen staying on. A year asked for meanwhile, or the recap put away, and what comes is dropped.
+ */
+async function readRecap($: EngineInterface): Promise<void> {
+  const run = ++recapRun
+  const isMine = () => run === recapRun && isPaneOpen
+  let isFresh = false
+  try {
+    if ((await read($, recapTrouble)) !== null) await update($, recapTrouble, () => null)
+    await $.clock.sleep(RECAP_SETTLE_MS)
+    for (const isQuick of [true, false]) {
+      const at = isMine() ? await read($, recapPanel) : null
+      if (!at) return
+      const held = await read($, recapYear)
+      const isHeld = held?.year === at.year
+      // a year that is over stays as it was read; this one is read again each time it comes on screen
+      if (isHeld && !held.isPartial && (isFresh || at.year < new Date(await $.clock.now()).getFullYear())) return
+      if (isHeld && isQuick) continue
+      const said = await runRecap($, at.year, isQuick, (await read($, recapArt)) === null)
+      if (!isMine()) return
+      if ('why' in said) {
+        $.ui.log(`theoffice: the recap of ${at.year} was not read: ${said.why}`, { to: 'debug' })
+        // what two seconds gave stays on screen
+        if (!isHeld) await update($, recapTrouble, () => `The recap of ${at.year} could not be read: ${said.why}.`)
+        return
+      }
+      isFresh = !said.year.isPartial
+      const { art } = said
+      if (art) await update($, recapArt, () => art)
+      const id = isHeld ? held.cards[(await read($, recapPanel))?.index ?? 0]?.id : undefined
+      const index = said.year.cards.findIndex(c => c.id === id)
+      await update($, recapYear, was => ({ ...said.year, rev: (was?.rev ?? 0) + 1 }))
+      if (index > 0) await update($, recapPanel, was => was && { ...was, index })
+    }
+  } catch (error) {
+    $.ui.log(`theoffice: could not keep the recap (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/** One run of the recap's reader: the year and, the first time, what draws it; or why there is none, in a few words of our own. */
+async function runRecap($: EngineInterface, year: number, isQuick: boolean, isBare: boolean): Promise<RecapSaid | { why: string }> {
+  try {
+    const argv = ['node', `${$.plugin.root}/scripts/recap.mjs`, '--year', String(year), ...(isBare ? ['--art'] : []), ...(isQuick ? ['--quick'] : [])]
+    const ran = await $.process.run(argv, { timeoutMs: isQuick ? RECAP_QUICK_MS : RECAP_READ_MS })
+    if (ran.exitCode !== 0) return { why: `its reader exited with code ${ran.exitCode}` }
+    return readRecapYear(ran.stdout, year) ?? { why: 'its reader said nothing to read' }
+  } catch (error) {
+    return { why: `its reader did not run (${errorText(error)})` }
+  }
+}
+
+/** What a run of the recap's reader gave: a year, and what it is drawn with when that was asked for. */
+type RecapSaid = { year: OfficeRecapYear; art: { atlas: OfficeJson; kit: OfficeJson } | null }
+
+/** The reader's one line, checked: the year asked for and its cards; null when it is not one. */
+function readRecapYear(stdout: string, year: number): RecapSaid | null {
+  let said: unknown
+  try {
+    said = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  if (said === null || typeof said !== 'object' || Array.isArray(said)) return null
+  const r = said as { spec?: unknown; year?: unknown; data?: OfficeJson; cards?: unknown; named?: unknown; partial?: unknown; art?: { atlas: OfficeJson; kit: OfficeJson } }
+  if (r.spec !== RECAP_SPEC || r.year !== year || !Array.isArray(r.cards) || r.data === undefined) return null
+  const cards = (r.cards as { id?: unknown; title?: unknown; named?: unknown }[]).flatMap(c =>
+    typeof c?.id === 'string' && /^[a-z]{2,20}$/.test(c.id) ? [{ id: c.id, title: String(c.title ?? ''), named: c.named === true }] : [])
+  return { year: { year, data: cards.length ? r.data : null, cards, isNamed: r.named === true, isPartial: r.partial === true, rev: 0 }, art: r.art?.atlas && r.art.kit ? r.art : null }
+}
+
+/** The card `step` cards on, or the first again after the last; only while the recap is told, not shared. */
+async function turnCard($: EngineInterface, step: number): Promise<void> {
+  const held = await read($, recapYear)
+  await update($, recapPanel, at => {
+    const count = at && held?.year === at.year ? held.cards.length : 0
+    if (!at || at.share !== null || !count) return at
+    const index = at.index + step
+    return index < 0 ? at : { ...at, index: index % count }
+  })
+}
+
+/** Another year, when there can be one (from 2000 to this year), read once the person stops at it. */
+async function turnYear($: EngineInterface, step: number): Promise<void> {
+  const now = new Date(await $.clock.now()).getFullYear()
+  const at = await read($, recapPanel)
+  if (!at || at.share !== null || at.year + step < 2000 || at.year + step > now) return
+  await update($, recapPanel, () => ({ ...at, year: at.year + step, index: 0 }))
+  void readRecap($)
+}
+
+/**
+ * A key of the recap's row, pressed (its post or its Button), checked against what the row asks now: a card or a year
+ * turned, Share, what goes out (the card on screen or the whole year), whether its projects are named, and a film made of
+ * it. Back goes back one question, and from the cards to the tab. Anything else is no press.
+ */
+async function answerRecap($: EngineInterface, id: string): Promise<void> {
+  try {
+    const at = await read($, recapPanel)
+    const held = await read($, recapYear)
+    if (!at || !recapKeys(at, held, null, true).some(k => k.id === id && !k.isHidden)) return
+    if (id === BACK) {
+      if (at.share === null) return await closeRecap($)
+      if (!isFilming) await update($, recapPanel, (): OfficeRecap => ({ ...at, share: at.share === 'what' ? null : 'what' }))
+    } else if (id === 'prev' || id === 'next') await turnCard($, id === 'next' ? 1 : -1)
+    else if (id === 'older' || id === 'newer') await turnYear($, id === 'newer' ? 1 : -1)
+    else if (id === 'share') await update($, recapPanel, (): OfficeRecap => ({ ...at, share: 'what' }))
+    else if (id === 'card' || id === 'year') await update($, recapPanel, (): OfficeRecap => ({ ...at, share: id }))
+    else if (id === 'names' && !isFilming) await update($, recapPanel, () => ({ ...at, isNamed: !at.isNamed }))
+    else if (id === 'save' || id === 'X' || id === 'LinkedIn') await filmRecap($, id)
+  } catch (error) {
+    $.ui.log(`theoffice: could not answer the recap's row (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/**
+ * The film of what the row shares, one at a time (the key says so): scripts/recap.mjs makes it from the year on screen,
+ * handed on stdin, keeps it with the office's drawings and shows it in its folder; for a site, that site's own form opens
+ * too, on words the person sends or not. Where no browser can film, the recap opens in theirs, whose Share key may.
+ */
+async function filmRecap($: EngineInterface, way: OfficeRecapWay): Promise<void> {
+  const at = await read($, recapPanel)
+  const held = await read($, recapYear)
+  const card = at && held?.cards[at.index]
+  if (isFilming || !at || !card || !held.data || held.year !== at.year || (at.share !== 'card' && at.share !== 'year')) return
+  isFilming = true
+  await markFilm($, way)
+  const what = at.share === 'year' ? `The film of ${at.year}` : `The film of “${card.title}”`
+  try {
+    const argv = [
+      'node', `${$.plugin.root}/scripts/recap.mjs`, '--film', at.share === 'year' ? 'year' : card.id, '--year', String(at.year), '--stdin',
+      ...(at.isNamed ? ['--named'] : []), ...(way === 'save' ? [] : ['--post', way]),
+    ]
+    const ran = await $.process.run(argv, { timeoutMs: RECAP_FILM_MS, stdin: JSON.stringify(held.data) })
+    if (ran.exitCode === NO_CAMERA) return await pressPage($, () => openRecap($), 'Your Agent Recap', 'No Chrome or Edge here to film with: Your Agent Recap is open in your browser, and its Share key makes the video.')
+    const file = (ran.stdout.split('\n', 1)[0] ?? '').trim()
+    const why = ran.exitCode !== 0 ? `it exited with code ${ran.exitCode}` : FILM_RE.test(file) ? null : 'it named no file'
+    if (why) {
+      $.ui.log(`theoffice: no film of the recap: ${why}`, { to: 'debug' })
+      $.ui.toast(`${what} could not be made: ${why}.`)
+      return
+    }
+    $.ui.toast(way === 'save' ? `${what} is saved, shown in its folder: ${file}.` : `${what} is saved, shown in its folder: add it to your post on ${way}.`, { timeoutMs: SAVED_TOAST_MS })
+    await update($, recapSaved, () => file)
+  } catch (error) {
+    $.ui.log(`theoffice: no film of the recap (${errorText(error)})`, { to: 'debug' })
+    $.ui.toast(`${what} could not be made: it did not run.`)
+  } finally {
+    isFilming = false
+    await markFilm($, null)
+  }
+}
+
+/** The row's key follows the film; a refused write costs only its look. */
+async function markFilm($: EngineInterface, way: OfficeRecapWay | null): Promise<void> {
+  try {
+    if ((await read($, recapBusy)) !== way) await update($, recapBusy, () => way)
+  } catch (error) {
+    $.ui.log(`theoffice: could not mark the recap's film (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/**
+ * `/theoffice recap`: in the desktop app the pane opens on it; anywhere else it opens in the browser, the pane left as it
+ * is.
+ */
+async function commandRecap($: EngineInterface): Promise<string> {
+  if (!isDesktop) {
+    const opened = await openRecap($)
+    return 'why' in opened ? `Your Agent Recap could not open in your browser: ${opened.why}.` : `Your Agent Recap is open in your browser: ${opened.url}`
+  }
+  const opened = await openPane($, await paneRow($))
+  if ((await read($, recapPanel)) === null) await toggleRecap($)
+  return opened.isPlaced ? 'Your Agent Recap is in the pane.' : `Your Agent Recap opens when there is room (${opened.reason}).`
 }
 
 // ---------------------------------------------------------------- the frame: the office on a screen of its own
@@ -2170,7 +2409,10 @@ async function markFrame($: EngineInterface, ask: FrameAsk | null): Promise<void
 async function toggleFrame($: EngineInterface): Promise<void> {
   try {
     const isOpen = await update($, framePanel, was => !was)
-    if (isOpen) void askFrame($, 'status')
+    if (isOpen) {
+      await closeRecap($)
+      void askFrame($, 'status')
+    }
   } catch (error) {
     $.ui.log(`theoffice: could not press Frame (${errorText(error)})`, { to: 'debug' })
   }
@@ -2291,6 +2533,8 @@ async function forgetPane($: EngineInterface): Promise<void> {
     update($, rangeTrouble, gone), update($, lapseTrouble, gone), update($, pastReading, reading => isPaneOpen && reading),
     // the Frame's panel too: the pane opens on its tab again (the frame itself runs on, whatever the pane does)
     update($, framePanel, shown => isPaneOpen && shown),
+    // and the recap, with the year it told and what draws it
+    update($, recapPanel, gone), update($, recapYear, gone), update($, recapArt, gone), update($, recapTrouble, gone), update($, recapSaved, gone),
   ])
 }
 
@@ -2721,12 +2965,13 @@ function frameButton(Button: ElementConstructor<ButtonProps>, isOpen: boolean, t
 }
 
 /**
- * The Recap key as a Button (`recap`, hotkey r), the last key on every surface: Your Agent Recap in the person's browser.
+ * The Recap key as a Button (`recap`, hotkey r), the last key on every surface: Your Agent Recap in the pane on the desktop
+ * (the primary button while it is told), in the person's browser anywhere else.
  * A press only calls `open`.
  */
-function recapButton(Button: ElementConstructor<ButtonProps>, open: () => void, hasIcons: boolean): RenderElement {
+function recapButton(Button: ElementConstructor<ButtonProps>, open: () => void, hasIcons: boolean, isOn = false): RenderElement {
   return (
-    <Button key={RECAP_KEY} hotkey={RECAP_HOTKEY} variant="secondary" onPress={open}>
+    <Button key={RECAP_KEY} hotkey={RECAP_HOTKEY} variant={isOn ? 'primary' : 'secondary'} onPress={open}>
       {hasIcons ? '★ Recap' : 'Recap'}
     </Button>
   )
@@ -2746,7 +2991,7 @@ function tabButtons(Button: ElementConstructor<ButtonProps>, selected: OfficeTab
  * hangs under it (`joined`) or it under another (`under`), flush, as one console.
  */
 type MenuProps = {
-  row: typeof MENU_TABS | typeof MENU_LAPSE | typeof MENU_EXPORT | typeof MENU_FRAME; keys: MenuKey[]; width: number; joined: boolean; under?: boolean
+  row: typeof MENU_TABS | typeof MENU_LAPSE | typeof MENU_EXPORT | typeof MENU_FRAME | typeof MENU_RECAP; keys: MenuKey[]; width: number; joined: boolean; under?: boolean
   prompt?: string
 }
 
@@ -2754,17 +2999,16 @@ type MenuProps = {
  * The tabs as keys of the pixel menu, the picked one lit, then three switches apart at the right end, each lit while on:
  * the Live tab's Quiet (on any other tab its room kept and nothing drawn in it, isHidden, so the tabs never move), the
  * Zoom, on every tab, and the Frame, its icon alone (isIcon) so the tabs keep their names' room; at the edge the Recap,
- * a coral key as Export is: it opens in the browser, so it is never lit. While the
- * Frame's panel is on screen (`isFraming`) it is the lit key: no tab is, so each can be pressed to go back to it, and
- * Quiet keeps its room empty as off the Live tab.
+ * a coral key as Export is. While the Frame's panel or the recap is on screen (`over`) its key is the lit one: no tab
+ * is, so each can be pressed to go back to it, and Quiet keeps its room empty as off the Live tab.
  */
-function tabKeys(selected: OfficeTab, isQuiet = false, isZoomed = false, isFraming = false): MenuKey[] {
-  const tabs: MenuKey[] = TABS.map(t => ({ id: t.view, label: t.label, short: t.short, icon: t.art, ...(t.view === selected && !isFraming ? { isOn: true } : {}) }))
+function tabKeys(selected: OfficeTab, isQuiet = false, isZoomed = false, over: 'frame' | 'recap' | null = null): MenuKey[] {
+  const tabs: MenuKey[] = TABS.map(t => ({ id: t.view, label: t.label, short: t.short, icon: t.art, ...(t.view === selected && !over ? { isOn: true } : {}) }))
   const quietKey: MenuKey = { id: QUIET, label: 'Quiet', short: 'Quiet', icon: 'quiet', isSwitch: true, ...(isQuiet ? { isOn: true } : {}) }
   const zoomKey: MenuKey = { id: ZOOM, label: 'Zoom', short: 'Zoom', icon: 'zoom', isSwitch: true, ...(isZoomed ? { isOn: true } : {}) }
-  const frameKey: MenuKey = { id: FRAME_KEY, label: 'Frame', short: 'Frame', icon: 'frame', isSwitch: true, isIcon: true, ...(isFraming ? { isOn: true } : {}) }
-  const recapKey: MenuKey = { id: RECAP_KEY, label: 'Recap', short: 'Recap', icon: 'recap' }
-  return [...tabs, selected === 'all' && !isFraming ? quietKey : { ...quietKey, isHidden: true }, zoomKey, frameKey, recapKey]
+  const frameKey: MenuKey = { id: FRAME_KEY, label: 'Frame', short: 'Frame', icon: 'frame', isSwitch: true, isIcon: true, ...(over === 'frame' ? { isOn: true } : {}) }
+  const recapKey: MenuKey = { id: RECAP_KEY, label: 'Recap', short: 'Recap', icon: 'recap', ...(over === 'recap' ? { isOn: true, isRepeatable: true } : {}) }
+  return [...tabs, selected === 'all' && !over ? quietKey : { ...quietKey, isHidden: true }, zoomKey, frameKey, recapKey]
 }
 
 /** The keys of the Frame's row where it stands: Turn on while it is off (or not known yet), Turn off and New link while it is on. */
@@ -2811,6 +3055,49 @@ function frameRow(
       {frameButtons(Button, link, busy, act, back)}
     </Box>
   )
+}
+
+/** What the recap's row says on its LED: the year and the card on screen, then what it asks about sharing. */
+function recapLed(at: OfficeRecap, held: OfficeRecapYear | null): string {
+  if (at.share !== null) return { what: 'Share', card: 'Card', year: 'Year' }[at.share]
+  const count = held?.year === at.year ? held.cards.length : 0
+  return count ? `${at.year} ${at.index + 1}/${count}` : String(at.year)
+}
+
+/**
+ * The recap's row as keys of the pixel menu. On a card: the one before and the one after (the first again, after the
+ * last), the years beside this one, Share. Sharing: this card or the whole year, then Save video and the sites, and
+ * whether projects are named where one would be; the key a film is being made for is busy, the others wait. Back stands
+ * apart at the right end. `hasNext`: whether the year after this one has begun.
+ */
+function recapKeys(at: OfficeRecap, held: OfficeRecapYear | null, busy: OfficeRecapWay | null, hasNext: boolean): MenuKey[] {
+  const back: MenuKey = { id: BACK, label: 'Back', short: 'Back', icon: 'back' }
+  const cards = held?.year === at.year ? held.cards : []
+  if (at.share === 'what') return [{ id: 'card', label: 'This card', short: 'Card', icon: 'card' }, { id: 'year', label: 'Whole year', short: 'Year', icon: 'year' }, back]
+  if (at.share !== null) {
+    const names = at.share === 'year' ? held?.isNamed : cards[at.index]?.named
+    const ways: MenuKey[] = RECAP_WAYS.map(w => ({ id: w.way, label: w.way === busy ? 'Filming' : w.label, short: w.short, icon: w.art, ...(w.way === busy ? { isBusy: true } : {}) }))
+    return [...ways, ...(names ? [{ id: 'names', label: 'Project names', short: 'Names', icon: 'names', isSwitch: true, ...(at.isNamed ? { isOn: true } : {}) } as MenuKey] : []), back]
+  }
+  const isLast = cards.length > 0 && at.index === cards.length - 1
+  const none = cards.length ? {} : { isHidden: true }
+  return [
+    { id: 'prev', label: 'Previous', short: 'Prev', icon: 'prev', ...(at.index > 0 ? {} : { isHidden: true }) },
+    { id: 'next', label: isLast ? 'Replay' : 'Next', short: isLast ? 'Replay' : 'Next', icon: isLast ? 'renew' : 'next', ...none },
+    { id: 'older', label: String(at.year - 1), short: String(at.year - 1), icon: 'calendar' },
+    { id: 'newer', label: String(at.year + 1), short: String(at.year + 1), icon: 'calendar', ...(hasNext ? {} : { isHidden: true }) },
+    { id: 'share', label: 'Share', short: 'Share', icon: 'share', ...none },
+    back,
+  ]
+}
+
+/** The row's keys as Buttons (`recap-<id>`), hidden behind its pixel keys so their hotkeys work. A press only calls `answer`. */
+function recapButtons(Button: ElementConstructor<ButtonProps>, keys: readonly MenuKey[], busy: OfficeRecapWay | null, answer: (id: string) => void): RenderElement[] {
+  return keys.filter(k => !k.isHidden).map(k => (
+    <Button key={`recap-${k.id}`} {...(RECAP_HOTKEYS[k.id] ? { hotkey: RECAP_HOTKEYS[k.id] } : {})} variant={k.isOn ? 'primary' : 'secondary'} dimColor={busy !== null} onPress={() => answer(k.id)}>
+      {k.id === BACK ? '‹ Back' : k.label}
+    </Button>
+  ))
 }
 
 /**
@@ -3114,6 +3401,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     hasTerminal = e.surface === 'terminal'
     isConsole = e.surface === 'terminal'
+    isDesktop = e.surface === 'desktop'
     // A refused name (another command already answers to /theoffice) costs the command alone: the band's button still
     // opens the pane, and the rest of the start runs.
     await $.command.register({
@@ -3176,11 +3464,8 @@ export const register: Register = on => {
     if (asked.action === 'unknown') return { text: USAGE }
     // `frame`: The Office on a screen of its own, where it stands or turned on, off, or given a new link as asked
     if (asked.action === 'frame') return { text: await commandFrame($, asked.act) }
-    // `recap`: Your Agent Recap in the browser, the pane left as it is
-    if (asked.action === 'recap') {
-      const opened = await openRecap($)
-      return { text: 'why' in opened ? `Your Agent Recap could not open in your browser: ${opened.why}.` : `Your Agent Recap is open in your browser: ${opened.url}` }
-    }
+    // `recap`: Your Agent Recap, in the pane on the desktop, in the browser anywhere else
+    if (asked.action === 'recap') return { text: await commandRecap($) }
     if (asked.action === 'update') return { text: await installNewest($) }
     if (asked.action === 'browser' || (isConsole && asked.action !== 'close')) {
       if (isConsole && asked.tab) await pickTab($, asked.tab) // the console's next /theoffice opens it there again
@@ -3261,26 +3546,28 @@ export const register: Register = on => {
     const wasQuiet = shown?.keys.some(k => k.id === QUIET && k.isOn === true) === true
     const wasZoomed = shown?.keys.some(k => k.id === ZOOM && k.isOn === true) === true
     const wasFraming = shown?.keys.some(k => k.id === FRAME_KEY && k.isOn === true) === true
-    // the Recap: opened in the browser, as its Button would; nothing of the row moves
+    const wasTelling = shown?.keys.some(k => k.id === RECAP_KEY && k.isOn === true) === true
+    const over = wasFraming ? 'frame' : wasTelling ? 'recap' : null
+    // the Recap: told in place of the tab's drawing, or put away, at once, as its Button would, on any tab
     if (id === RECAP_KEY) {
-      void pressRecap($)
-      return heard
+      void toggleRecap($)
+      return shown ? { ...heard, props: { ...shown, keys: tabKeys(picked, wasQuiet, wasZoomed, wasTelling ? null : 'recap') } } : heard
     }
     // the Frame: its panel on or off at once, as its Button would, on any tab
     if (id === FRAME_KEY) {
       void toggleFrame($)
-      return shown ? { ...heard, props: { ...shown, keys: tabKeys(picked, wasQuiet, wasZoomed, !wasFraming) } } : heard
+      return shown ? { ...heard, props: { ...shown, keys: tabKeys(picked, wasQuiet, wasZoomed, wasFraming ? null : 'frame') } } : heard
     }
     // the Live tab's Quiet: pressed on or off at once, as its Button would; only while the Live tab is picked and drawn
     if (id === QUIET) {
-      if (picked !== 'all' || wasFraming) return heard
+      if (picked !== 'all' || over) return heard
       void toggleQuiet($)
       return shown ? { ...heard, props: { ...shown, keys: tabKeys('all', !wasQuiet, wasZoomed) } } : heard
     }
     // the Zoom: pressed on or off at once on any tab, as its Button would
     if (id === ZOOM) {
       void toggleZoom($)
-      return shown ? { ...heard, props: { ...shown, keys: tabKeys(picked, wasQuiet, !wasZoomed, wasFraming) } } : heard
+      return shown ? { ...heard, props: { ...shown, keys: tabKeys(picked, wasQuiet, !wasZoomed, over) } } : heard
     }
     if (!isTab(id)) return heard
     void selectTab($, id)
@@ -3328,6 +3615,23 @@ export const register: Register = on => {
     return shown ? { ...heard, props: { ...shown, keys: shown.keys.map(k => (k.id === id ? { ...k, label: FRAME_ACTS[id].doing, isBusy: true } : k)) } } : heard
   })
 
+  // The recap's row posted a click: a card or a year turned, Share, what goes out, a film of it, or Back, as their
+  // Buttons would; checked against what the row asks when it lands (answerRecap). What it changes redraws the row.
+  on('ui.message', { requestId: PANE, element: MENU_RECAP }, async ($, e, next) => {
+    const heard = await next(e)
+    const id = askedKey(e.data, MENU_RECAP)
+    if (id !== null) void answerRecap($, id)
+    return heard
+  })
+
+  // The recap itself posted a click of an arrow beside its card (hooks/recap.tsx): the card before, or the one after
+  on('ui.message', { requestId: PANE, element: RECAP_VIEW }, async ($, e, next) => {
+    const heard = await next(e)
+    const step = e.data !== null && typeof e.data === 'object' && !Array.isArray(e.data) ? (e.data as { step?: unknown }).step : undefined
+    if (step === 1 || step === -1) void answerRecap($, step === 1 ? 'next' : 'prev')
+    return heard
+  })
+
   // The pane: the terminal's text in every column it has; a drawing surface's menu, strip and drawing in WIDEST_COLUMNS
   // at most, centered in a wider pane (centered), so the building stops growing there as the site's does
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -3362,6 +3666,10 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
 
   // the Frame's panel, in place of the tab's drawing while its key is on (it subscribes: the key pressed redraws)
   if (await read($, framePanel)) return frameTree($, e, columns, view, isQuiet, isZoomed)
+
+  // the recap, in its place too, on the one surface that can draw it
+  const telling = await read($, recapPanel)
+  if (telling && e.surface === 'desktop' && 'Client' in $.ui.resolve(e)) return recapTree($, e, columns, view, isQuiet, isZoomed, telling)
 
   // the Timelapse: the tabs, its own row, then its replay, one gap apart. It reads only its own facts (no other run
   // redraws it) and draws the newest kept for the range shown, so a range picked again is drawn at once while its run
@@ -3407,7 +3715,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
       menus.set(e.surface, { tabs: tabsProps, lapse: lapseProps })
       const keys = [
         ...tabButtons(Button, view, choose, false), zoomButton(Button, isZoomed, toggleZoomKey, false), frameButton(Button, false, toggleFrameKey, false),
-        recapButton(Button, () => void pressRecap($), false), ...lapseButtons(Button, shownLapse, chooseLapse, save, isSaving),
+        recapButton(Button, () => void toggleRecap($), false), ...lapseButtons(Button, shownLapse, chooseLapse, save, isSaving),
       ]
       const tabsMenu = h('Client', { key: MENU_TABS, module: './menu.tsx', width: '100%', props: tabsProps })
       const lapseMenu = h('Client', { key: MENU_LAPSE, module: './menu.tsx', width: '100%', props: lapseProps })
@@ -3566,7 +3874,7 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     const keys = [
       ...tabButtons(Button, view, choose, false), ...(view === 'all' ? [quietButton(Button, isQuiet, toggleQuietKey, false)] : []),
       zoomButton(Button, isZoomed, toggleZoomKey, false), frameButton(Button, false, toggleFrameKey, false),
-      recapButton(Button, () => void pressRecap($), false), ...(pixelStrip ? [...stepButtons(Button, pixelStrip.back, step), ...toggleKey] : []), ...(pixelAsk === null ? [] : exportButtons(Button, pixelAsk, answer)),
+      recapButton(Button, () => void toggleRecap($), false), ...(pixelStrip ? [...stepButtons(Button, pixelStrip.back, step), ...toggleKey] : []), ...(pixelAsk === null ? [] : exportButtons(Button, pixelAsk, answer)),
     ]
     tabs = pixelMenu(Box, tabsMenu, !!pixelStrip, under, keys, askMenu)
     controls = stack(Box, 'month-controls', [askRow, saved])
@@ -3664,12 +3972,12 @@ async function frameTree($: EngineInterface, e: RenderInput<'Pane'>, columns: nu
   let controls: RenderElement | undefined
   if (e.surface === 'desktop' && 'Client' in elements) {
     // each Client is written as h('Client', …) with its fixed module, so a reader of the source sees which code loads
-    const tabsProps: MenuProps = { row: MENU_TABS, keys: tabKeys(view, isQuiet, isZoomed, true), width, joined: true }
+    const tabsProps: MenuProps = { row: MENU_TABS, keys: tabKeys(view, isQuiet, isZoomed, 'frame'), width, joined: true }
     const rowProps: MenuProps = { row: MENU_FRAME, keys: frameKeys(link, busy), width, joined: false, under: true, prompt: frameLed(link) }
     menus.set(e.surface, { tabs: tabsProps, frame: rowProps })
     const keys = [
       ...tabButtons(Button, null, choose, false), zoomButton(Button, isZoomed, () => void toggleZoom($), false), frameButton(Button, true, back, false),
-      recapButton(Button, () => void pressRecap($), false), ...frameButtons(Button, link, busy, act, back),
+      recapButton(Button, () => void toggleRecap($), false), ...frameButtons(Button, link, busy, act, back),
     ]
     const tabsMenu = h('Client', { key: MENU_TABS, module: './menu.tsx', width: '100%', props: tabsProps })
     const rowMenu = h('Client', { key: MENU_FRAME, module: './menu.tsx', width: '100%', props: rowProps })
@@ -3698,4 +4006,48 @@ async function frameTree($: EngineInterface, e: RenderInput<'Pane'>, columns: nu
   } catch (error) {
     return broken(Box, Text, tabs, error, controls, false)
   }
+}
+
+/**
+ * Your Agent Recap in place of the tab's drawing, on the desktop: the tabs (none lit: a press of any goes back to it), the
+ * recap's row under them, and the recap itself (hooks/recap.tsx) as wide as the pane, told from the year read last. What
+ * this surface drew of the tabs is forgotten, as on a tab switch.
+ */
+async function recapTree($: EngineInterface, e: RenderInput<'Pane'>, columns: number, view: OfficeTab, isQuiet: boolean, isZoomed: boolean, at: OfficeRecap): Promise<RenderElement> {
+  const held = await read($, recapYear) // subscribes, as the rest: the year landing redraws
+  const art = await read($, recapArt)
+  const trouble = await read($, recapTrouble)
+  const busy = await read($, recapBusy)
+  const saved = await read($, recapSaved)
+  const now = new Date(await $.clock.now()).getFullYear()
+  const { Box, Button, Text } = $.ui.resolve(e)
+  drawings.delete(e.surface)
+  lapseDrawn.delete(e.surface)
+  strips.delete(e.surface)
+
+  const width = stripWidth(columns)
+  const own = held?.year === at.year ? held : null
+  const rowKeys = recapKeys(at, held, busy, at.year < now)
+  // each Client is written as h('Client', …) with its fixed module, so a reader of the source sees which code loads
+  const tabsProps: MenuProps = { row: MENU_TABS, keys: tabKeys(view, isQuiet, isZoomed, 'recap'), width, joined: true }
+  const rowProps: MenuProps = { row: MENU_RECAP, keys: rowKeys, width, joined: false, under: true, prompt: recapLed(at, held) }
+  const recapProps: RecapPaneProps = {
+    year: at.year, index: at.index, share: at.share, isNamed: at.isNamed, isOver: at.year < now, width,
+    art, data: own?.data ?? null, rev: own?.rev ?? 0, trouble: own?.data ? null : trouble, isEmpty: own !== null && own.data === null && !own.isPartial,
+  }
+  menus.set(e.surface, { tabs: tabsProps, recap: rowProps })
+  const keys = [
+    ...tabButtons(Button, null, next => void selectTab($, next), false), zoomButton(Button, isZoomed, () => void toggleZoom($), false),
+    frameButton(Button, false, () => void toggleFrame($), false), recapButton(Button, () => void toggleRecap($), false, true),
+    ...recapButtons(Button, rowKeys, busy, id => void answerRecap($, id)),
+  ]
+  const tabsMenu = h('Client', { key: MENU_TABS, module: './menu.tsx', width: '100%', props: tabsProps })
+  const rowMenu = h('Client', { key: MENU_RECAP, module: './menu.tsx', width: '100%', props: rowProps })
+  return (
+    <Box flexDirection="column" gap={1}>
+      {pixelMenu(Box, tabsMenu, true, rowMenu, keys)}
+      {saved && at.share !== null ? savedLine(Text, saved, 'recap-saved') : null}
+      {h('Client', { key: RECAP_VIEW, module: './recap.tsx', width: '100%', props: recapProps })}
+    </Box>
+  )
 }

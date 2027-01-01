@@ -279,6 +279,20 @@ export type OfficeMonthPart = 'calendar' | 'directory' | 'whole' | 'stats'
  */
 export type OfficeFrameLink = { running: boolean; lan: boolean; urls: string[]; local: string }
 
+/** Plain data, as JSON holds it: what the recap's reader hands on to what draws it, unread here. */
+export type OfficeJson = string | number | boolean | null | OfficeJson[] | { [key: string]: OfficeJson }
+/** Your Agent Recap in the pane: the year and the card on screen, what its row asks, and whether what is shared names projects. */
+export type OfficeRecap = { year: number; index: number; share: 'what' | 'card' | 'year' | null; isNamed: boolean }
+/**
+ * A year as scripts/recap.mjs read it: what the pane draws it from (`data`, null when nothing was found; lib/annual-recap.mjs),
+ * its cards, whether the film of the year names a project, whether there is more to read, and how many times it has landed.
+ */
+export type OfficeRecapYear = {
+  year: number; data: OfficeJson | null; cards: { id: string; title: string; named: boolean }[]; isNamed: boolean; isPartial: boolean; rev: number
+}
+/** What the Recap's row does with a film: keep it, or keep it and start a post on a site. */
+export type OfficeRecapWay = 'save' | 'X' | 'LinkedIn'
+
 /** How the Month's export keeps it: a still (PNG, SVG) or a loop (GIF, video) of a drawing, the stats as a page, CSV or JSON. */
 export type OfficeMonthFormat = 'png' | 'svg' | 'gif' | 'video' | 'html' | 'csv' | 'json'
 
@@ -367,6 +381,18 @@ declare module 'claude-code' {
       frameLink: OfficeFrameLink | null
       /** What the launcher is asked right now (one run at a time): where the frame stands, or a key of its row; null when nothing runs. */
       frameBusy: 'status' | 'start' | 'stop' | 'renew' | null
+      /** Your Agent Recap on screen in place of the tab's drawing (the Recap key, the desktop app alone); null while it is not. */
+      recapPanel: OfficeRecap | null
+      /** The year it tells, as last read; null until then, and once the pane closes. */
+      recapYear: OfficeRecapYear | null
+      /** The office's sprites and words the recap is drawn with, the same for every year; null until the first read. */
+      recapArt: { atlas: OfficeJson; kit: OfficeJson } | null
+      /** Why the year could not be read, in a few words; null after a good read. */
+      recapTrouble: string | null
+      /** What a film is being made for right now (one at a time); null when none is. */
+      recapBusy: OfficeRecapWay | null
+      /** The last film made (an absolute path), named under the recap's row; null until one is. */
+      recapSaved: string | null
       /**
        * How far the run a tab waits for has read (its `<key>.progress.json`, beside the collector's shared answer): read
        * by the watcher while the tab waits on screen, null when there is nothing to say.

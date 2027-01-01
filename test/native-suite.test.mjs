@@ -167,7 +167,7 @@ test('office-mcp serves all 6 agents natively without Node or daemon, enforces p
   const init = await call('initialize', { protocolVersion: '2025-11-25' })
   assert.equal(init.result.protocolVersion, '2025-11-25')
   assert.equal(init.result.serverInfo.name, 'theoffice')
-  assert.equal(init.result.serverInfo.version, '2.1.0')
+  assert.equal(init.result.serverInfo.version, '2.0.4')
   assert.match(init.result.serverInfo.icons?.[0]?.src ?? '', /^data:image\/png;base64,/)
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 
@@ -643,6 +643,12 @@ test('office-daemon serves /waiting, /lib/recap-atlas.json, /recap, /export, /pl
   assert.ok(JSON.parse(atlasPlain.body))
   const atlas304 = await rawHttp(new URL('/lib/recap-atlas.json', url).href, { headers: { 'If-None-Match': atlasGz.headers.etag } })
   assert.equal(atlas304.status, 304)
+
+  // the score of a year's film, from sounds/, as it is (it is compressed already); nothing else of that folder
+  const score = await fetch(new URL('/lib/recap-year.aac', url), { headers: { 'Accept-Encoding': 'gzip' } })
+  assert.deepEqual([score.status, score.headers.get('content-type'), score.headers.get('content-encoding')], [200, 'audio/aac', null])
+  assert.ok(Buffer.from(await score.arrayBuffer()).equals(fs.readFileSync(new URL('../plugin/sounds/recap-year.aac', import.meta.url))))
+  assert.equal((await rawHttp(new URL('/lib/page.mp3', url).href)).status, 404)
 
   // /recap owner-only, validates year, reads cache-v1.json fallback (symlink ignored!)
   assert.equal((await rawHttp(route(panelUrl, '/recap', { year: d.getFullYear() }))).status, 403)
