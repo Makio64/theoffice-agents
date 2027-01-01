@@ -328,6 +328,11 @@ declare module 'claude-code' {
       lapseTrouble: string | null
       /** The page the last export saved and opened (an absolute path to an .html file); null until one is saved. */
       lapseSaved: string | null
+      /**
+       * A newer version of The Office: out, being installed as the person asked, or installed and waiting for this
+       * session to load it. Null while this one is the newest.
+       */
+      newVersion: { version: string; step: 'out' | 'installing' | 'installed' } | null
       /** True while an export runs (one at a time): the Export Button says so. */
       lapseExporting: boolean
       /**

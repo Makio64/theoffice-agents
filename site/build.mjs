@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fingerprintSite } from './fingerprint.mjs'
+import { buildReleaseManifest } from '../scripts/build-release-manifest.mjs'
 import { renderLoading, renderSvg } from '../plugin/lib/svg.mjs'
 import { pageDays } from '../plugin/lib/period.mjs'
 import { EDGE, FEATURE_VIEWS, TOWER, pictureParts } from './pictures.mjs'
@@ -291,6 +292,11 @@ for (const [name, strip] of Object.entries(newsStrips())) fs.writeFileSync(path.
 const { artCss } = await import('./theme.js')
 fs.writeFileSync(path.join(SITE, 'art.css'), `${artCss()}\n`)
 console.log('art.css')
+
+// the version the update checks compare with: what the marketplace installs, which is main as this build has it
+buildReleaseManifest({
+  distDir: SITE, version, targets: [], signingKey: null, releaseUrl: 'https://github.com/Makio64/theoffice-agents/blob/main/docs/guide.md#checking-for-updates',
+})
 
 const manifest = fingerprintSite(SITE)
 console.log(`assets/: ${Object.keys(manifest).length} content-addressed files; HTML and _headers ready`)

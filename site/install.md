@@ -1,6 +1,6 @@
 # Install The Office
 
-The Office 2.0.3 shows the work of your coding agents in a live pixel-art dashboard. These steps install the Claude Code plugin from a chat in the desktop app or a terminal.
+The Office 2.1.0 shows the work of your coding agents in a live pixel-art dashboard. These steps install the Claude Code plugin from a chat in the desktop app or a terminal.
 
 ## 1. Install the plugin
 
@@ -32,7 +32,7 @@ For these installations, run the commands from a [checkout of The Office](https:
 
 ## Updates
 
-To update Claude Code’s plugin, run `claude plugin marketplace update makio64`, then `claude plugin update theoffice@makio64` and start a new session.
+In Claude Code, press **⬆ Update to …** when The Office shows it, or type `/theoffice update`. From a shell, run `claude plugin marketplace update makio64`, then `claude plugin update theoffice@makio64` and start a new session.
 
 To check the version of a checkout, run `node plugin/scripts/office.mjs update --check`. The menu bar also offers **Check for Updates…**. These checks fetch release metadata and compare versions. Installation is a separate step. Automatic menu bar checks are off by default.
 

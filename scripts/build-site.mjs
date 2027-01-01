@@ -5,7 +5,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { build } from 'vite'
-import { buildReleaseManifest } from './build-release-manifest.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const site = path.join(root, 'site')
@@ -44,9 +43,6 @@ try {
     filter: source => source !== path.join(site, 'voxel'),
   })
   await fs.cp(landing, staged, { recursive: true })
-  // The public version feed never inventories a developer's dist/ directory.
-  // Pages supplies the latest published tag. Local builds preview the candidate.
-  buildReleaseManifest({ distDir: staged, version: process.env.THEOFFICE_SITE_VERSION, targets: [], signingKey: null })
   const bundled = JSON.parse(await fs.readFile(path.join(landing, '.vite/manifest.json'), 'utf8'))
   const entry = Object.values(bundled).find(chunk => chunk.isEntry).file
   const pages = JSON.parse(await fs.readFile(path.join(site, 'assets/pages.json'), 'utf8'))

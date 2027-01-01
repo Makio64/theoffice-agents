@@ -1779,7 +1779,7 @@ static BOOL isAllowedReleaseURL(NSString *urlStr) {
     NSString *node = [bundle objectForInfoDictionaryKey:@"OfficeNode"];
     NSString *officeScript = findOfficeCliScript();
     NSString *bundleVer = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    if (![bundleVer isKindOfClass:[NSString class]] || !bundleVer.length) bundleVer = @"2.0.3";
+    if (![bundleVer isKindOfClass:[NSString class]] || !bundleVer.length) bundleVer = @"2.1.0";
     if (![node isKindOfClass:[NSString class]] || !node.length || !officeScript.length) {
         if (!silent) {
             [self showUpdateAlertTitle:@"Could not check for updates"

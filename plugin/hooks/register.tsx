@@ -140,7 +140,7 @@ const SAVED_TOAST_MS = 10_000 // a toast that names a file stays long enough to 
 const PAGE_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.html$/
 // The file a Month export names on its first line: an absolute path to the page, the SVG, the CSV or the JSON it saved.
 const FILE_RE = /^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f]{1,1000}\.(?:html|svg|csv|json)$/
-const USAGE = "Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link)."
+const USAGE = "Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|update|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; update installs its newest version; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link)."
 // The browser's office (scripts/dashboard.mjs): one local server for the machine (`--reuse`), opened on the pane's tab.
 // Its first line is the page's address, a capability URL on this computer only.
 const BROWSER_WORD = 'browser'
@@ -151,6 +151,13 @@ const BROWSER_URL_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/\?token=[\w-]{32}(?:&[\w
 // The launcher finds or starts a server that ships this plugin's own recap, never an older copy's.
 const RECAP_KEY = 'recap' // its id in the pixel menu, its Button's key, and the word /theoffice takes
 const RECAP_HOTKEY = 'r'
+// A newer version: the script keeps the look of the day for every session (lib/self-update.mjs), so most asks read a file
+const UPDATE_EVERY_MS = 6 * 3_600_000
+const UPDATE_CHECK_TIMEOUT_MS = 20_000
+const UPDATE_TIMEOUT_MS = 320_000 // two commands of Claude Code's, each up to 150 s
+const UPDATE_WORD = 'update'
+const RELOAD = 'reload-plugins' // Claude Code's own command: this session takes the plugins as they are installed now
+const VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,60})?$/
 // The Frame key: The Office on a screen of its own, a tablet on a stand, a picture frame, a spare monitor
 // (scripts/dashboard.mjs --frame): a server that answers on the person's network at one link that only looks. Nothing
 // starts it but the person: the key opens a panel that says what it is and where it stands (`--status`), and Turn on,
@@ -354,6 +361,7 @@ const framePanel = atom({ plugin: 'theoffice', key: 'framePanel' } as const, fal
 const frameLink = atom({ plugin: 'theoffice', key: 'frameLink' } as const, null) // where the frame stands, as its launcher last said
 const frameBusy = atom({ plugin: 'theoffice', key: 'frameBusy' } as const, null) // what the launcher is asked right now
 const progress = atom({ plugin: 'theoffice', key: 'progress' } as const, null)
+const newVersion = atom({ plugin: 'theoffice', key: 'newVersion' } as const, null)
 
 let beat: Timer | undefined
 let watcher: Timer | undefined
@@ -414,6 +422,8 @@ const lapseLatest: Record<Lapse, OfficeFacts | null> = { yesterday: null, week: 
 const isLapseRunning: Record<Lapse, boolean> = { yesterday: false, week: false, month: false }
 let isExporting = false // one export at a time: a press while one runs is ignored
 let isOpeningBrowser = false // one browser open at a time: a press while one runs is ignored
+let isUpdating = false // one update at a time: a press while one runs is ignored
+let updateAskedAt = -Infinity // when this session last asked whether a newer version is out
 let isFrameAsked = false // one run of the frame's launcher at a time: a press while one runs is ignored
 let savedLapse: Lapse | null = null // the range of the page in `lapseSaved`, when its name does not say (pageLapse)
 let isMonthExporting = false // one Month export at a time: a press while one runs is ignored
@@ -1392,7 +1402,87 @@ async function heartbeat($: EngineInterface): Promise<void> {
   const range = isPaneOpen && isPaneShown ? rangeOf(picked) : null
   if (range && rangeSkip[range] > 0) rangeSkip[range]--
   else if (range) jobs.push(runRange($, range))
+  jobs.push(lookForUpdate($))
   await Promise.all(jobs)
+}
+
+// ---------------------------------------------------------------- a newer version
+
+/** Runs the script's `update`, and reads its one line of JSON; throws with why there is none. */
+async function runUpdate($: EngineInterface, word: '--daily' | '--install', timeoutMs: number): Promise<Record<string, unknown>> {
+  const ran = await $.process.run(['node', `${$.plugin.root}/scripts/office.mjs`, 'update', word, '--json'], { timeoutMs })
+  const said: unknown = JSON.parse(ran.stdout)
+  if (said === null || typeof said !== 'object') throw new Error('no answer')
+  return said as Record<string, unknown>
+}
+
+/** Every few hours, from the heartbeat: whether a newer version is out. It only offers it; a look that fails says nothing. */
+async function lookForUpdate($: EngineInterface): Promise<void> {
+  try {
+    const now = await $.clock.now()
+    if (isUpdating || now - updateAskedAt < UPDATE_EVERY_MS) return
+    updateAskedAt = now
+    const said = await runUpdate($, '--daily', UPDATE_CHECK_TIMEOUT_MS)
+    const version = said.available === true && typeof said.latest === 'string' && VERSION_RE.test(said.latest) ? said.latest : null
+    const shown = await read($, newVersion)
+    if (isUpdating || shown?.step === 'installed' || (shown?.version ?? null) === version) return
+    await update($, newVersion, () => (version ? { version, step: 'out' as const } : null))
+  } catch (error) {
+    $.ui.log(`theoffice: could not look for a newer version (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/**
+ * Installs the newest version with Claude Code's own commands, as the person asked (the Update key or `/theoffice
+ * update`), and says how it went. This session keeps the version it loaded until its plugins are loaded again.
+ */
+async function installNewest($: EngineInterface): Promise<string> {
+  if (isUpdating) return 'The Office is already being updated.'
+  isUpdating = true
+  const before = await read($, newVersion).catch(() => null)
+  try {
+    if (before) await update($, newVersion, () => ({ version: before.version, step: 'installing' as const }))
+    const said = await runUpdate($, '--install', UPDATE_TIMEOUT_MS)
+    const version = typeof said.version === 'string' && VERSION_RE.test(said.version) ? said.version : null
+    if (said.ok !== true || !version) {
+      await update($, newVersion, () => before)
+      return `The Office could not be updated: ${typeof said.why === 'string' ? said.why.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').slice(0, 200) : 'no answer'}.`
+    }
+    if (version === said.from) {
+      await update($, newVersion, () => null)
+      return `The Office ${version} is the newest version.`
+    }
+    await update($, newVersion, () => ({ version, step: 'installed' as const }))
+    return `The Office ${version} is installed. New sessions have it; here, /${RELOAD} starts it.`
+  } catch (error) {
+    await update($, newVersion, () => before).catch(() => undefined)
+    return `The Office could not be updated: ${errorText(error)}.`
+  } finally {
+    isUpdating = false
+  }
+}
+
+/** The key pressed: an update out is installed, an installed one is started in this session. */
+async function pressUpdate($: EngineInterface): Promise<void> {
+  try {
+    if ((await read($, newVersion))?.step !== 'installed') return $.ui.toast(await installNewest($), { timeoutMs: SAVED_TOAST_MS })
+    await $.command.run({ command: RELOAD })
+  } catch (error) {
+    $.ui.log(`theoffice: could not start the new version (${errorText(error)})`, { to: 'debug' })
+    $.ui.toast(`Type /${RELOAD}, or start a new session, to use the new version.`, { timeoutMs: SAVED_TOAST_MS })
+  }
+}
+
+/** The Update key, while there is a newer version: null otherwise (it subscribes: one coming out redraws). */
+async function updateButton($: EngineInterface, Button: ElementConstructor<ButtonProps>): Promise<RenderElement | null> {
+  const out = await read($, newVersion)
+  if (!out) return null
+  const words = { out: `⬆ Update to ${out.version}`, installing: '⬆ Updating…', installed: `↻ Start ${out.version}` }[out.step]
+  return (
+    <Button key="update" variant={out.step === 'installing' ? 'secondary' : 'primary'} onPress={() => void pressUpdate($)}>
+      {words}
+    </Button>
+  )
 }
 
 // ---------------------------------------------------------------- tabs
@@ -2284,10 +2374,10 @@ async function pixelSource($: EngineInterface, surface: string, facts: OfficeFac
  * What `/theoffice` was asked: a leading `/` dropped, case ignored. No word at all toggles; `open` and `close` say
  * which (`close` wins over every other word); a tab's name (TAB_WORDS) opens or raises the pane on that tab, the last
  * one named winning; `browser` opens The Office in the browser instead, on the tab named or the pane's; `recap`, alone,
- * opens Your Agent Recap there; any other word makes it `unknown`, which changes nothing, so a typo or a word from an
- * older version never closes or opens the pane.
+ * opens Your Agent Recap there; `update`, alone, installs the newest version; any other word makes it `unknown`, which
+ * changes nothing, so a typo or a word from an older version never closes or opens the pane.
  */
-function readCommand(args: unknown): { action: 'toggle' | 'open' | 'close' | 'browser' | 'recap' | 'frame' | 'unknown'; tab?: OfficeTab; act?: FrameAct } {
+function readCommand(args: unknown): { action: 'toggle' | 'open' | 'close' | 'browser' | 'recap' | 'frame' | 'update' | 'unknown'; tab?: OfficeTab; act?: FrameAct } {
   const words = String(args ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean).map(w => w.replace(/^\/+/, ''))
   // `frame`, alone or with one of its own words after it (on, off, new): never mixed with a tab or another word
   if (words[0] === FRAME_KEY) {
@@ -2296,6 +2386,7 @@ function readCommand(args: unknown): { action: 'toggle' | 'open' | 'close' | 'br
     return act ? { action: 'frame', act } : { action: 'unknown' }
   }
   if (words[0] === RECAP_KEY && words.length === 1) return { action: 'recap' }
+  if (words.length === 1 && words[0] === UPDATE_WORD) return { action: 'update' }
   if (words.some(word => word !== 'open' && word !== 'close' && word !== BROWSER_WORD && !TAB_WORDS.has(word))) return { action: 'unknown' }
   if (words.includes('close')) return { action: 'close' }
   let tab: OfficeTab | undefined
@@ -3028,13 +3119,16 @@ export const register: Register = on => {
     await $.command.register({
       name: 'theoffice',
       description: 'Open or close The Office: a live, pixel-art pane of your coding agents (in a terminal, in your browser)',
-      argumentHint: '[live|today|week|month|work|timelapse|close|browser|recap|frame]',
+      argumentHint: '[live|today|week|month|work|timelapse|close|browser|recap|frame|update]',
     }).catch(error => $.ui.log(`theoffice: /theoffice is not registered (${errorText(error)}); the band's button still opens the pane`, { to: 'debug' }))
     await restoreTab($).catch(() => undefined)
     await restoreQuiet($).catch(() => undefined)
     await restoreZoom($).catch(() => undefined)
     await restoreLapse($).catch(() => undefined)
     await restoreShared($).catch(() => undefined)
+    // the state outlives the reload that starts a new version, which is then no longer one to start
+    updateAskedAt = -Infinity
+    if (await read($, newVersion).catch(() => null)) await update($, newVersion, () => null).catch(() => undefined)
     // After a hot reload the pane may still be up: pick the cadence from what is on screen, never open anything.
     const row = await paneRow($).catch(() => undefined)
     isPaneOpen = row !== undefined
@@ -3087,6 +3181,7 @@ export const register: Register = on => {
       const opened = await openRecap($)
       return { text: 'why' in opened ? `Your Agent Recap could not open in your browser: ${opened.why}.` : `Your Agent Recap is open in your browser: ${opened.url}` }
     }
+    if (asked.action === 'update') return { text: await installNewest($) }
     if (asked.action === 'browser' || (isConsole && asked.action !== 'close')) {
       if (isConsole && asked.tab) await pickTab($, asked.tab) // the console's next /theoffice opens it there again
       const opened = await openInBrowser($, asked.tab)
@@ -3115,12 +3210,14 @@ export const register: Register = on => {
     const isOnScreen = await read($, onScreen) // subscribes: the pane opening or closing redraws
     if (isOnScreen || e.props.hasSurvey) return next(e)
     const { Box, Button } = $.ui.resolve(e)
+    const updating = await updateButton($, Button)
 
     return (
-      <Box flexDirection="row">
+      <Box flexDirection="row" gap={1}>
         <Button key="open-office" variant="secondary" onPress={() => void pressOpen($)}>
           🏢 Open The Office
         </Button>
+        {updating}
       </Box>
     )
   })
@@ -3235,9 +3332,22 @@ export const register: Register = on => {
   // at most, centered in a wider pane (centered), so the building stops growing there as the site's does
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const columns = Math.max(20, Math.floor(e.props.bodyColumns || 0))
-    if (e.surface === 'terminal' || columns <= WIDEST_COLUMNS) return paneTree($, e, columns)
-    return centered($.ui.resolve(e).Box, await paneTree($, e, WIDEST_COLUMNS))
+    if (e.surface === 'terminal' || columns <= WIDEST_COLUMNS) return withUpdate($, e, await paneTree($, e, columns))
+    return centered($.ui.resolve(e).Box, await withUpdate($, e, await paneTree($, e, WIDEST_COLUMNS)))
   })
+}
+
+/** The pane's tree under the Update key while a newer version is out, and as it is otherwise. */
+async function withUpdate($: EngineInterface, e: RenderInput<'Pane'>, tree: RenderElement): Promise<RenderElement> {
+  const { Box, Button } = $.ui.resolve(e)
+  const updating = await updateButton($, Button)
+  if (!updating) return tree
+  return (
+    <Box flexDirection="column" gap={1}>
+      <Box flexDirection="row">{updating}</Box>
+      {tree}
+    </Box>
+  )
 }
 
 /** The pane's tree laid out in `columns` cells. */

@@ -1,5 +1,5 @@
-// Opt-in, zero-telemetry, Ed25519-signed update checker for The Office.
-// Never imported or invoked unless the user explicitly runs `theoffice update`.
+// Zero-telemetry update checker for The Office: reads the newest version number and compares it here.
+// Only `theoffice update` and the Claude Code pane's look of the day (self-update.mjs) use it.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'

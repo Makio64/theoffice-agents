@@ -135,7 +135,7 @@ Setup for each host, every flag and export, and how the collector works: **[the 
 ## Privacy
 
 - **Read-only on your sessions.** The collector reads agent activity without changing your sessions or opening credential files. It keeps a [local history cache](docs/guide.md#privacy).
-- **Local by default.** No telemetry. The app tool gives the host a private loopback link, and the headcount tool shares aggregate counts. A chat export shares the requested content. LAN sharing and [update checks](docs/guide.md#checking-for-updates) are opt-in.
+- **Local by default.** No telemetry. The app tool gives the host a private loopback link, and the headcount tool shares aggregate counts. A chat export shares the requested content. LAN sharing is opt-in. The Claude Code pane [asks for the newest version number](docs/guide.md#checking-for-updates) once a day, which you can turn off.
 - **Before sharing.** Check project names, session titles and tool labels in your pictures and exports. The Office redacts common secrets from titles, but these details can still be private.
 
 ## Hack on it

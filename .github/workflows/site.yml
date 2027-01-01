@@ -37,12 +37,6 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - name: Read the latest published release for the update checker
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name | ltrimstr("v")')
-          echo "THEOFFICE_SITE_VERSION=$version" >> "$GITHUB_ENV"
       - run: npm run build:site
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -161,11 +161,17 @@ You need Node.js 24 or newer and Claude Code 2.1.308 or newer for the pane. Ther
 
 ### Checking for updates
 
-From a checkout, run `node plugin/scripts/office.mjs update --check`. From a plugin folder, run `node scripts/office.mjs update --check`. Add `--json` for machine-readable output. On macOS you can also choose **Check for Updates…** in the menu bar.
+In Claude Code, The Office shows **⬆ Update to …** above the prompt and over the pane when a newer version is out. Press it to install that version with Claude Code's own commands, then press **↻ Start …** to use it in the session you are in. New sessions have it already. `/theoffice update` does the install from the prompt.
 
-These checks fetch release metadata over HTTPS and compare versions locally. They send no agent activity and install nothing. Automatic checks are off by default. You can turn them on or off with **Check for Updates Automatically** in the macOS menu.
+To find out, the pane asks `theoffice.makio.io` for the newest version number once a day for the whole computer. The request carries nothing about you or your agents. Set `THEOFFICE_NO_UPDATE_CHECK=1` to turn it off. It also stays off when Claude Code's `DISABLE_UPDATES` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
 
-To update the Claude Code plugin, run both commands in a shell, then restart Claude Code or start a new desktop session.
+Claude Code can also install new versions by itself. In a terminal session, type `/plugin`, open **Marketplaces**, pick **makio64** and turn on auto-update. It is off by default for every marketplace outside Anthropic's.
+
+For the other hosts, from a checkout, run `node plugin/scripts/office.mjs update --check`. From a plugin folder, run `node scripts/office.mjs update --check`. Add `--json` for machine-readable output. On macOS you can also choose **Check for Updates…** in the menu bar.
+
+These checks fetch release metadata over HTTPS and compare versions locally. They send no agent activity and install nothing. The menu bar's automatic checks are off by default. You can turn them on or off with **Check for Updates Automatically** in the macOS menu.
+
+To update the Claude Code plugin by hand, run both commands in a shell, then restart Claude Code or start a new desktop session.
 
 ```bash
 claude plugin marketplace update makio64
@@ -487,7 +493,7 @@ If you use [novibenolife](https://novibenolife.com), the office asks it for the 
 
 - **Read-only on your sessions.** The collector leaves your agents’ sessions, transcripts and settings unchanged. It reads the session files listed in [How it works](#how-it-works) and skips agent databases and credential files such as `auth.json`, OAuth tokens and `.key` files.
 - **Local cache.** The Office keeps private activity summaries, which can include titles, edited file paths and commit subjects, even after transcripts are removed. The dashboard can index these summaries in its own SQLite file, `history-v1.sqlite`. Drawings and exports from `--pixel` and `--export` go in the cache’s `pixel/` folder. The collector uses `$THEOFFICE_CACHE_DIR` if set, then `$CLAUDE_PLUGIN_DATA` if supplied by Claude Code, otherwise `~/.cache/theoffice/`. The shared dashboard and Frame keep their connection details in `~/.cache/theoffice/` unless you set `$THEOFFICE_CACHE_DIR`.
-- **Local by default.** The dashboard binds to loopback. The MCP host receives the local link and selected view from `open_office`, or aggregate counts from `office_status`. Chat exports share the requested content with your host. Only enable [Frame or Canvas sharing](#tablets-and-second-screens) on a trusted network. Each uses its own link and sends data over unencrypted HTTP. [Update checks](#checking-for-updates) are opt-in.
+- **Local by default.** The dashboard binds to loopback. The MCP host receives the local link and selected view from `open_office`, or aggregate counts from `office_status`. Chat exports share the requested content with your host. Only enable [Frame or Canvas sharing](#tablets-and-second-screens) on a trusted network. Each uses its own link and sends data over unencrypted HTTP. The Claude Code pane [asks for the newest version number](#checking-for-updates) once a day, which you can turn off.
 - **Exports.** When you request an HTML export, `--html` creates a new file or updates one of its own earlier pages. The timelapse page and the month's export pages load nothing from the network (their own rules forbid it), and their PNG, GIF, video and SVG are made in your browser and saved where you say.
 - **What gets shown.** The Office measures prompts without displaying their text. Pictures and exports can include session titles, project names, tool labels and commit subjects. The Office filters common secrets from titles. Review the result before sharing.
 
@@ -495,7 +501,7 @@ If you use [novibenolife](https://novibenolife.com), the office asks it for the 
 
 Run `npm ci` to install the locked development dependencies. Use `npm run build:release` to build both websites, two editor extensions and three portable plugin ZIPs. This command leaves the website in `dist/site/` and writes the five download filenames and SHA-256 checksums to `dist/releases.json`. The release ZIPs always use JavaScript so a local Mac build cannot put machine-specific executables in them.
 
-The [2.0.0 release notes](releases/2.0.0.md) cover upgrading from 1.x. GitHub Pages sets the update feed to the latest published release. A local build previews the checkout version.
+The [2.0.0 release notes](releases/2.0.0.md) cover upgrading from 1.x. `site/build.mjs` writes the update feed, `releases.json`, with the version in `plugin/.claude-plugin/plugin.json`. A push to `main` with a higher version is what offers the update to everyone. Without one, nobody who has the plugin gets the new code.
 
 ```bash
 npm test

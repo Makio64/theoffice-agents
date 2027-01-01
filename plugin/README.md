@@ -98,7 +98,7 @@ Or by hand: **+** next to the prompt → **Plugins** → **Add** → **Add marke
 
 Then start a new session and type `/theoffice`.
 
-To check for a newer release, run `node scripts/office.mjs update --check` in the plugin folder. This fetches release metadata over HTTPS and compares versions locally. It sends no agent activity and installs nothing. See [how to update your installation](https://github.com/Makio64/theoffice-agents/blob/main/docs/guide.md#checking-for-updates).
+When a newer version is out, Claude Code shows **⬆ Update to …** above the prompt and over the pane. Press it, or type `/theoffice update`. In the other hosts, run `node scripts/office.mjs update --check` in the plugin folder to compare versions. See [how updates work](https://github.com/Makio64/theoffice-agents/blob/main/docs/guide.md#checking-for-updates).
 
 ## What you need
 
@@ -119,7 +119,7 @@ The Claude Code plugin and the portable plugin share a collector. The Claude Cod
 - **Plays one sound**, a page turn, when you switch tabs or pages.
 - **Opens a browser page only when you ask** (`/theoffice browser`, the terminal pane's **⧉ Browser** key, the **Recap** key, an export with *open*, or the dashboard): a local server on `127.0.0.1` with a random access token. The server stores its private address in your cache (`dashboard-ready.json`) and stops by default after 30 minutes without a client. The menu bar keeps its connection while its window is hidden. While a page is open, the server looks every second and a half at your Claude sessions' records (`~/.claude/sessions/*.json`, which say a session's status) and at the size and time of their transcripts and of the other agents' session files, to know when to redraw. It reads no transcript's contents for that.
 - **Listens on your network only if you turn a frame on yourself** (the Frame key's **Turn on**, `/theoffice frame on`, or `node scripts/dashboard.mjs --frame`; opening the Frame's panel only asks whether one runs, and nothing else ever starts it): a second server, on port 3375 or the next free one, that other devices on your network can reach, so a tablet or a picture frame can show the office. It answers one link, with a random token of its own kept in `~/.cache/theoffice/frame.json` (readable by you only; one place for the computer, so the pane, the skill and a terminal all find the same frame) so the screen's address stays good across restarts. That link only looks: it gets the frame's page, the drawings of now (project names, session titles, what each agent is doing) and the signal that they changed; it cannot turn the calendar's pages, export, change a setting or stop the server, and the browser page's own link is refused from any other device. The page travels over your network unencrypted, so anyone on it who has the link sees what the frame shows: use it on a network you trust, and `--frame --new-link` if the link got out. It runs until you stop it (`--frame --stop`) or the computer restarts.
-- **Local by default.** No telemetry. The host receives the local link or counts when you use its tools. Chat exports share the requested content. Only enable Frame on a trusted network as it shares over unencrypted HTTP. Update checks are opt-in.
+- **Local by default.** No telemetry. The host receives the local link or counts when you use its tools. Chat exports share the requested content. Only enable Frame on a trusted network as it shares over unencrypted HTTP. The Claude Code pane asks `theoffice.makio.io` for the newest version number once a day and sends nothing with it. `THEOFFICE_NO_UPDATE_CHECK=1` turns that off.
 
 ### The programs the pane runs
 
@@ -140,8 +140,10 @@ The pane runs only `node`, on the plugin's own script, through Claude Code's `$.
 | You press **Turn on** in the Frame's row, or type `/theoffice frame on` | `node <plugin>/scripts/dashboard.mjs --frame --detach --json` |
 | You press **New link**, or type `/theoffice frame new` | `node <plugin>/scripts/dashboard.mjs --frame --detach --new-link --json` |
 | You press **Turn off**, or type `/theoffice frame off` | `node <plugin>/scripts/dashboard.mjs --frame --stop --json` |
+| Is a newer version out? (every six hours; it goes to the network once a day at most) | `node <plugin>/scripts/office.mjs update --daily --json` |
+| You press **⬆ Update to …**, or type `/theoffice update` | `node <plugin>/scripts/office.mjs update --install --json` |
 
-`office.mjs` itself runs `git` and `novi` as described above, and an export's `--open` hands the saved file to your system's opener (`open` on macOS, `xdg-open` on Linux, `start` on Windows), which shows it in your browser. `dashboard.mjs` starts the local server in the background (or finds the one already running), hands its page's address to the same opener, and prints that address. With `--frame` it starts, finds or stops the frame's server instead and answers where it stands in one line (whether it runs, and its addresses), which the pane checks before it draws any of it.
+`office.mjs` itself runs `git` and `novi` as described above, and `claude plugin marketplace update` then `claude plugin update` for an update you asked for; and an export's `--open` hands the saved file to your system's opener (`open` on macOS, `xdg-open` on Linux, `start` on Windows), which shows it in your browser. `dashboard.mjs` starts the local server in the background (or finds the one already running), hands its page's address to the same opener, and prints that address. With `--frame` it starts, finds or stops the frame's server instead and answers where it stands in one line (whether it runs, and its addresses), which the pane checks before it draws any of it.
 
 On macOS, activating a supported desk uses `/usr/bin/open` for Codex or Antigravity. Antigravity also uses `/usr/bin/osascript` to select the exact conversation ID through Accessibility. Neither command runs in the background to monitor desks. A Frame link cannot open conversations.
 

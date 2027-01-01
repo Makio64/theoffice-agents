@@ -166,6 +166,9 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
     pasts: new Map<string, Answer>(),
     light: { exitCode: 1 } as Answer,
     lights: [] as Run[],
+    /** What `office.mjs update` answers: the look of the day (`--daily`), and the update itself (`--install`). */
+    update: { daily: { stdout: '{"current":"2.0.1","latest":"2.0.1","available":false}' } as Answer, install: {} as Answer },
+    updates: [] as Run[],
     lapses: Object.fromEntries((['yesterday', 'week', 'month'] as const).map(r => [r, { exitCode: 0, stdout: JSON.stringify(LAPSE[r]) }])) as Record<Lapse, Answer>,
     exported: undefined as Answer | undefined,
     monthExported: undefined as Answer | undefined,
@@ -266,6 +269,12 @@ function engine(on: On, store: Record<string, unknown> = {}, now = 0) {
       world.lights.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
       if (world.delay.light) await clock.sleep(world.delay.light)
       return { value: { exitCode: world.light.exitCode ?? 0, stdout: world.light.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (e.argv[2] === 'update') {
+      world.updates.push({ argv: e.argv.slice(2), timeoutMs: e.init?.timeoutMs })
+      const a = e.argv.includes('--install') ? world.update.install : world.update.daily
+      if (a.error) throw new Error(a.error)
+      return { value: { exitCode: a.exitCode ?? 0, stdout: a.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     world.runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs, stdin: e.init?.stdin })
     if (String(e.argv[1]).endsWith('/scripts/dashboard.mjs') && e.argv.includes('--frame')) {
@@ -1388,6 +1397,135 @@ test('the band above the prompt holds Open The Office while the pane is not on s
   await asking.unmount()
 })
 
+const OUT = '{"current":"2.0.1","latest":"2.1.0","available":true}'
+const INSTALLED = '{"ok":true,"from":"2.0.1","version":"2.1.0"}'
+// hours of heartbeats go by in these: a second or so, and past the usual 5 s on a busy machine
+const LONG = { ...WITH_PEEK, timeoutMs: 30_000 } as const
+
+test('a newer version is looked for a minute after the start, then every six hours, and with none out nothing is drawn', LONG, async ($, on) => {
+  const w = engine(on)
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  expect(w.updates).toEqual([])
+  const ui = await $.ui.mount(band('desktop'))
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  expect(w.updates.map(u => u.argv)).toEqual([['update', '--daily', '--json']])
+  expect(await ui.find({ key: 'update' })).toBeUndefined()
+
+  w.update.daily = { stdout: OUT }
+  await w.clock.advance(5 * 3_600_000)
+  expect(w.updates.length).toBe(1)
+  await w.clock.advance(3_600_000)
+  await w.clock.settle()
+  expect(w.updates.length).toBe(2)
+  expect((await ui.find({ key: 'update' }))?.text).toBe('⬆ Update to 2.1.0')
+  await ui.unmount()
+})
+
+test('the Update key, in the band and over the pane: a press installs the new version, the next one loads it in this session', LONG, async ($, on) => {
+  const w = engine(on)
+  w.update.daily = { stdout: OUT }
+  w.update.install = { stdout: INSTALLED }
+  const reloads: string[] = []
+  on('command.run', { command: 'reload-plugins' }, (_, e) => {
+    reloads.push(e.command)
+    return { text: 'Reloaded' }
+  })
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  const above = await $.ui.mount(band('desktop'))
+  expect((await above.find({ key: 'update' }))?.text).toBe('⬆ Update to 2.1.0')
+  expect(await above.find({ key: 'open-office' })).toBeDefined()
+
+  await $.command.run(command('open'))
+  await w.clock.settle()
+  for (const surface of ['desktop', 'vscode', 'mobile', 'terminal'] as const) {
+    const ui = await $.ui.mount(pane(surface, 120))
+    expect((await ui.find({ key: 'update' }))?.text).toBe('⬆ Update to 2.1.0')
+    expect(await ui.find({ key: 'tab-week' })).toBeDefined()
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount(pane('desktop', 120))
+  await ui.press({ key: 'update' })
+  await w.clock.settle()
+  expect(w.updates.at(-1)?.argv).toEqual(['update', '--install', '--json'])
+  expect(w.toasts.at(-1)?.text).toBe('The Office 2.1.0 is installed. New sessions have it; here, /reload-plugins starts it.')
+  expect((await ui.find({ key: 'update' }))?.text).toBe('↻ Start 2.1.0')
+  expect(reloads).toEqual([])
+
+  await ui.unmount()
+
+  // the old version still runs here, so a later look finds the same update again: it is not offered twice
+  await $.command.run(command('close'))
+  await w.clock.advance(6 * 3_600_000)
+  await w.clock.settle()
+  expect(w.updates.length).toBe(3)
+  expect((await above.find({ key: 'update' }))?.text).toBe('↻ Start 2.1.0')
+  await above.press({ key: 'update' })
+  await w.clock.settle()
+  expect(reloads).toEqual(['reload-plugins'])
+
+  // loaded again as the newest: nothing left to start, and the next look offers nothing
+  w.update.daily = { stdout: '{"current":"2.1.0","latest":"2.1.0","available":false}' }
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  expect(await above.find({ key: 'update' })).toBeUndefined()
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  expect(w.updates.length).toBe(4)
+  expect(await above.find({ key: 'update' })).toBeUndefined()
+  await above.unmount()
+})
+
+test('an update that fails says why and stays on offer; an answer that is no version offers nothing', LONG, async ($, on) => {
+  const w = engine(on)
+  w.update.daily = { stdout: OUT }
+  w.update.install = { stdout: '{"ok":false,"why":"the claude program was not found"}' }
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  const ui = await $.ui.mount(band('desktop'))
+  await ui.press({ key: 'update' })
+  await w.clock.settle()
+  expect(w.toasts.at(-1)?.text).toBe('The Office could not be updated: the claude program was not found.')
+  expect((await ui.find({ key: 'update' }))?.text).toBe('⬆ Update to 2.1.0')
+
+  w.update.daily = { stdout: '{"latest":"2.1.0; rm","available":true}' }
+  await w.clock.advance(6 * 3_600_000)
+  await w.clock.settle()
+  expect(await ui.find({ key: 'update' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('/theoffice update installs the newest version and says so, in a console too', WITH_PEEK, async ($, on) => {
+  const w = engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await w.clock.settle()
+  w.update.install = { stdout: '{"ok":true,"from":"2.1.0","version":"2.1.0"}' }
+  expect((await $.command.run(command('update'))).text).toBe('The Office 2.1.0 is the newest version.')
+  w.update.install = { stdout: INSTALLED }
+  expect((await $.command.run(command('update'))).text).toBe('The Office 2.1.0 is installed. New sessions have it; here, /reload-plugins starts it.')
+  w.update.install = { error: 'spawn node ENOENT' }
+  expect((await $.command.run(command('update'))).text).toContain('The Office could not be updated: ')
+  expect(w.opens).toBe(0)
+  expect(w.runs.filter(run => String(run.argv[1]).endsWith('dashboard.mjs'))).toEqual([])
+})
+
 test('a refused /theoffice costs the command alone: the debug log says why, the start goes on, and the band still opens the pane', WITH_PEEK, async ($, on) => {
   const w = engine(on, { tab: 'month' })
   w.refuses.add('theoffice')
@@ -1442,13 +1580,13 @@ test('/theoffice takes open, close or a tab; any other word only gets the usage 
   // its one command (PEEK's two test commands are registered beside it)
   expect(w.commands.map(c => c.name).filter(name => name !== 'peek' && name !== 'close-by-hand')).toEqual(['theoffice'])
   const registered = w.commands.find(c => c.name === 'theoffice')
-  expect(registered?.argumentHint).toBe('[live|today|week|month|work|timelapse|close|browser|recap|frame]')
+  expect(registered?.argumentHint).toBe('[live|today|week|month|work|timelapse|close|browser|recap|frame|update]')
   expect(registered?.description).toContain('pixel-art')
 
   expect((await $.command.run(command(''))).text).toBe('The Office is open.')
   // the old style words (and their flags) are words it does not know: on a pane that is on screen none of them closes it
   for (const word of ['pixel', 'ascii', 'PIXEL', '--style pixel', '--style=ascii', '/pixel', 'banana', 'open banana', 'close pixel', 'week banana', 'constructor', 'what they did', 'frame banana', 'frame on off', 'week frame', 'on']) {
-    expect((await $.command.run(command(word))).text).toBe("Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link).")
+    expect((await $.command.run(command(word))).text).toBe("Usage: /theoffice [live|today|week|month|work|timelapse] [open|close|browser|recap|update|frame [on|off|new]]. With no word it opens or closes The Office; a tab's name opens it on that tab; browser opens it in your browser, in pixel art (in a terminal it always opens there); recap opens Your Agent Recap, the story of your year, in your browser; update installs its newest version; frame shows The Office on a screen of its own, a tablet or a picture frame on your network (on turns it on, off turns it off, new replaces its link).")
   }
   expect((await peek($)).tab).toBe(null)
   expect(w.opens).toBe(1)

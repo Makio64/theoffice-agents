@@ -866,9 +866,22 @@ export async function collectWithRetry(opts, run = collect) {
   }
 }
 
+async function runSelfUpdate(argv, write) {
+  const { dailyCheck, installUpdate } = await import('../lib/self-update.mjs')
+  const { safeText: clean } = await import('../lib/format.mjs')
+  const isInstall = argv.includes('--install')
+  const said = isInstall ? await installUpdate() : await dailyCheck({ cacheDir: defaultCacheDir() })
+  if (argv.includes('--json')) return write(`${JSON.stringify(said)}\n`)
+  if (!isInstall) return write(said.available ? `The Office ${clean(said.latest)} is available (current: ${clean(said.current)}).\n` : 'The Office has no newer version to install.\n')
+  if (!said.ok) return write(`The Office could not be updated: ${clean(said.why)}.\n`)
+  write(said.version === said.from ? `The Office ${clean(said.version)} is the newest version.\n` : `The Office ${clean(said.version)} is installed (was ${clean(said.from)}). New sessions use it.\n`)
+}
+
 export async function runUpdateCli(argv = [], { fetchManifestImpl, currentVersion, publicKey, sigBytes, allowedHosts, write = (s) => process.stdout.write(s) } = {}) {
   let json = false
   let manifestUrl
+  // the pane's two: the look of the day, and the update itself once the person pressed its key (lib/self-update.mjs)
+  if (argv.includes('--daily') || argv.includes('--install')) return runSelfUpdate(argv, write)
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--json') json = true
@@ -904,7 +917,7 @@ export async function runUpdateCli(argv = [], { fetchManifestImpl, currentVersio
 export async function main(argv = process.argv.slice(2)) {
   // a reader that goes away early (`| head`) is not an error: no EPIPE stack on stderr, still exit 0
   process.stdout.on('error', () => process.exit(0))
-  // Opt-in only: never touches the network or the collector unless explicitly invoked as `office update`.
+  // Apart from the collector, which never touches the network: only `office update` does.
   if (String(argv[0] ?? '').replace(/^\/+/, '').toLowerCase() === 'update') return runUpdateCli(argv.slice(1))
   const o = parseArgs(argv, { isTTY: !!process.stdout.isTTY, columns: process.stdout.columns ?? 0 })
   const exporting = !!o.timelapse && o.export
