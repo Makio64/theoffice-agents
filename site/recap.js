@@ -3,7 +3,7 @@
 import { RECAP_TITLE } from './data.js';
 
 const W = 240; // the card's width, in art pixels
-const STEP = 11; // panes from one line of the title to the next
+const STEP = 9; // panes from one line of the title to the next
 
 const rnd = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 
@@ -34,7 +34,7 @@ export function mountRecap(floor = document.querySelector('.recap')) {
     screen.style.width = `${Math.min(room, Math.min(2, Math.max(1, Math.floor(room * ratio / W) / ratio)) * W)}px`;
     const pane = width < 600 ? [2, 3] : [3, 4], cols = Math.ceil(width / 2 / (pane[0] + 1)), rows = Math.ceil(floor.clientHeight / 2 / (pane[1] + 1));
     const words = RECAP_TITLE.width;
-    paintFront(panes, cols, rows, pane, width < 1000 ? [Math.round((cols - words) / 2), 4] : [cols - words - 4, 12]);
+    paintFront(panes, cols, rows, pane, width < 1000 ? [Math.round((cols - words) / 2), 4] : [Math.min(78, cols - words - 4), 9]);
     panes.style.width = `${panes.width * 2}px`;
   }
   fit();

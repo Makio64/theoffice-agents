@@ -219,7 +219,7 @@ const year = sampleRecap(2026)
 const recap = JSON.stringify({ data: year, atlas: recapAtlas() })
 fs.writeFileSync(path.join(SITE, 'recap.json'), recap)
 // the floor's title in the recap's own type, a window for a pixel (recap.js)
-const masks = ['DISCOVER', 'YOUR YEAR', 'IN RECAP'].map((line) => maskOf('text', line, 1))
+const masks = ['DISCOVER', 'YOUR', 'AGENTS’', 'YEAR!'].map((line) => maskOf('text', line, 1))
 const RECAP_TITLE = {
   width: Math.max(...masks.map((m) => m.w)),
   lines: masks.map((m) => Array.from({ length: FACES.text.cap }, (_, y) => Array.from({ length: m.w }, (_, x) => (m.on[(y + m.top) * m.w + x] ? '#' : '.')).join(''))),

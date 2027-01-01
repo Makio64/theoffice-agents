@@ -5,7 +5,7 @@
 .recap canvas { display: block; image-rendering: pixelated; }
 .recap .panes { position: absolute; left: 0; top: 0; }
 /* the title is told by the windows; until they are drawn, by the site's own pixel type */
-.recap-title { position: relative; height: 236px; margin: 0; font: 400 26px/52px 'Office Pixel', var(--font); text-align: center; text-transform: uppercase; color: #ffd766; }
+.recap-title { position: relative; height: 278px; margin: 0; font: 400 26px/68px 'Office Pixel', var(--font); text-align: center; text-transform: uppercase; color: #ffd766; }
 .recap-title span { display: block; }
 .recap[data-ready] .recap-title span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .recap-screen {
@@ -17,7 +17,7 @@
 .recap-keys { position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-self: stretch; gap: 14px; min-height: 64px; }
 .recap-keys .btn { min-height: 48px; padding-inline: 20px; font-size: 15px; text-decoration: none; }
 .recap-keys .big { min-height: 64px; padding-inline: 30px; font-size: 20px; }
-@media (min-width: 600px) { .recap-title { height: 320px; font-size: 40px; line-height: 100px; } }
+@media (min-width: 600px) { .recap-title { height: 370px; font-size: 40px; line-height: 90px; } }
 @media (min-width: 1120px) {
   .recap { grid-template: 'screen title' auto 'screen keys' 1fr / 512px minmax(0, 1fr); justify-items: start; gap: 34px 44px; padding: 40px 34px 44px 42px; }
   .recap-title { grid-area: title; height: 420px; padding-top: 60px; text-align: left; }

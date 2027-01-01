@@ -5,7 +5,7 @@ import { menuIconSvg, renderMenu } from './lib/svg-menu.mjs';
 const PAGES = {
   welcome: [
     'Welcome to */theoffice*.\nYour coding agents share one *pixel-art office*.',
-    'Come see what yours did *this year*.\n*Your year in recap* is one floor down.',
+    'Come see what yours did *this year*.\n*Your agents’ year* is one floor down.',
   ],
   year: [
     '*2026* was quite a year.\n*Install now* to see yours.',
@@ -47,7 +47,7 @@ const PAGES = {
 // in the page's New Year dress (newyear.js)
 const NEW_YEAR_PAGES = {
   welcome: [
-    '*Happy New Year* from the whole office!\n*Your year in recap* is one floor down.',
+    '*Happy New Year* from the whole office!\n*Your agents’ year* is one floor down.',
     'Your coding agents share one *pixel-art office*.\nCome see what yours did *this year*.',
   ],
   midnight: [
