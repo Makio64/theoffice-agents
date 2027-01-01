@@ -163,7 +163,7 @@ You need Node.js 24 or newer and Claude Code 2.1.308 or newer for the pane. Ther
 
 In Claude Code, The Office shows **⬆ Update to …** above the prompt and over the pane when a newer version is out. Press it to install that version with Claude Code's own commands, then press **↻ Start …** to use it in the session you are in. New sessions have it already. `/theoffice update` does the install from the prompt.
 
-To find out, the pane asks `theoffice.makio.io` for the newest version number once a day for the whole computer. The request carries nothing about you or your agents. Set `THEOFFICE_NO_UPDATE_CHECK=1` to turn it off. It also stays off when Claude Code's `DISABLE_UPDATES` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
+To find out, the pane asks `theoffice.makio.io` for the newest version number once a day for the whole computer, and once more when a new version first runs. The request carries nothing about you or your agents. Set `THEOFFICE_NO_UPDATE_CHECK=1` to turn it off. It also stays off when Claude Code's `DISABLE_UPDATES` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
 
 Claude Code can also install new versions by itself. In a terminal session, type `/plugin`, open **Marketplaces**, pick **makio64** and turn on auto-update. It is off by default for every marketplace outside Anthropic's.
 

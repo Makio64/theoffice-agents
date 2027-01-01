@@ -2,7 +2,7 @@
 
 See your agents at their desks in **Live** and replay yesterday, the week or the month in **Timelapse**. The plugin includes the 3D dashboard and the same activity collector as the original Office. It requires Node.js 24 or newer and a browser with WebGPU or WebGL 2.
 
-From the repository root, run `npm install`, `npm run build:voxel` and `npm run package:voxel`. If you already have `theoffice-voxel-plugin-2.0.4.zip`, extract it into `dist/` and skip the build.
+From the repository root, run `npm install`, `npm run build:voxel` and `npm run package:voxel`. If you already have `theoffice-voxel-plugin-2.0.5.zip`, extract it into `dist/` and skip the build.
 
 ## Claude Code
 
@@ -33,4 +33,4 @@ node ./dist/theoffice-voxel-plugin/scripts/voxel.mjs --open
 
 Use `--demo` for illustrative sample data. The normal launch reads real local activity through a capability-protected loopback API. Close the retained terminal or send SIGTERM to stop it. This dashboard observes agents; it does not control or approve their work.
 
-The separate VS Code and Cursor extension is available as `theoffice-voxel-2.0.4.vsix` and has the command **The Office / Voxel: Open Live Office**.
+The separate VS Code and Cursor extension is available as `theoffice-voxel-2.0.5.vsix` and has the command **The Office / Voxel: Open Live Office**.

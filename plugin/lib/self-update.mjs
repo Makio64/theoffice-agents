@@ -13,6 +13,7 @@ import { checkForUpdate, isNewerVersion, parseSemver } from './update.mjs'
 export const CHECK_EVERY_MS = 24 * 3600e3
 export const RETRY_MS = 3600e3 // a look that failed (offline): again after an hour, not at every ask
 export const KEPT = 'update-v1.json'
+const VERSIONS_KEPT = 8 // sessions still open on an older version share the same look
 // each command may clone the marketplace, which Claude Code itself gives two minutes
 const COMMAND_MS = 150e3
 // The Office's own switch, then Claude Code's: who turned off every update or its background traffic meant ours too. Not
@@ -40,7 +41,7 @@ export function installedCopy(root = ROOT) {
 function readKept(file) {
   try {
     const kept = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return Number.isFinite(kept.at) ? { at: kept.at, latest: parseSemver(kept.latest) ? kept.latest : null, ok: kept.ok === true } : null
+    return Number.isFinite(kept.at) ? { at: kept.at, latest: parseSemver(kept.latest) ? kept.latest : null, ok: kept.ok === true, by: Array.isArray(kept.by) ? kept.by : [] } : null
   } catch { return null }
 }
 
@@ -53,19 +54,25 @@ function keep(file, kept) {
   } catch { fs.rmSync(part, { force: true }) } // not kept: the next ask looks again
 }
 
-/** Whether a newer version is out: `{ current, latest, available }`, from the look of the last day when there is one. */
+/**
+ * Whether a newer version is out: `{ current, latest, available }`, from the look of the last day when there is one. A
+ * version looks for itself the first time it runs (`by` has those that did): what was kept before it was installed may
+ * name a version that is no longer the newest.
+ */
 export async function dailyCheck({ root = ROOT, cacheDir, env = process.env, now = Date.now(), check = checkForUpdate } = {}) {
   const copy = installedCopy(root)
   if (!copy || checksOff(env)) return { current: copy?.version ?? null, latest: null, available: false }
   const file = path.join(cacheDir, KEPT)
   let kept = readKept(file)
+  const by = [copy.version, ...(kept?.by ?? []).filter(version => version !== copy.version)].slice(0, VERSIONS_KEPT)
+  if (!kept?.by.includes(copy.version)) kept = null
   const age = kept ? now - kept.at : -1
   if (age < 0 || age >= (kept.ok ? CHECK_EVERY_MS : RETRY_MS)) {
     try {
       const { latest } = await check({ currentVersion: copy.version })
-      kept = { at: now, latest, ok: true }
+      kept = { at: now, latest, ok: true, by }
     } catch {
-      kept = { at: now, latest: kept?.latest ?? null, ok: false }
+      kept = { at: now, latest: kept?.latest ?? null, ok: false, by }
     }
     keep(file, kept)
   }

@@ -142,7 +142,7 @@ The pane runs only `node`, on the plugin's own script, through Claude Code's `$.
 | You press **Turn on** in the Frame's row, or type `/theoffice frame on` | `node <plugin>/scripts/dashboard.mjs --frame --detach --json` |
 | You press **New link**, or type `/theoffice frame new` | `node <plugin>/scripts/dashboard.mjs --frame --detach --new-link --json` |
 | You press **Turn off**, or type `/theoffice frame off` | `node <plugin>/scripts/dashboard.mjs --frame --stop --json` |
-| Is a newer version out? (every six hours; it goes to the network once a day at most) | `node <plugin>/scripts/office.mjs update --daily --json` |
+| Is a newer version out? (every six hours; it goes to the network once a day at most, and once when a new version first runs) | `node <plugin>/scripts/office.mjs update --daily --json` |
 | You press **⬆ Update to …**, or type `/theoffice update` | `node <plugin>/scripts/office.mjs update --install --json` |
 
 `office.mjs` itself runs `git` and `novi` as described above, and `claude plugin marketplace update` then `claude plugin update` for an update you asked for; and an export's `--open` hands the saved file to your system's opener (`open` on macOS, `xdg-open` on Linux, `start` on Windows), which shows it in your browser. `dashboard.mjs` starts the local server in the background (or finds the one already running), hands its page's address to the same opener, and prints that address. With `--frame` it starts, finds or stops the frame's server instead and answers where it stands in one line (whether it runs, and its addresses), which the pane checks before it draws any of it.

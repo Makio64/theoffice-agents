@@ -65,6 +65,29 @@ test('one look a day for the whole computer, an hour after one that failed, and 
   assert.equal(looks, 5)
 })
 
+test('a version just installed looks for itself: what an older copy kept may name a version that is no longer the newest', async t => {
+  const dir = scratch(t), cacheDir = path.join(dir, 'cache'), now = 1_800_000_000_000
+  const old = installed(dir, '2.1.0'), copy = installed(dir, '2.0.4')
+  let looks = 0, answer = async () => ({ latest: '2.0.4' })
+  const look = (root, at) => dailyCheck({ root, cacheDir, env: {}, now: at, check: async () => { looks++; return answer() } })
+  fs.mkdirSync(cacheDir)
+  fs.writeFileSync(path.join(cacheDir, KEPT), JSON.stringify({ at: now, latest: '2.1.0', ok: true })) // as 2.0.4 and older kept it
+  assert.deepEqual(await look(copy, now + 1000), { current: '2.0.4', latest: '2.0.4', available: false })
+  assert.equal(looks, 1)
+  await look(old, now + 2000)
+  for (const root of [copy, old, copy, old]) assert.equal((await look(root, now + CHECK_EVERY_MS)).available, false)
+  assert.equal(looks, 2, 'sessions of both versions then share one look a day')
+
+  answer = async () => { throw new Error('offline') }
+  const next = installed(dir, '2.0.5')
+  fs.writeFileSync(path.join(cacheDir, KEPT), JSON.stringify({ at: now, latest: '2.1.0', ok: true, by: ['2.0.4'] }))
+  assert.deepEqual(await look(next, now + 1000), { current: '2.0.5', latest: null, available: false }, 'offline, it offers nothing it did not see itself')
+  await look(next, now + 1000 + RETRY_MS - 1)
+  assert.equal(looks, 3)
+  answer = async () => ({ latest: '2.0.6' })
+  assert.equal((await look(next, now + 1000 + RETRY_MS)).available, true)
+})
+
 test('the claude program: the session\'s own, then the PATH, then the newest the Claude app keeps', { skip: process.platform === 'win32' }, t => {
   const home = scratch(t)
   const find = env => findClaude({ env, home, platform: 'darwin' })
