@@ -99,6 +99,16 @@ test('a second of a scene is one picture: a card saves as it was seen', () => {
   }
 })
 
+test('in the credits nobody walks on air: the cast and the helpers stay on the roof, from one stair hut to the other', (t) => {
+  const { put2 } = Sheet.prototype, roof = 263, seen = []
+  t.after(() => Object.assign(Sheet.prototype, { put2 }))
+  Sheet.prototype.put2 = function (sprite, x, y, o) { if (y > roof - 40 && y < roof && o?.a !== 0) seen.push([x, x + sprite.w / 2]); return put2.call(this, sprite, x, y, o) }
+  const g = new Sheet()
+  for (const data of Object.values(YEARS)) for (let s = 0; s < 24; s += 0.1) frame(g, 'credits', s, stateFor(data, 'credits'))
+  assert.ok(seen.length > 1000)
+  assert.deepEqual(seen.filter(([from, to]) => from < 24 || to > 216), [], 'the roof is 28 to 212 wide, its coping a little more')
+})
+
 test('the scenes ask only for sprites that are baked, and every agent has its own', (t) => {
   const { put2, tile } = Sheet.prototype
   t.after(() => Object.assign(Sheet.prototype, { put2, tile }))

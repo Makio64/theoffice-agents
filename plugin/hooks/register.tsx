@@ -197,7 +197,11 @@ const MENU_LAPSE = 'lapse'
 const MENU_EXPORT = 'export' // and the Month's export row, under its strip
 const MENU_FRAME = 'frame-row' // and the Frame's row, under the tabs while its panel is on screen
 const MENU_RECAP = 'recap-row' // and the Recap's, while it is told in the pane
-const RECAP_VIEW = 'recap-view' // the recap's own Client, whose arrows turn its cards
+const RECAP_VIEW = 'recap-view' // the recap's own Client, whose arrows, lamps and keys turn its cards
+// What of the pane the recap may fill, so that its lamps are seen without a scroll: a row of the desktop's is about 19.5
+// CSS px, its two menus and the gap under them take five, and a line over or under them two each
+const ROW_PX = 19.5
+const RECAP_ROWS_OVER = 5
 const MAX_PAGES = 6 // pages of the past kept for a press back to them, the last read
 // A progress file older than this belongs to a run that stopped: it says nothing any more
 const PROGRESS_STALE_MS = 10_000
@@ -2259,6 +2263,16 @@ async function turnCard($: EngineInterface, step: number): Promise<void> {
   })
 }
 
+/** The card at `index`, as its lamp says: one the year on screen has, only while the recap is told, not shared. */
+async function toCard($: EngineInterface, index: unknown): Promise<void> {
+  const held = await read($, recapYear)
+  await update($, recapPanel, at => {
+    const count = at && held?.year === at.year ? held.cards.length : 0
+    if (!at || at.share !== null || typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= count) return at
+    return { ...at, index }
+  })
+}
+
 /** Another year, when there can be one (from 2000 to this year), read once the person stops at it. */
 async function turnYear($: EngineInterface, step: number): Promise<void> {
   const now = new Date(await $.clock.now()).getFullYear()
@@ -2289,6 +2303,28 @@ async function answerRecap($: EngineInterface, id: string): Promise<void> {
     else if (id === 'save' || id === 'X' || id === 'LinkedIn') await filmRecap($, id)
   } catch (error) {
     $.ui.log(`theoffice: could not answer the recap's row (${errorText(error)})`, { to: 'debug' })
+  }
+}
+
+/**
+ * What the recap itself posts (hooks/recap.tsx), checked here: the card before or after (`{ step }`, an arrow's), one by its
+ * place (`{ card }`, a lamp's), or a key it has no use for (`{ key }`): while it has the keyboard the pane's own hotkeys
+ * do not hear theirs, so it does here what the Button of that letter or digit would. Anything else is nothing.
+ */
+async function heedRecap($: EngineInterface, data: unknown): Promise<void> {
+  const { step, card, key } = data !== null && typeof data === 'object' && !Array.isArray(data) ? (data as { step?: unknown; card?: unknown; key?: unknown }) : {}
+  try {
+    if (step === 1 || step === -1) return await answerRecap($, step === 1 ? 'next' : 'prev')
+    if (card !== undefined) return await toCard($, card)
+    if (typeof key !== 'string' || (await read($, recapPanel)) === null) return
+    const view = TABS.find(t => t.hotkey === key)?.view
+    if (view) await selectTab($, view)
+    else if (key === ZOOM_HOTKEY) await toggleZoom($)
+    else if (key === FRAME_HOTKEY) await toggleFrame($)
+    else if (key === RECAP_HOTKEY) await toggleRecap($)
+    else for (const [id, letter] of Object.entries(RECAP_HOTKEYS)) if (letter === key) await answerRecap($, id)
+  } catch (error) {
+    $.ui.log(`theoffice: could not answer the recap (${errorText(error)})`, { to: 'debug' })
   }
 }
 
@@ -3624,11 +3660,10 @@ export const register: Register = on => {
     return heard
   })
 
-  // The recap itself posted a click of an arrow beside its card (hooks/recap.tsx): the card before, or the one after
+  // The recap itself posted a click of an arrow beside its card or of a lamp under it, or a key (hooks/recap.tsx)
   on('ui.message', { requestId: PANE, element: RECAP_VIEW }, async ($, e, next) => {
     const heard = await next(e)
-    const step = e.data !== null && typeof e.data === 'object' && !Array.isArray(e.data) ? (e.data as { step?: unknown }).step : undefined
-    if (step === 1 || step === -1) void answerRecap($, step === 1 ? 'next' : 'prev')
+    void heedRecap($, e.data)
     return heard
   })
 
@@ -4031,8 +4066,10 @@ async function recapTree($: EngineInterface, e: RenderInput<'Pane'>, columns: nu
   // each Client is written as h('Client', …) with its fixed module, so a reader of the source sees which code loads
   const tabsProps: MenuProps = { row: MENU_TABS, keys: tabKeys(view, isQuiet, isZoomed, 'recap'), width, joined: true }
   const rowProps: MenuProps = { row: MENU_RECAP, keys: rowKeys, width, joined: false, under: true, prompt: recapLed(at, held) }
+  const rowsOver = RECAP_ROWS_OVER + (saved && at.share !== null ? 2 : 0) + ((await read($, newVersion)) ? 2 : 0)
   const recapProps: RecapPaneProps = {
     year: at.year, index: at.index, share: at.share, isNamed: at.isNamed, isOver: at.year < now, width,
+    room: Math.max(0, Math.round(((e.props.scroll?.bodyRows || 0) - rowsOver) * ROW_PX)),
     art, data: own?.data ?? null, rev: own?.rev ?? 0, trouble: own?.data ? null : trouble, isEmpty: own !== null && own.data === null && !own.isPartial,
   }
   menus.set(e.surface, { tabs: tabsProps, recap: rowProps })

@@ -1,6 +1,6 @@
 {
   "name": "theoffice",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "A little pixel-art office of your coding agents across all your accounts (Claude as Clawd; Codex, Gemini, Cursor, Kimi and Grok as their own characters), showing how many are doing what, per project — live and over today/week/month.",
   "private": true,
   "type": "module",

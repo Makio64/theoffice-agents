@@ -4402,11 +4402,25 @@ test('on the desktop the Recap key tells the year in the pane: read in two goes,
 
   // the region: two pictures one over the other, drawn by the module from the year
   await ui.resize({ columns: 100, rows: 46, in: 'recap-view' })
-  await w.clock.advance(200)
+  for (let i = 0; i < 4; i++) await ui.advance(16)
   const drawn = await ui.findAll({ type: 'Svg', in: 'recap-view' })
   expect(drawn).toHaveLength(2)
-  expect(String(drawn[1]?.props.source)).toMatch(/^<svg [^>]*width="900".*data:image\/png;base64,/s)
-  expect(String(drawn[1]?.props.alt)).toMatch(new RegExp(`^Your Agent Recap of 2026, card 1 of ${RECAP.cards.length}\\. `))
+  for (const picture of drawn) expect(String(picture.props.source)).toMatch(/^<svg [^>]*width="900".*data:image\/png;base64,/s)
+  expect(String(drawn[0]?.props.alt)).toMatch(new RegExp(`^Your Agent Recap of 2026, card 1 of ${RECAP.cards.length}\\. `))
+  expect(drawn[1]?.props.alt).toBe('') // one of them speaks
+  // they take turns, a tick each: the one that comes up is the one that was put in, unseen, a tick before
+  const look = async () => {
+    const [one, other] = (await ui.findAll({ type: 'Svg', in: 'recap-view' })).map(p => String(p.props.source))
+    const isOver = (await ui.find({ key: 'over', in: 'recap-view' }))?.props.display === 'flex'
+    return isOver ? { seen: other, next: one } : { seen: one, next: other }
+  }
+  let last = await look()
+  for (let i = 0; i < 30; i++) {
+    await ui.advance(16)
+    const now = await look()
+    expect(now.seen).toBe(last.next)
+    last = now
+  }
 
   // the row, its hotkeys, the arrows beside the card; never before the first, and past the last the first again
   await ui.resize({ columns: 100, rows: 2, in: 'recap-row' })
@@ -4419,13 +4433,39 @@ test('on the desktop the Recap key tells the year in the pane: read in two goes,
   await ui.pointer({ type: 'down', x: 84, y: 23, button: 'left', in: 'recap-view' }) // the arrow at the card's right
   await w.clock.settle()
   expect((await peek($)).recap?.index).toBe(1)
-  for (const data of [{ step: 7 }, { step: '1' }, [1], null, { row: 'recap-row', id: 'next' }]) await ui.post(data as JsonValue, { in: 'recap-view' })
+  for (const data of [{ step: 7 }, { step: '1' }, [1], null, { row: 'recap-row', id: 'next' }, { card: RECAP.cards.length }, { card: -1 }, { card: 0.5 }, { card: '3' }, { key: 7 }, { key: 'left' }, { key: '9' }]) await ui.post(data as JsonValue, { in: 'recap-view' })
   for (const data of [{ row: 'tabs', id: 'next' }, { row: 'recap-row', id: 'save' }, { row: 'recap-row', id: 'card' }]) await ui.post(data, { in: 'recap-row' })
   expect((await peek($)).recap).toEqual({ year: 2026, index: 1, share: null, isNamed: false })
   for (let i = 1; i < RECAP.cards.length - 1; i++) await ui.press({ key: 'recap-next' })
   expect((await menuOf(ui, 'recap-row'))!.keys.find(k => k.id === 'next')?.label).toBe('Replay')
   await ui.press({ key: 'recap-next' })
   expect((await peek($)).recap?.index).toBe(0)
+
+  // the numbered lamps under the card go to theirs, and the keys do as in the browser: the last card is the end
+  const index = async () => { await w.clock.settle(); return (await peek($)).recap?.index }
+  const end = RECAP.cards.length - 1
+  for (const lamp of [4, end, 0]) {
+    await ui.pointer({ type: 'down', x: Math.round(((lamp - end / 2) * 34 / 875 + 0.5) * 100.5 - 0.5), y: 43, button: 'left', in: 'recap-view' })
+    await ui.pointer({ type: 'up', x: 0, y: 43, button: 'left', in: 'recap-view' })
+    expect(await index()).toBe(lamp)
+  }
+  for (const [key, to] of [['left', 0], ['right', 1], ['right', 2], ['left', 1], ['end', end], ['right', end], ['home', 0]] as const) {
+    await ui.key({ key, in: 'recap-view' })
+    expect([key, await index()]).toEqual([key, to])
+  }
+  // while it has the keyboard, the pane's hotkeys go on working; one held with Cmd is the app's
+  await ui.key({ key: 'n', in: 'recap-view' })
+  expect(await index()).toBe(1)
+  await ui.key({ key: 's', in: 'recap-view' })
+  await ui.key({ key: 'right', in: 'recap-view' })
+  await ui.post({ card: 3 }, { in: 'recap-view' }) // nothing turns while it is shared
+  expect((await peek($)).recap).toEqual({ year: 2026, index: 1, share: 'what', isNamed: false })
+  await ui.key({ key: 'b', in: 'recap-view' })
+  await ui.key({ key: 'z', in: 'recap-view' })
+  expect((await menuOf(ui, 'tabs'))!.keys.find(k => k.id === 'zoom')?.isOn).toBe(true)
+  await ui.key({ key: 'z', in: 'recap-view' })
+  await ui.key({ key: 'p', in: 'recap-view' })
+  expect(await index()).toBe(0)
 
   // leafing through the years reads only the one stopped at; this year is the last there is
   const runs = recapRuns(w).length
@@ -4449,12 +4489,12 @@ test('on the desktop the Recap key tells the year in the pane: read in two goes,
   const read = recapRuns(w).length
   await ui.press({ key: 'recap-back' })
   expect(await peek($)).toMatchObject({ recap: null, tab: 'week' })
-  for (const away of ['recap', 'frame', 'tab-month']) {
+  for (const away of ['recap', 'frame', 'tab-month', 'r', 'f', '4']) {
     await ui.press({ key: 'recap' })
     await w.clock.advance(1_000)
     await w.clock.settle()
     expect((await peek($)).recap?.year).toBe(2026)
-    await ui.press({ key: away })
+    await (away.length > 1 ? ui.press({ key: away }) : ui.key({ key: away, in: 'recap-view' }))
     await w.clock.settle()
     expect((await peek($)).recap).toBe(null)
   }

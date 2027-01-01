@@ -167,7 +167,7 @@ The pane also reads, with Claude Code's own file calls (`$.fs`), the collector's
 - `prompt.submit`, `turn.complete`: ask the pane to look for new activity a moment later. They never read your prompt or Claude's reply, and pass both on unchanged.
 - `command.run` (`/theoffice`): opens or closes the pane; in a terminal, or with `browser`, opens The Office in your browser instead; with `frame`, shows where the frame stands, and turns it on, off or gives it a new link only with `on`, `off` or `new` after it.
 - `ui.render`: draws the pane, and the **🏢 Open The Office** button above the prompt while the pane is closed.
-- `ui.message`: a click on the pixel menu (`hooks/menu.tsx`: the tabs, the switches, the Frame's and the Recap's rows), the page strip (`hooks/period.tsx`) or an arrow of the Recap (`hooks/recap.tsx`), the views drawn inside the pane.
+- `ui.message`: a click on the pixel menu (`hooks/menu.tsx`: the tabs, the switches, the Frame's and the Recap's rows), the page strip (`hooks/period.tsx`) or an arrow or a numbered floor of the Recap, or a key pressed while it has the keyboard (`hooks/recap.tsx`), the views drawn inside the pane.
 - `ui.close`: notes that you closed the pane.
 
 ### Three files that aren't code

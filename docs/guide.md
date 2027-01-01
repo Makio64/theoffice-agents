@@ -283,7 +283,7 @@ The dashboard plays current activity on first open, then remembers which interac
 
 In January, Recap opens on the year that just ended.
 
-In the Claude desktop app, **Recap** tells the year in the pane, under a row of its own: **Previous** and **Next** turn the cards, as do the arrows beside the picture, and the years next to them change the year. Move over a card or click it to play with it. The guesses, the posters and **Stats & notes** are in the browser's recap only. A terminal, VS Code and mobile open that one.
+In the Claude desktop app, **Recap** tells the year in the pane, under a row of its own: **Previous** and **Next** turn the cards, and the years next to them change the year. The arrows beside the picture turn the cards too, and a numbered floor under it goes straight to its card. Once you've clicked the recap, the left and right arrow keys, **Home** and **End** work as in the browser. Move over a card or click it to play with it. The guesses, the posters and **Stats & notes** are in the browser's recap only. A terminal, VS Code and mobile open that one.
 
 If you're using the native dashboard in an embedded panel, choose **Open in Browser** from the menu bar or run `npm run dashboard` in the project folder to access Recap.
 

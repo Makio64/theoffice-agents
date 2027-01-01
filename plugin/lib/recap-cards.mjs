@@ -763,6 +763,7 @@ function key(g, x, y, w, h, c, t, seed, hit, won) {
 
 // ---- the credits: they roll on the big screen over the office's sign, the cast bows, and rockets go up
 
+const STAIRS = [39, 201] // the doors of the roof's two stair huts
 const credits = {
   done: 4.4,
   paint(g, t, state) {
@@ -793,14 +794,22 @@ const credits = {
     // the cast in a row for its bow, the light on it, the helpers running in at the front
     const cast = crew.slice(0, 6), pitch = Math.min(38, 170 / cast.length), from = 120 - pitch * (cast.length - 1) / 2
     g.shape([[34, roof], [206, roof], [190, roof - 34], [50, roof - 34]], '#ffe2a0', 0.1, 1)
+    // all of them come up the stairs: a hut at either end of the roof, whose door they step out of
+    g.put2(S['rf-antenna'], 183, roof - 23)
+    g.put2(S['rf-hut'], STAIRS[0] - 9, roof - 17); g.put2(S['rf-hut'], STAIRS[1] - 13, roof - 17, { flip: 22 })
     cast.forEach((id, i) => {
-      const k = ease.out(span(t, 1 + i * 0.12, 1.8 + i * 0.12)), px = lerp(i < cast.length / 2 ? -40 : W + 20, from + i * pitch - 12, k)
-      const turn = Math.floor((t - 2) / 2.4) % 2
-      person(g, id, px, roof - 15, k < 1 ? act.walk(t, i, 9) : turn ? act.cheer(t, 0) : { ...act.bow(t * 1.3), arms: ['out', 'out'] }, { ground: true, flip: i >= cast.length / 2 })
+      const left = i < cast.length / 2, out = 1 + (left ? cast.length / 2 - i : i - cast.length / 2) * 0.16, k = ease.out(span(t, out, out + 0.8))
+      if (!k) return
+      const px = lerp(STAIRS[left ? 0 : 1], from + i * pitch, k) - 12, turn = Math.floor((t - 2) / 2.4) % 2
+      person(g, id, px, roof - 15, k < 1 ? act.walk(t, i, 9) : turn ? act.cheer(t, 0) : { ...act.bow(t * 1.3), arms: ['out', 'out'] }, { ground: true, flip: !left, a: clamp((t - out) * 6) })
     })
     tower(g, roof, 2, { windows: (s, i, f, wy) => { if (rnd(i, f + 90) < 0.75) lightWindow(s, i, wy, ['#ffd36b', '#ffc25c', '#8fe3ff'][i % 3], { what: inside(i, f) }) } })
-    g.put2(S['rf-tower'], 32, roof - 24); g.put2(S['rf-antenna'], 196, roof - 23)
-    for (let i = 0; i < 9; i++) { const u = ((t * 16 + i * 31) % 280) - 20; if (t > 1.6) mini(g, crew[i % crew.length], u, roof - 6 - (Math.floor(t * 8 + i) % 2), { a: clamp((t - 1.6) * 2) }) }
+    // the helpers run across the front, one after the other, out of a hut and into the other, from either end by turns
+    const run = STAIRS[1] - STAIRS[0]
+    for (let i = 0; i < 9; i++) {
+      const far = (t - 1.6) * 20 - i * run / 9, u = far % run
+      if (far > 0) mini(g, crew[i % crew.length], (i % 2 ? STAIRS[1] - u : STAIRS[0] + u) - 5, roof - 6 - (Math.floor(t * 8 + i) % 2), { a: clamp(Math.min(u, run - u) / 5) })
+    }
     // a rocket of the reader's own, from wherever the sky was touched
     spot(state, 'sky', 0, 0, W, 262)
     for (const tap of state.play?.taps ?? []) {
