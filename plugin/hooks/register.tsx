@@ -46,6 +46,7 @@
 // tool and file; the counts and shares of what they did) is redrawn at most once a minute (ACTIVITY_MS). So an office where nothing happens is redrawn when the hour
 // turns or a desk's time crosses a step (10 minutes, 1, 3 or 12 hours, a day); one where agents work about once a
 // minute, and at once when a desk arrives, leaves, raises its hand, finishes its turn, goes on a break or a meeting moves on.
+// The Month holds its drawing longer (MONTH_HOLD_MS).
 //
 // Engine rules this file keeps (measured on 2.1.308): `$` and `on` are spelled literally and `$` is only handed to
 // functions declared at the top of this file; Text holds no ANSI, so colors travel as props; a render hook never
@@ -99,6 +100,11 @@ const REANCHOR_MS = 60_000
 // redrawn at most this often, so watching agents work reloads the frame about once a minute, not on every call (a
 // busy hour here had 931). Anything else that moves on the floor is drawn at once.
 const ACTIVITY_MS = 60_000
+// The Month looks back over two months, yet every session, intern or commit of any agent moves one of its counts, and a
+// desk opening or closing shifts its projects' colors: with many agents at work each run drew it anew, and the frame
+// blinked every 30 s. On screen its drawing is replaced at most this often (about how often its totals step on), or when
+// the day turns; another page, coming back to the tab or a press of the Zoom draws the newest facts at once.
+const MONTH_HOLD_MS = 600_000
 // After a change, Today and Month run again no sooner than this after their last run started (a month run takes ~1.7 s
 // of CPU, and working agents change something every few seconds): a change inside the gap runs once at its end. A page
 // of the past never runs again by itself: its days are over.
@@ -1114,12 +1120,15 @@ function isNewDrawing(source: 'all' | NowRange, facts: OfficeFacts, now: number)
  * Whether `facts` would replace a pixel drawing on screen at `now`. Drawn at its width with its clocks phased from the
  * same moment, the same facts within a 10-minute window give the same string (lib/svg.mjs `liveClock`). When the string
  * differs only in what busy desks are doing or in the tool-call counts (their drawings calm, calmFacts, are the same),
- * it is replaced only once the one on screen is ACTIVITY_MS old: those change with every tool call.
+ * it is replaced only once the one on screen is ACTIVITY_MS old: those change with every tool call. The Month's, whatever
+ * moved in it, only once MONTH_HOLD_MS old, on another day or on another page.
  */
 function pixelMoved(drawn: PixelDrawing, facts: OfficeFacts, now: number): boolean {
   if (drawn.compared?.facts !== facts) drawn.compared = { facts, isSame: pixelSvg(facts, drawn.view, drawn.width, drawn.clockAt, drawn.isQuiet, drawn.isZoomed) === drawn.plain }
   const seen = drawn.compared
   if (seen.isSame) return false
+  const isSamePage = facts.range.back === drawn.facts.range.back && facts.now.local_date === drawn.facts.now.local_date
+  if (drawn.view === 'month' && isSamePage) return now - drawn.at >= MONTH_HOLD_MS
   if (now - drawn.at >= ACTIVITY_MS) return true
   if (seen.isCalm === undefined) {
     drawn.calm ??= pixelSvg(calmFacts(drawn.facts), drawn.view, drawn.width, drawn.clockAt, drawn.isQuiet, drawn.isZoomed)
@@ -3422,7 +3431,8 @@ async function paneTree($: EngineInterface, e: RenderInput<'Pane'>, columns: num
     if (range === 'month' && today) {
       const { data, lines, alt } = await monthInProgress($, today, false)
       const source = safely(() => renderMonthPreview(data, { width: svgWidth(columns), night: latest.all?.now.is_night === true }), '')
-      if (source) return waitingRoom(Box, Text, tabs, lines, controls, <Svg source={source} alt={alt} isInteractive {...svgBox(source)} />)
+      // an image, not a frame: its counts move twice a second while the run reads, and each new source would blink a frame
+      if (source) return waitingRoom(Box, Text, tabs, lines, controls, <Svg source={source} alt={alt} {...svgBox(source)} />)
     }
     // the room where the surface draws pixel art, the same drawing for the whole wait
     const room = roomSource(waitOf(range), svgWidth(columns))

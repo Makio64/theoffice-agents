@@ -1933,6 +1933,8 @@ test('Month opens on the week, fills the calendar as sessions and Git arrive, th
   await w.clock.advance(100)
   const calendar = await sourceOf(ui)
   expect(calendar).toContain('data-month-preview="1"')
+  // an image: a frame would blink with every count
+  expect((await ui.find({ type: 'Svg' }))?.props.isInteractive).toBeUndefined()
   expect(calendar).toContain('Sessions 163')
   expect(calendar).not.toContain('data-loading=')
   const preview = { today: TODAY_DATE, files: 200, sessions: 184, subagents: 26, prompts: 864, minutes: 41_000, days: { '2026-09-14': 240 } }
@@ -1967,6 +1969,7 @@ test('Month opens on the week, fills the calendar as sessions and Git arrive, th
   release()
   await w.clock.settle()
   expect(await sourceOf(ui)).not.toContain('data-month-preview=')
+  expect((await ui.find({ type: 'Svg' }))?.props.isInteractive).toBe(true)
   expect(await sourceOf(ui)).toContain('SEPTEMBER – OCTOBER 2026')
   expect(await ui.find({ key: 'waiting' })).toBeUndefined()
   w.fsCalls.length = 0
@@ -2265,6 +2268,53 @@ test('while agents work, the Month tab runs its collector at most every 30 s, To
   // 30 s of changes: one run every 10 s at most (the heartbeat at 60 s may add one)
   expect(runsOf(w, 'today').length - days).toBeLessThanOrEqual(4)
   expect(runsOf(w, 'today').length - days).toBeGreaterThanOrEqual(2)
+  await ui.unmount()
+})
+
+test('the Month on screen keeps its drawing while sessions start and desks come and go: a new one after 10 minutes, on another day, or on coming back to the tab', WITH_PEEK, async ($, on) => {
+  const w = engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(command('open'))
+  await w.clock.settle()
+  const ui = await $.ui.mount(pane('desktop', 100))
+  await ui.press({ key: 'tab-month' })
+  await w.clock.settle()
+  const source = await sourceOf(ui)
+  // `n` more sessions, and on every other run a desk on a project of its own
+  const later = (n: number, date = TODAY_DATE): Answer => {
+    const visitor = { ...MONTH.live.desks[0]!, project: 'passing-by' }
+    const desks = n % 2 ? [visitor, ...MONTH.live.desks] : MONTH.live.desks
+    return { exitCode: 0, stdout: JSON.stringify({
+      ...MONTH, now: { ...MONTH.now, local_date: date }, live: { ...MONTH.live, desks }, totals: { ...MONTH.totals, sessions: MONTH.totals.sessions + n },
+    }) }
+  }
+  const sessions = (n: number) => `${MONTH.totals.sessions + n} sessions`
+  expect(source).toContain(sessions(0))
+
+  for (let n = 1; n <= 9; n++) {
+    w.ranges.month = later(n)
+    await w.clock.advance(60_000)
+    expect(await sourceOf(ui)).toBe(source)
+  }
+  expect(runsOf(w, 'month')).toHaveLength(10) // it still reads: the newest facts wait for the next drawing
+  w.ranges.month = later(10)
+  await w.clock.advance(60_000)
+  const next = await sourceOf(ui)
+  expect(next).toContain(sessions(10))
+
+  w.ranges.month = later(11)
+  await w.clock.advance(60_000)
+  expect(await sourceOf(ui)).toBe(next)
+  await ui.press({ key: 'tab-week' })
+  await w.clock.settle()
+  await ui.press({ key: 'tab-month' })
+  await w.clock.settle()
+  const back = await sourceOf(ui)
+  expect(back).toContain(sessions(11))
+
+  w.ranges.month = later(12, '2026-10-27')
+  await w.clock.advance(60_000)
+  expect(await sourceOf(ui)).toContain(sessions(12))
   await ui.unmount()
 })
 

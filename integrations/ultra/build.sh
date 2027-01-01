@@ -60,8 +60,8 @@ case "${1:-desktop}" in
   <key>CFBundleIdentifier</key><string>io.makio.theoffice.desktop</string>
   <key>CFBundleName</key><string>The Office Ultra</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.0.0</string>
-  <key>CFBundleVersion</key><string>20000</string>
+  <key>CFBundleShortVersionString</key><string>2.0.1</string>
+  <key>CFBundleVersion</key><string>20001</string>
   ${icon_plist}
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>

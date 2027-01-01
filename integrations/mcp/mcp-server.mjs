@@ -15,7 +15,7 @@ const ranges = ['yesterday', 'week', 'month']
 export const OFFICE_UI = 'ui://theoffice/dashboard.html'
 const MIME = 'text/html;profile=mcp-app'
 const versions = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
-const identity = { name: 'theoffice', version: '2.0.0', title: 'The Office' }
+const identity = { name: 'theoffice', version: '2.0.1', title: 'The Office' }
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 // Where a host lists The Office (Codex's sidebar and its entrypoints): the plugins' icon, inlined so no file is served.
 // A copy with no icon (a test bundle) lists none.
