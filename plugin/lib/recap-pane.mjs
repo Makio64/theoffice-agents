@@ -56,7 +56,7 @@ function drawing(sheet, { width, room }, arrows, side, row) {
  *   art ({ atlas, kit } or null), data (the year as read, or null), rev (counts each time it lands), trouble, isEmpty
  */
 export function recapPane() {
-  const stage = new Sheet(), before = new Sheet(), after = new Sheet()
+  const stage = new Sheet(), before = new Sheet(), after = new Sheet(), picture = new Sheet(PICTURE.w, PICTURE.h)
   let on = { name: 'loading', clock: 0, state: { crew: MOVERS, play: untouched(), spots: [] } }
   let lift = null, deck = null, film = null, asked = null, dressed = false, told = '', due = true, last = 0, touched = 0, idle = 0, side = 0, over = -1, held = -1, waits = false
 
@@ -110,7 +110,7 @@ export function recapPane() {
     if (film) return film.at(film.clock)
     if (lift) ride(stage, lift.k, before, after, lift.dir, lift.words)
     else frame(stage, on.name, on.clock, on.state)
-    return framed(stage, deck?.crew ?? ['claude', 'codex'])
+    return framed(stage, picture)
   }
   function advance(dt) {
     if (film) film.clock = (film.clock + dt) % film.seconds

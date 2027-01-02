@@ -839,9 +839,9 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   }
   /** The card that is on as a film shows it: its picture at a second, or whole (null). */
   function scene() {
-    const item = tracks[index], art = new Sheet(), whole = SCENES[item.id].done, crew = crewOf(data)
+    const item = tracks[index], art = new Sheet(), whole = SCENES[item.id].done
     const state = { ...cardState(index, open()), play: { ...untouched(), at: null }, spots: [], still: false }
-    return (t) => { frame(art, item.id, t ?? whole, state); return framed(art, crew) }
+    return (t) => { frame(art, item.id, t ?? whole, state); return framed(art) }
   }
   /** Plays it in the sheet. */
   function roll(dt) {
@@ -858,7 +858,7 @@ export function openRecap(kit, fetchYear, currentYear, { saves = true, first = c
   function shared(to, k = EXPORT) {
     const n = whole ? tracks.length - 1 : index, item = tracks[n], art = new Sheet(), at = on.name === item.id ? clock() : 0
     frame(art, item.id, Math.max(SCENES[item.id].done, at), { ...cardState(n, open()), still: true })
-    return enlarged(to, framed(art, crewOf(data)), k)
+    return enlarged(to, framed(art), k)
   }
   const plain = document.createElement('canvas')
   plain.width = PICTURE.w

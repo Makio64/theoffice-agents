@@ -57,13 +57,14 @@ function figure(id, { arms = REST, lift = [0, 0], eyes = [0, 0], shut = false, l
     }
     arms.forEach((shape, side) => {
       if (!shape) return
-      const c = who.arm[side] ?? who.arm[0]
-      for (const [x, y, w, h] of ARM[shape]) {
+      // made of a few blocks but lit as one arm: down its outer side, and over the top of its hand alone
+      const c = who.arm[side] ?? who.arm[0], hand = ARM[shape].length - 1
+      ARM[shape].forEach(([x, y, w, h], i) => {
         const l = side ? 25 - x - w : x, t = y + sink - lift[side]
         s.rect(l, t, w, h, c)
         if (side) s.rect(l, t, w, h, '#120a26', 0.26)
-        else { s.rect(l, t, w, 1, '#ffe9c8', 0.24); s.rect(l, t, 1, h, '#c4f0ff', 0.3) }
-      }
+        else { if (i === hand) s.rect(l, t, w, 1, '#ffe9c8', 0.24); s.rect(l, t, 1, h, '#c4f0ff', 0.3) }
+      })
     })
     const far = who.reach
     const ex = clamp(eyes[0], -far, far), ey = clamp(eyes[1], -far, far)

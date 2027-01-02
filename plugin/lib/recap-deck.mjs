@@ -31,5 +31,5 @@ export function deckOf(year, kit, { named = true } = {}) {
 /** One card's film as it is shared: `at(t)` paints its picture at second `t` in the office's window frame, or the card as it ends (null). */
 export function cardFilm(deck, id) {
   const n = Math.max(0, deck.tracks.findIndex((track) => track.id === id)), track = deck.tracks[n], state = deck.state(n), art = new Sheet()
-  return { index: n, id: track.id, at(t) { frame(art, track.id, t ?? SCENES[track.id].done, state); return framed(art, deck.crew) } }
+  return { index: n, id: track.id, at(t) { frame(art, track.id, t ?? SCENES[track.id].done, state); return framed(art) } }
 }

@@ -55,10 +55,10 @@ export function mix(a, b, k) {
   const f = Math.round(clamp(k) * 256)
   return over(a, b, f)
 }
-// b over a, `f` of 256
+// b over a, `f` of 256 (in whole numbers of 32 bits, which is what a slow core is quickest at)
 function over(a, b, f) {
   const i = 256 - f
-  return (0xff000000 | ((b & 0xff00ff) * f + (a & 0xff00ff) * i) >>> 8 & 0xff00ff | ((b & 0xff00) * f + (a & 0xff00) * i) >>> 8 & 0xff00) >>> 0
+  return (0xff000000 | (Math.imul(b & 0xff00ff, f) + Math.imul(a & 0xff00ff, i)) >>> 8 & 0xff00ff | (Math.imul(b & 0xff00, f) + Math.imul(a & 0xff00, i)) >>> 8 & 0xff00) >>> 0
 }
 // light on a pixel: what is left to full brightness, lit by `f` of 256 of the color, so lights add up without burning out
 function lit(a, b, f) {
@@ -68,6 +68,7 @@ function lit(a, b, f) {
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16)
 const PLAIN = {}
+const cuts = [] // shape()'s own, row after row
 
 // ---------------------------------------------------------------- the buffer
 
@@ -120,14 +121,27 @@ export class Sheet {
   }
 
   rect(x, y, w, h, c, a = 1, mode = 0) {
+    // (called ten thousand times a picture, most of them for a letter's row)
+    const { box, px, w: row } = this
     x = Math.round(x) + this.ox; y = Math.round(y) + this.oy
-    const [l, t, r, b] = this.box
-    const x0 = Math.max(l, x), y0 = Math.max(t, y), x1 = Math.min(r, x + Math.round(w)), y1 = Math.min(b, y + Math.round(h))
-    if (x1 <= x0 || y1 <= y0 || a <= 0) return
-    c = ink(c)
-    const f = Math.round(a * 256)
-    if (f >= 256 && !mode) { for (let j = y0; j < y1; j++) this.px.fill(c, j * this.w + x0, j * this.w + x1); return }
-    for (let j = y0; j < y1; j++) for (let i = j * this.w + x0, e = j * this.w + x1; i < e; i++) this.put(i, c, f, mode)
+    const x0 = x > box[0] ? x : box[0], y0 = y > box[1] ? y : box[1], x1 = Math.min(box[2], x + Math.round(w)), y1 = Math.min(box[3], y + Math.round(h))
+    if (!(x1 > x0 && y1 > y0 && a > 0)) return
+    if (typeof c !== 'number') c = ink(c)
+    const f = Math.round(a * 256), wide = x1 - x0
+    if (f >= 256 && !mode) {
+      for (let j = y0; j < y1; j++) { const from = j * row + x0; if (wide > 12) px.fill(c, from, from + wide); else for (let i = from; i < from + wide; i++) px[i] = c }
+      return
+    }
+    // put(), written out for what is painted already: half of a scene's time goes here
+    const cr = (c & 255) * f, cg = (c >>> 8 & 255) * f, cb = (c >>> 16 & 255) * f, rb = Math.imul(c & 0xff00ff, f), gg = Math.imul(c & 0xff00, f), left = 256 - f
+    for (let j = y0; j < y1; j++) for (let i = j * row + x0, e = i + wide; i < e; i++) {
+      const d = px[i] | 0
+      if (d >>> 24 !== 255) this.put(i, c, f, mode)
+      else if (mode) {
+        const r = d & 255, g = d >>> 8 & 255, u = d >>> 16 & 255
+        px[i] = 0xff000000 | u + ((255 - u) * cb >> 16) << 16 | g + ((255 - g) * cg >> 16) << 8 | r + ((255 - r) * cr >> 16)
+      } else px[i] = 0xff000000 | (Math.imul(d & 0xff00ff, left) + rb | 0) >>> 8 & 0xff00ff | (Math.imul(d & 0xff00, left) + gg | 0) >>> 8 & 0xff00
+    }
   }
 
   dot(x, y, c, a = 1, mode = 0) { this.rect(x, y, 1, 1, c, a, mode) }
@@ -169,13 +183,14 @@ export class Sheet {
     for (const p of pts) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]) }
     y0 = Math.max(y0, this.box[1] - this.oy); y1 = Math.min(y1, this.box[3] - this.oy)
     for (let y = Math.ceil(y0 - 0.5); y + 0.5 < y1; y++) {
-      const cuts = []
-      for (let i = 0; i < pts.length; i++) {
-        const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length]
-        if ((ay <= y + 0.5) !== (by <= y + 0.5)) cuts.push(ax + (y + 0.5 - ay) / (by - ay) * (bx - ax))
+      // where the row cuts its sides, from left to right
+      let n = 0
+      for (let i = 0, p = pts[pts.length - 1]; i < pts.length; i++) {
+        const q = pts[i], ay = p[1], by = q[1]
+        if ((ay <= y + 0.5) !== (by <= y + 0.5)) { const cut = p[0] + (y + 0.5 - ay) / (by - ay) * (q[0] - p[0]); let k = n++; while (k > 0 && cuts[k - 1] > cut) { cuts[k] = cuts[k - 1]; k-- } cuts[k] = cut }
+        p = q
       }
-      cuts.sort((m, n) => m - n)
-      for (let i = 0; i + 1 < cuts.length; i += 2) {
+      for (let i = 0; i + 1 < n; i += 2) {
         const l = Math.ceil(cuts[i] - 0.5), e = Math.ceil(cuts[i + 1] - 0.5)
         if (e > l) this.rect(l, y, e - l, 1, c, a, mode)
       }
@@ -206,17 +221,18 @@ export class Sheet {
     const x0 = Math.max(l, x), y0 = Math.max(t, y), x1 = Math.min(r, x + s.w), y1 = Math.min(b, y + s.h)
     if (x1 <= x0 || y1 <= y0 || a <= 0) return
     const f = Math.round(a * 256), wash = tint === null ? 0 : ink(tint), wf = Math.round(by * 256), one = solid === null ? 0 : ink(solid)
-    const { px } = this, from = s.px
+    const { px } = this, from = s.px, step = flip ? -1 : 1, isSolid = f >= 256 && !mode, isOwn = solid === null && tint === null
     for (let j = y0; j < y1; j++) {
-      const row = (j - y) * s.w
-      for (let i = x0; i < x1; i++) {
-        let c = from[row + (flip ? s.w - 1 - (i - x) : i - x)]
+      let at = (j - y) * s.w + (flip ? s.w - 1 - (x0 - x) : x0 - x)
+      for (let to = j * this.w + x0, e = to + x1 - x0; to < e; to++, at += step) {
+        let c = from[at] | 0
+        if (!c) continue
         const op = c >>> 24
+        if (isOwn && isSolid && op === 255) { px[to] = c; continue }
         if (!op) continue
-        const to = j * this.w + i
         if (solid !== null) c = one
         else if (tint !== null) c = over(c, wash, wf)
-        if (op === 255 && f >= 256 && !mode) px[to] = (c | 0xff000000) >>> 0
+        if (op === 255 && isSolid) px[to] = c | 0xff000000
         else this.put(to, (c | 0xff000000) >>> 0, op === 255 ? f : Math.round((op + (op >> 7)) * f / 256), mode)
       }
     }
@@ -308,9 +324,11 @@ export class Sheet {
     x = Math.round(align === 'right' ? x - w : align === 'center' ? x - w / 2 : x)
     y = Math.round(y)
     const f = FACES[face]
-    const lay = (dx, dy, color) => {
+    const said = letters(words)
+    const lay = (dx, dy, painted) => {
+      const color = ink(painted)
       let at = x + dx
-      for (const ch of letters(words)) {
+      for (const ch of said) {
         if (ch === ' ') { at += f.space + f.gap + gap; continue }
         const g = glyph(face, ch)
         const rows = (list, left, top) => list.forEach((row, j) => {

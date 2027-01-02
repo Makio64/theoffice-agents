@@ -8,25 +8,18 @@ function crc(bytes, from, to) {
   for (let i = from; i < to; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8)
   return (c ^ 0xffffffff) >>> 0
 }
-function adler(bytes) {
-  let a = 1, b = 0
-  for (let i = 0; i < bytes.length;) {
-    for (const end = Math.min(i + 3800, bytes.length); i < end; i++) { a += bytes[i]; b += a }
-    a %= 65521; b %= 65521
-  }
-  return ((b << 16) | a) >>> 0
-}
-
 const steps = (count, flat, first) => { const out = []; for (let i = 0, at = first; i < count; i++) { const extra = i < flat * 2 ? 0 : (i >> (flat / 2)) - 1; out.push([at, extra]); at += 1 << extra } return out }
 // lengths by fours from 11 up, distances by twos from 5 up
 const LENGTHS = [...steps(28, 4, 3), [258, 0]], DISTANCES = steps(30, 2, 1)
 const LENGTH_OF = new Uint8Array(259), NEAR = new Uint8Array(257), FAR = new Uint8Array(257)
 LENGTHS.forEach(([from], i) => LENGTH_OF.fill(i, from))
 LENGTH_OF[258] = 28
+const LENGTH_FROM = Int32Array.from(LENGTHS, ([from]) => from), DISTANCE_FROM = Int32Array.from(DISTANCES, ([from]) => from)
 DISTANCES.forEach(([from], i) => { if (from <= 256) NEAR.fill(i, from); FAR.fill(i, Math.min(257, Math.ceil((from - 1) / 128))) })
 
 const SHIFT = 15, seen = new Int32Array(1 << SHIFT)
-let chain = new Int32Array(0), said = new Uint32Array(0)
+let chain = new Int32Array(0), said = new Int32Array(0), out = new Uint8Array(0)
+const ENOUGH = 24 // pixels said at once, past which nothing better is looked for
 
 /**
  * A code for symbols said `counts` times each, none longer than `most` bits: `{ bits, code }`, a symbol's length (0: never
@@ -72,44 +65,61 @@ function listed(all) {
 }
 
 /** `w` × `h` pixels (a Uint32Array as a canvas keeps them: red in the low byte), opaque, as the bytes of a PNG. */
-export function png(px, w, h) {
-  const stride = w * 3 + 1, raw = new Uint8Array(stride * h), out = new Uint8Array(raw.length + (raw.length >> 3) + 512)
-  for (let y = 0, i = 0, n = 0; y < h; y++) { i++; for (let x = 0; x < w; x++, n++) { const c = px[n]; raw[i++] = c & 255; raw[i++] = (c >> 8) & 255; raw[i++] = (c >> 16) & 255 } }
+export function png(pixels, w, h) {
+  // read as signed numbers, which a slow core compares quicker; and never unpacked into bytes, only said as such
+  const px = new Int32Array(pixels.buffer, pixels.byteOffset, w * h), length = (w * 3 + 1) * h, most = length + (length >> 3) + 512
+  if (said.length < length) { said = new Int32Array(length); chain = new Int32Array(w * h) }
+  if (out.length < most) out = new Uint8Array(most)
 
   // what there is to say: a byte, or (bit 31) a match, its length and its distance as the format splits them
-  if (said.length < raw.length) { said = new Uint32Array(raw.length); chain = new Int32Array(w * h) }
   const often = new Uint32Array(286), far = new Uint32Array(30)
-  let count = 0
+  let count = 0, a = 1, b = 0
   seen.fill(-1)
   for (let y = 0; y < h; y++) {
-    const row = y * w
+    const row = y * w, end = row + w
     said[count++] = 0; often[0]++
-    for (let x = 0; x < w;) {
-      const n = row + x, c = px[n], hash = (Math.imul(c, 0x9e3779b1) ^ Math.imul(x + 1 < w ? px[n + 1] : 0, 0x85ebca6b)) >>> (32 - SHIFT)
-      let older = chain[n] = seen[hash]
+    // the sum of all bytes, and the sum of its sums, as the format checks them
+    b += a
+    for (let n = row; n < end; n++) { const c = px[n]; a += c & 255; b += a; a += c >>> 8 & 255; b += a; a += c >>> 16 & 255; b += a }
+    a %= 65521; b %= 65521
+    for (let n = row; n < end;) {
+      const c = px[n], hash = (Math.imul(c, 0x9e3779b1) ^ Math.imul(n + 1 < end ? px[n + 1] : 0, 0x85ebca6b)) >>> (32 - SHIFT)
+      let older = seen[hash]
+      chain[n] = older
       seen[hash] = n
       // a match stays within its row and within the row it repeats: a row's first byte is not a pixel's
+      const room = Math.min(86, end - n)
       let best = 0, back = 0
-      for (let k = 0; k < 6; k++) {
-        const from = k === 0 ? n - 1 : k === 1 ? n - w : older
-        if (k > 1) { if (older < 0) break; older = chain[older] }
-        if (from < 0 || (k === 0 && !x) || px[from] !== c || (best && px[from + best] !== px[n + best])) continue
-        const fx = from % w, most = Math.min(86, w - x, k ? w - fx : 86), d = (n - from) * 3 + y - (from - fx) / w
+      if (n > row && px[n - 1] === c) { best = 1; while (best < room && px[n + best] === c) best++; back = 3 }
+      if (y && best < room && px[n - w] === c && px[n - w + best] === px[n + best]) {
+        let len = 1
+        while (len < room && px[n - w + len] === px[n + len]) len++
+        if (len > best && (len > 1 || w * 3 + 1 <= 1024)) { best = len; back = w * 3 + 1 }
+      }
+      // what was seen before those, when they say little
+      for (let k = 0; k < 4 && older >= 0 && best < ENOUGH; k++) {
+        const from = older
+        older = chain[older]
+        if (px[from] !== c || (best && px[from + best] !== px[n + best])) continue
+        const above = (from / w) | 0, last = Math.min(room, (above + 1) * w - from), d = (n - from) * 3 + y - above
         if (d > 32768) break
         let len = 1
-        while (len < most && px[from + len] === px[n + len]) len++
+        while (len < last && px[from + len] === px[n + len]) len++
         // a pixel alone costs as much far away as said again
         if (len > best && (len > 1 || d <= 1024)) { best = len; back = d }
       }
       if (!best) {
-        for (let i = n * 3 + y + 1, k = 0; k < 3; k++) often[said[count++] = raw[i + k]]++
-        x++
+        const red = c & 255, green = c >>> 8 & 255, blue = c >>> 16 & 255
+        said[count] = red; said[count + 1] = green; said[count + 2] = blue
+        often[red]++; often[green]++; often[blue]++
+        count += 3
+        n++
         continue
       }
       const size = best * 3, l = LENGTH_OF[size], d = back <= 256 ? NEAR[back] : FAR[(back - 1) >> 7]
       often[257 + l]++; far[d]++
-      said[count++] = (0x80000000 | l | (size - LENGTHS[l][0]) << 5 | d << 10 | (back - DISTANCES[d][0]) << 15) >>> 0
-      x += best
+      said[count++] = 0x80000000 | l | (size - LENGTH_FROM[l]) << 5 | d << 10 | (back - DISTANCE_FROM[d]) << 15
+      n += best
     }
   }
   often[256] = 1
@@ -131,17 +141,17 @@ export function png(px, w, h) {
     for (const [i, more, bits] of list) { put(short.code[i], short.bits[i]); if (bits) put(more, bits) }
     for (let i = 0; i < count; i++) {
       const s = said[i]
-      if (s < 256) { put(lit.code[s], lit.bits[s]); continue }
+      if (s >= 0) { put(lit.code[s], lit.bits[s]); continue }
       const l = s & 31, d = (s >>> 10) & 31
       put(lit.code[257 + l], lit.bits[257 + l]); put((s >>> 5) & 31, LENGTHS[l][1])
       put(dist.code[d], dist.bits[d]); put((s >>> 15) & 0xffff, DISTANCES[d][1])
     }
     put(lit.code[256], lit.bits[256])
     if (have) put(0, 8 - have)
-    u32(adler(raw))
+    u32((b << 16 | a) >>> 0)
   })
   chunk('IEND', () => {})
-  return out.subarray(0, at)
+  return out.slice(0, at)
 }
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'

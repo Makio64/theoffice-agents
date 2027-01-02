@@ -1425,11 +1425,11 @@ dependencies = [
 
 [[package]]
 name = "office-core"
-version = "2.0.6"
+version = "2.0.7"
 
 [[package]]
 name = "office-desktop"
-version = "2.0.6"
+version = "2.0.7"
 dependencies = [
  "office-core",
  "ultra-host",

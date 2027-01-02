@@ -80,13 +80,18 @@ test('hidden names are in no card, and the cards that have some are the ones tha
   assert.doesNotMatch(JSON.stringify(unnamed(data)), /zq/)
 })
 
-test('the sill under a picture says where it comes from, whoever worked that year', () => {
-  for (const crew of [['codex', 'claude'], ['grok'], ['somebody-new'], []]) {
-    painted.length = 0
-    framed(new Sheet(), crew)
-    assert.deepEqual(painted, ['theoffice.makio.io'])
-  }
+test('the sill under a picture invites whoever sees it to their own recap, and says where', () => {
+  painted.length = 0
+  const red = new Sheet(), blue = new Sheet()
+  red.fill('#ff0000'); blue.fill('#0000ff')
+  const first = framed(red), again = new Sheet(PICTURE.w, PICTURE.h)
+  assert.deepEqual(painted, ['Discover your agent recap', 'theoffice.makio.io'])
   assert.equal(PICTURE.w / PICTURE.h, 4 / 5)
+  // painted over another, a picture is the same as on a new sheet; and the card is in it, pixel for pixel
+  framed(blue, again)
+  assert.equal(framed(red, again), again)
+  assert.deepEqual(again.px, first.px)
+  assert.equal(first.px.filter((p) => p === red.px[0]).length, red.w * red.h)
 })
 
 test('a card is shared from its sheet: names hidden until asked for, the picture copied before the post', async (t) => {

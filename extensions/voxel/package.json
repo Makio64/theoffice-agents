@@ -2,7 +2,7 @@
   "name": "theoffice-voxel",
   "displayName": "The Office / Voxel",
   "description": "See your coding agents at work and replay their activity in a local 3D office. Uses WebGPU with a WebGL 2 fallback.",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "publisher": "Makio64",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/Makio64/theoffice-agents" },

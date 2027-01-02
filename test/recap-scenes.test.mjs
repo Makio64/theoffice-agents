@@ -9,7 +9,7 @@ import { recapAtlas } from '../plugin/lib/recap-atlas.mjs'
 import { recapFacts } from '../plugin/lib/recap-facts.mjs'
 import { recapTracks } from '../plugin/lib/recap-page.mjs'
 import { CALL, SCENES, carried, frame, ride, ticker } from '../plugin/lib/recap-scenes.mjs'
-import { dress } from '../plugin/lib/recap-set.mjs'
+import { dress, person } from '../plugin/lib/recap-set.mjs'
 import { H, Sheet, W } from '../plugin/lib/recap-stage.mjs'
 import { untouched } from '../plugin/lib/recap-touch.mjs'
 import { fitTo, letters, maskOf, onForeign, widthOf } from '../plugin/lib/recap-type.mjs'
@@ -107,6 +107,17 @@ test('in the credits nobody walks on air: the cast and the helpers stay on the r
   for (const data of Object.values(YEARS)) for (let s = 0; s < 24; s += 0.1) frame(g, 'credits', s, stateFor(data, 'credits'))
   assert.ok(seen.length > 1000)
   assert.deepEqual(seen.filter(([from, to]) => from < 24 || to > 216), [], 'the roof is 28 to 212 wide, its coping a little more')
+})
+
+test('a raised arm is one arm: lit down its outer side and on its hand, not at every joint', () => {
+  const g = new Sheet(), { arms } = JSON.parse(ATLAS)
+  for (const id of EVERYONE) for (const shape of ['high', 'up', 'raise']) {
+    g.fill('#204060')
+    person(g, id, 100, 100, { arms: [shape, 'out'] })
+    const at = (x, y) => g.px[(100 + y) * W + 100 + x], [x, y, w] = arms[shape].at(-1), c = at(x + w - 1, y + 1)
+    for (const [l, t, , h] of arms[shape]) for (let j = 0; j < h; j++) if (t + j !== y) assert.equal(at(l + 1, t + j), c, `${id}, ${shape}, ${l + 1} ${t + j}`)
+    assert.notEqual(at(x + 1, y), c, 'the top of the hand is lit')
+  }
 })
 
 test('the scenes ask only for sprites that are baked, and every agent has its own', (t) => {

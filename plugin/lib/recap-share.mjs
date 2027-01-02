@@ -2,7 +2,7 @@
 // projects' names, and the frame around the picture that says where it comes from. Nothing here sends anything: the player
 // (lib/recap-player.mjs) shows the reader all of it first, and each way out is a key they press.
 import { H, Sheet, W } from './recap-stage.mjs'
-import { INKS, mini, plate } from './recap-set.mjs'
+import { INKS, plate } from './recap-set.mjs'
 import { widthOf } from './recap-type.mjs'
 
 /** Where a shared card leads. */
@@ -67,11 +67,9 @@ export const POSTS = {
   LinkedIn: (words) => `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(words)}`,
 }
 
-/**
- * A shared picture, 4:5 as a feed shows it whole: the card in one of the office's own window frames, and on the sill the
- * office's address in lights, two of the year's crew beside it.
- */
-export function framed(art, crew = []) {
+const ADDRESS = SITE.replace('https://', ''), INVITE = 'Discover your agent recap'
+let wall = null // the window frame and its sill, the same round every picture
+function windowFrame() {
   const { w, h, x, y } = PICTURE, g = new Sheet(w, h), sill = y + H
   g.rect(0, 0, w, h, '#17120f')
   for (const l of [0, w - x]) for (let j = 0; j < sill; j += 12) {
@@ -80,12 +78,23 @@ export function framed(art, crew = []) {
   g.rect(0, 0, w, y, INKS.stone); g.rect(0, 0, w, 1, INKS.stoneHi); g.rect(0, y - 3, w, 1, INKS.stoneLo)
   for (let i = 5; i < w; i += 24) g.rect(i, 1, 1, y - 4, INKS.stoneLo)
   g.rect(x - 1, y - 2, W + 2, H + 2, '#0c0812')
-  g.put2(art, x, y)
   g.rect(0, sill, w, h - sill, '#17120f'); g.rect(0, sill, w, 1, INKS.stoneHi); g.rect(0, sill + 1, w, 1, INKS.stoneLo)
-  const words = SITE.replace('https://', ''), wide = widthOf('strong', words) + 18, left = Math.round((w - wide) / 2)
-  plate(g, left, sill + 3, wide, h - sill - 5)
-  g.say(words, w / 2, sill + 7, { face: 'strong', align: 'center', c: '#ffcf2e' })
-  mini(g, crew[0], left - 24, h - 9)
-  mini(g, crew[1] ?? crew[0], left + wide + 12, h - 9)
+  // the invitation, an arrow, and the address in lights
+  const said = widthOf('text', INVITE), wide = widthOf('strong', ADDRESS) + 12, left = Math.round((w - said - 10 - wide) / 2), board = left + said + 10
+  g.say(INVITE, left, sill + 7, { c: INKS.cream })
+  for (let i = 0; i < 3; i++) g.rect(left + said + 4 + i, sill + 8 + i, 1, 7 - i * 2, '#8d7f6c')
+  plate(g, board, sill + 3, wide, h - sill - 5)
+  g.say(ADDRESS, board + 6, sill + 7, { face: 'strong', c: INKS.gold })
   return g
+}
+
+/**
+ * A shared picture, 4:5 as a feed shows it whole: the card in one of the office's own window frames, and on the sill the
+ * invitation to see one's own, with the office's address in lights. `to`: a sheet to paint it on again, instead of a new one.
+ */
+export function framed(art, to = new Sheet(PICTURE.w, PICTURE.h)) {
+  wall ??= windowFrame()
+  to.px.set(wall.px)
+  for (let j = 0; j < H; j++) to.px.set(art.px.subarray(j * W, j * W + W), (PICTURE.y + j) * PICTURE.w + PICTURE.x)
+  return to
 }

@@ -5,7 +5,7 @@
 import { deckOf } from './recap-deck.mjs'
 import { frame, ride } from './recap-scenes.mjs'
 import { NIGHT, act, burst, buzz, falling, giant, inside, lightWindow, person, roofSign, shopfront, skyline, stars, street, tower } from './recap-set.mjs'
-import { NAMED, framed } from './recap-share.mjs'
+import { NAMED, PICTURE, framed } from './recap-share.mjs'
 import { H, Sheet, W, arcade, clamp, ease, ink, mix, rnd, span } from './recap-stage.mjs'
 import { INK_ON_WHITE, marquee, rolling, wear } from './recap-titles.mjs'
 import { FACES, maskOf, widthOf } from './recap-type.mjs'
@@ -209,7 +209,7 @@ function roof(g, t, year, over) {
  * `cards` are those it shows, `named` whether one of them names a project. The sprites are dressed beforehand (dress()).
  */
 export function yearFilm(data, kit, { over = true } = {}) {
-  const deck = deckOf(data, kit), { tracks, crew } = deck, cut = cutOf(tracks), bands = bandsOf(data.totals), whose = data.sample ? `SAMPLE · ${data.year}` : `MY AGENTS IN ${data.year}`
+  const deck = deckOf(data, kit), { tracks } = deck, cut = cutOf(tracks), bands = bandsOf(data.totals), whose = data.sample ? `SAMPLE · ${data.year}` : `MY AGENTS IN ${data.year}`
   // the counts and the title are cut to; a lift goes up to each card and to the roof
   const shots = [{ at: 0, paint: (g, t) => counts(g, t, bands, whose) }, { at: CUES.title, paint: title }]
   let at = (COUNTS + TITLE) * BEAT
@@ -219,7 +219,7 @@ export function yearFilm(data, kit, { over = true } = {}) {
     at += beats * BEAT
   }
   shots.push({ at: CUES.roof, words: 'Roof', paint: (g, t) => roof(g, t, data.year, over) })
-  const one = new Sheet(), two = new Sheet(), art = new Sheet()
+  const one = new Sheet(), two = new Sheet(), art = new Sheet(), picture = new Sheet(PICTURE.w, PICTURE.h)
   return {
     seconds: YEAR.seconds, cards: cut.map(([id]) => id), named: cut.some(([id]) => NAMED.has(id)), cuts: shots.slice(2).map((s) => s.at),
     at(t) {
@@ -229,7 +229,7 @@ export function yearFilm(data, kit, { over = true } = {}) {
         before.paint(one, t - before.at); now.paint(two, t - now.at)
         ride(art, (t - now.at + LIFT / 2) / LIFT, one, two, -1, now.words)
       } else now.paint(art, t - now.at)
-      return framed(art, crew)
+      return framed(art, picture)
     },
   }
 }
