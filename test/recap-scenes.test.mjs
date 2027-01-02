@@ -11,6 +11,7 @@ import { recapTracks } from '../plugin/lib/recap-page.mjs'
 import { CALL, SCENES, carried, frame, ride, ticker } from '../plugin/lib/recap-scenes.mjs'
 import { dress, person } from '../plugin/lib/recap-set.mjs'
 import { H, Sheet, W } from '../plugin/lib/recap-stage.mjs'
+import { INK_ON_WHITE, rolling, wear } from '../plugin/lib/recap-titles.mjs'
 import { untouched } from '../plugin/lib/recap-touch.mjs'
 import { fitTo, letters, maskOf, onForeign, widthOf } from '../plugin/lib/recap-type.mjs'
 
@@ -117,6 +118,18 @@ test('a raised arm is one arm: lit down its outer side and on its hand, not at e
     const at = (x, y) => g.px[(100 + y) * W + 100 + x], [x, y, w] = arms[shape].at(-1), c = at(x + w - 1, y + 1)
     for (const [l, t, , h] of arms[shape]) for (let j = 0; j < h; j++) if (t + j !== y) assert.equal(at(l + 1, t + j), c, `${id}, ${shape}, ${l + 1} ${t + j}`)
     assert.notEqual(at(x + 1, y), c, 'the top of the hand is lit')
+  }
+})
+
+test('a number rolls to a stop on its own digits: nothing changes when it comes to rest', () => {
+  wear('neon')
+  const at = (words, t, o) => { const g = new Sheet(); g.fill('#204060'); rolling(g, words, 120, 35, t, o); return g.px }
+  const looks = [{ size: 2 }, { size: 3 }, { size: 2, max: 200, paint: INK_ON_WHITE }, { size: 2, align: 'left', max: 178, paint: { fill: ['#fffaf0'], edge: '#2a1030', side: '#2a1030', depth: 2 } }]
+  for (const words of ['798,924', '13,315h 24m', '1,262 projects', '72h 6m', '2026', '1,234,567,890', '0', 'Claude']) {
+    const end = 0.62 + words.length * 0.07
+    for (const o of looks) assert.deepEqual(at(words, end - 0.001, o), at(words, end + 1, o), `${words}, ${JSON.stringify(o)}`)
+    // and when it goes on from another number
+    for (const was of ['5', '402h 51m', '1,999,999']) assert.deepEqual(at(words, 9 + end - 0.001, { was, turn: 9 }), at(words, end + 1), `${was} to ${words}`)
   }
 })
 

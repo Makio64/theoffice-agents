@@ -60,14 +60,14 @@ npm run package:voxel
 
 Outputs:
 
-- `dist/theoffice-voxel-2.0.8.vsix` for VS Code and Cursor
-- `dist/theoffice-voxel-plugin-2.0.8.zip` for agent hosts
+- `dist/theoffice-voxel-2.0.9.vsix` for VS Code and Cursor
+- `dist/theoffice-voxel-plugin-2.0.9.zip` for agent hosts
 - `dist/theoffice-voxel-plugin/` for loading the extracted agent plugin
 
 VS Code:
 
 ```sh
-code --install-extension dist/theoffice-voxel-2.0.8.vsix
+code --install-extension dist/theoffice-voxel-2.0.9.vsix
 ```
 
 Run **The Office / Voxel: Open Live Office** from the command palette. In Cursor, install the same file through **Extensions: Install from VSIX…**.

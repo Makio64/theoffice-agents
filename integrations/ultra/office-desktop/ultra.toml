@@ -1,7 +1,7 @@
 [app]
 name = "The Office"
 id = "io.makio.theoffice.desktop"
-version = "2.0.8"
+version = "2.0.9"
 dist = "dist"
 
 [window]

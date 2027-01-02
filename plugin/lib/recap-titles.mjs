@@ -54,7 +54,8 @@ export function rolling(g, words, x, y, t, { size = 2, align = 'center', max = W
       const s = (ch) => arcade(ch, { size: k, face, ...paint })
       if (digit(c)) {
         const to = Number(c), before = old && digit(old[i]) ? Number(old[i]) : null
-        const goes = before === null ? to + 9 + 3 * i : to >= before ? to - before : to + 10 - before
+        // whole turns of the wheel, more of them the further right, so that it stops on its own digit
+        const goes = before === null ? to + 10 * (1 + Math.round(0.3 * i)) : to >= before ? to - before : to + 10 - before
         const from = before ?? 0, clock = before === null ? t : t - turn
         const p = from + (before === null ? goes - from : goes) * ease.out(span(clock, before === null ? 0.02 * i : 0, 0.5 + 0.07 * i)), n = Math.floor(p + 1e-6), v = p - n
         const pitch = cap + 6
