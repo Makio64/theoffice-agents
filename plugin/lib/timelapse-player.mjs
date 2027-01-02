@@ -304,6 +304,16 @@ export function motionPoint(d, p) {
 export function animSpec(tag, get) {
   if (tag === 'animateMotion') {
     const path = get('path')
+    // places one after the other, as the live floors' gestures go
+    if (!path && get('values')) {
+      return {
+        attr: 'transform', type: 'translate', additive: true, fromBase: false,
+        spec: {
+          values: get('values'), keyTimes: get('keyTimes'), dur: get('dur'), begin: get('begin'), calcMode: get('calcMode') === 'discrete' ? 'discrete' : 'linear',
+          repeatCount: get('repeatCount'), repeatDur: get('repeatDur'), fill: get('fill'),
+        },
+      }
+    }
     if (!path) return null
     return {
       attr: 'transform', type: 'translate', additive: true, fromBase: false, path,

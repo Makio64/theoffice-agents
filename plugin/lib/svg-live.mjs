@@ -918,10 +918,10 @@ function deskSvg(ctx, d, x, y, trophy, tip, cat, seat) {
   const delivery = studio.delivery(c, d, interns, shown)
   let actor = castFigure(c, agent, script, d.id ?? d.title ?? '', 22, 12)
   if (!NEEDY.has(d.cls) && d.cls !== 'dozing') actor += festive.festiveHat(c, 34, 12)
-  if (delivery) actor = studio.reaction(c, agent, actor, delivery.key, 'rest', 'upL', .17, 1.35, 'M0 0l-2 -2 2 2')
+  if (delivery) actor = delivery.actor(agent, actor)
   if (cat?.react(seat) && (!delivery || c.surface)) {
     const look = seat === cat.index ? 'upL' : seat < cat.index ? 'right' : 'left'
-    actor = studio.reaction(c, agent, actor, 'cat', 'rest', look, seat === cat.index ? 1.9 : 1.15, 2.6)
+    actor = studio.reaction(c, agent, actor, 'cat', [['rest', look, 2.6]], seat === cat.index ? 1.9 : 1.15)
   }
   s += use(c, `rm-k${glow}`) + actor + use(c, `rm-d${glow}`, 0, 0, ` color="${proj}"`)
   if (d.cls === 'working' || d.cls === 'thinking' || d.cls === 'asking') s += use(c, 'rm-kb')
@@ -1975,12 +1975,14 @@ export function sceneLive(ctx, y0, measureOnly = false) {
     cachedBody = {
       body, under, nums, cards, gist, defs: bCtx.defs, sheets: bCtx.sheets,
       hasButtons: Boolean(bCtx.hasButtons), catWalks: Boolean(bCtx.catWalks), moonWindow: Boolean(bCtx.moonWindow),
+      slack: bCtx.clockSlack.chars,
     }
     if (lbKey) lbCache.set(lbKey, cachedBody)
   }
   for (const [k, v] of cachedBody.defs) {
     if (!ctx.defs.has(k) || k.endsWith('-sheet')) ctx.defs.set(k, v)
   }
+  if (ctx.clockSlack) ctx.clockSlack.chars += cachedBody.slack
   if (Object.keys(cachedBody.sheets).length) ctx.sheets = cachedBody.sheets
   if (cachedBody.hasButtons) ctx.hasButtons = true
   if (cachedBody.catWalks) ctx.catWalks = true

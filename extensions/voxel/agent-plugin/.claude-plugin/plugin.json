@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "theoffice-voxel",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "description": "See your coding agents at work and replay their activity in a local 3D office. Uses WebGPU with a WebGL 2 fallback.",
   "author": { "name": "Makio64", "url": "https://github.com/Makio64" },
   "homepage": "https://github.com/Makio64/theoffice-agents",

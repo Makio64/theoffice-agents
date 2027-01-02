@@ -146,6 +146,19 @@ test('compileDrawList compiles live/themes/views/timelapse/menu/period into vali
   }
 })
 
+test('a gesture in flight asks for each of its places, and the office at rest keeps to the slow beat', () => {
+  const nowSec = clockAt / 1000
+  const scene = compileDrawList(renderSvg(rich, { surface: 'browser', clockAt }), { nowSec })
+  const waits = []
+  for (let t = 0; t < 30;) { scene.frame(t); const wait = scene.nextTime(t); waits.push([t, wait]); t += wait }
+  const quick = waits.filter(([, wait]) => wait < 0.2)
+  assert.ok(quick.length > 20, `${quick.length} quick frames`)
+  assert.ok(quick.every(([, wait]) => wait >= 0.03), 'never faster than the places themselves')
+  // once every gesture has played, nothing wakes the page more than four times a second again
+  const last = quick.at(-1)[0]
+  assert.ok(last < 20, `still quick at ${last}`)
+})
+
 test('compileDrawList offsets non-zero viewBox origins and preserves [data-conversation] hits + hover cards', () => {
   const svg = '<svg viewBox="6 61 100 50"><g transform="translate(10,65)"><rect x="2" y="3" width="20" height="10" fill="#123" data-conversation="k1"><title>Desk 1</title></rect><g display="none"><rect x="2" y="15" width="30" height="8" fill="#fff"/></g></g></svg>'
   const sc = compileDrawList(svg)

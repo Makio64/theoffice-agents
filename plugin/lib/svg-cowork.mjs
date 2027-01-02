@@ -21,7 +21,7 @@ function skyline(c, west = false) {
   const base = [[0, 1, 36, 23, '#101823/.5'], [1, 0, 34, 23, '#422f31'], [1, 0, 34, 1, '#8e6249'],
     ...sky.slice(0, 4).map((f, i) => [3, 2 + i * 4, 30, i < 3 ? 4 : 6, f]),
     [5, 6, 7, 1, '#fff/.22'], [7, 5, 4, 1, '#fff/.22'], [20, 9, 5, 1, '#fff/.22'],
-    ...[7, 9, 5, 8, 12, 6, 11, 8].map((h, i) => [3 + 4 * i, 10 + h / 2, i === 7 ? 2 : 4, 11 - h / 2, sky[4]]),
+    ...[3, 5, 2, 4, 6, 3, 5, 4].map((h, i) => [3 + 4 * i, 10 + h, i === 7 ? 2 : 4, 11 - h, sky[4]]),
     [5, 15, 5, 6, sky[5]], [12, 17, 5, 4, sky[5]], [20, 12, 5, 9, sky[5]], [21, 10, 1, 3, sky[5]], [26, 16, 6, 5, sky[5]],
     ...[[6, 16], [8, 18], [13, 18], [21, 13], [21, 18], [23, 15], [27, 17], [30, 19]].map(([x, y]) => [x, y, 1, 1, warm ? '#f3bd79' : '#a9c6d4']),
     [17, 2, 2, 19, '#382d35'], [3, 8, 30, 1, '#382d35'], [3, 2, 30, 1, '#151126/.25'],
@@ -36,6 +36,13 @@ function skyline(c, west = false) {
   return paint(base) + view + c.floors.festive.festiveWindow(c)
 }
 
+// The light under a lamp, 33 rows of it: a flight of even steps, `out` pixels wider on both sides every `rows` of
+// them, so its edge is pixels too and not a smooth diagonal.
+function cone(rows, out = 1) {
+  const n = Math.ceil(33 / rows) - 1, last = 33 - n * rows
+  return `M-5 9h10${`v${rows}h${out}`.repeat(n)}v${last}h-${10 + 2 * n * out}v-${last}${`h${out}v-${rows}`.repeat(n)}z`
+}
+
 defineSprites({
   'co-window': skyline,
   'co-west': c => skyline(c, true),
@@ -44,7 +51,7 @@ defineSprites({
   'co-pendant': c => {
     // One fitting with its own pool of light saves a second use per seat.
     if (!c.surface && !c.fine) {
-      return `<path fill="#fd8" opacity="${c.night ? '.12' : '.06'}" d="M-5 9h10l13 33h-36z"/>` +
+      return `<path fill="#fd8" opacity="${c.night ? '.12' : '.06'}" d="${cone(5, 2)}"/>` +
         '<path fill="#323" d="M-1 0h2v7h-2z"/><path fill="#c74" d="M-2 5h4v2h3v2H-5V7h3z"/>' +
         '<path fill="#fea" d="M-5 9H5v1H-5z"/>'
     }
@@ -53,18 +60,21 @@ defineSprites({
       [-3, 10, 6, 1, '#ffc569'], [-2, 7, 2, 1, '#ffc569']])
   },
   'co-spill': c => {
-    const opacity = c.night ? ['.07', '.06', '.055'] : ['.04', '.035', '.03']
-    return opacity.map((a, i) => {
-      const w = 18 - i * 5
-      return `<path fill="#ffda89" fill-opacity="${a}" d="M-5 9h10L${w} 42h-${2*w}z"/>`
-    }).join('')
+    // the brightest, in the middle, where there is no budget to mind
+    const opacity = (c.night ? ['.07', '.06', '.055'] : ['.04', '.035', '.03']).slice(0, c.surface ? 3 : 2)
+    return opacity.map((a, i) => `<path fill="#ffda89" fill-opacity="${a}" d="${cone([3, 5, 11][i])}"/>`).join('')
   },
-  'co-note': () => '<path fill="#ffd363" d="M0 0h9v7H0z"/><path fill="#c27634" d="M0 6h9v1H0zM1 2h7L4 6z"/><path fill="#fff4ba" d="M1 1h7L4 5z"/>',
-  'co-spark': () => sprite(['..s....','..s...y','sswss..','..s..y.','..s....'], { s: '#ffdd77', w: '#fffce8', y: '#ffe4ac' }),
+  // an envelope, its flap down to a wax seal: the body, the folds, the flap over them, the seal
+  'co-note': () => paint([[0, 0, 9, 7, '#f8e6c0'], [0, 1, 9, 1, '#b98a5c'], [1, 2, 7, 1, '#b98a5c'], [2, 3, 5, 1, '#b98a5c'], [0, 6, 9, 1, '#b98a5c'],
+    [0, 0, 9, 1, '#fffaea'], [1, 1, 7, 1, '#fffaea'], [2, 2, 5, 1, '#fffaea'], [3, 3, 3, 2, '#d8453c']]),
+  'co-spark': () => paint([[4, 0, 1, 7, '#ffdd77'], [2, 3, 5, 1, '#ffdd77'], ...[[1, 1], [7, 1], [1, 5], [7, 5]].map(([x, y]) => [x, y, 1, 1, '#ffdd77']),
+    [4, 2, 1, 3, '#fffce8'], [3, 3, 3, 1, '#fffce8']]),
   'co-heart': () => sprite(['.pp.pp.', 'pwppppp', 'ppppppp', '.ppppp.', '..ppp..', '...p...'], { p: '#ff8989', w: '#ffdbb6' }),
-  'co-card': () => '<path fill="#b2e098" d="M0 0h9v8H0z"/><path fill="#54894b" d="M1 1h7v6H1z"/>' +
-    '<path fill="#fff9d8" d="M2 4h1v1h1V4h1V3h1V2h1v1H6v1H5v1H4v1H3V5H2z"/>',
-  'co-marker': () => paint([[0, 0, 2, 7, '#fff3c8'], [0, 0, 2, 2, '#dc513e'], [0, 6, 2, 1, '#914944']]),
+  // the step's tick, on a card of its own
+  'co-card': () => paint([[0, 0, 9, 8, '#3c6b38'], [0, 0, 8, 7, '#a5d58a'], [1, 1, 7, 6, '#5b9a4d'],
+    ...[[7, 1, 1, 2], [6, 2, 1, 2], [5, 3, 1, 2], [4, 4, 1, 2], [3, 5, 1, 2], [2, 4, 1, 2], [1, 3, 1, 2]].map(r => [...r, '#fff9d8'])]),
+  // the green pen that drew it, its cap on
+  'co-marker': () => paint([[0, 0, 9, 2, '#fffaea'], [0, 0, 3, 2, '#8fca72'], [8, 0, 1, 2, '#8fca72'], [0, 2, 9, 1, '#3c6b38']]),
   'co-mug': c => sprite(['.hhhhh.', 'hccccc.', 'h.cccc.', 'hccccc.', '..cccc.'], { h: '#fff3bc', c: 'cur' }) + use(c, 'steam', 4, -1),
   'co-nap': () => sprite(['.........f...f','.........fffff','..ffaffaffffff','.ffffffffefefe','fffffffffffhfh','..hhhhhhhhhhh.'],
     { f: '#f5be67', a: '#bd6d3b', h: '#ffe3a0', e: '#402122' }),
@@ -110,7 +120,7 @@ export function sharedTop(c, xs, floor, P) {
     ? [[x, floor - 12, w, 2, P.deskHi], [x, floor - 10, w, 1, P.deskEdge]]
     : [[x, floor - 12, w, 1, P.deskHi], [x, floor - 11, w, 1, P.desk],
       [x + 1, floor - 10, w - 2, 1, P.deskEdge], ...xs.slice(1).map(right => [right - 5, floor - 11, 4, 1, '#fff/.2'])]
-  return `<g class="co-table">${paint(wood)}</g>`
+  return c.surface ? `<g class="co-table">${paint(wood)}</g>` : paint(wood)
 }
 
 // Stable local keys let the host carry a gesture across an SVG replacement.
@@ -119,69 +129,125 @@ const stamp = (...parts) => fnv1a(JSON.stringify(parts)).toString(36)
 const who = d => [d.agent, d.account, d.project, d.id, d.started_at]
 const live = c => c.animate && !c.caps.art && (c.surface || c.caps.dress && c.roof === 0)
 export const busy = d => ['working', 'thinking', 'waiting'].includes(d.cls)
+const r2 = n => Math.round(n * 100) / 100
 const cue = (c, key, lag = 0) => {
   const begin = c.surface === 'browser' ? 'indefinite' : Math.round(lag * 100 + (key === 'cat' ? 600 : 35)) / 100 + 's'
-  return `begin="${begin}"` + (c.surface ? ` data-cue="${key}" data-lag="${lag}"` : '')
+  return `begin="${begin}"` + (c.surface ? ` data-cue="${key}" data-lag="${r2(lag)}"` : '')
 }
-const move = (c, key, path, seconds, lag = 0) =>
-  `<animateMotion ${cue(c, key, lag)} dur="${seconds}s" path="${path}"/>`
+// A gesture moves as the rest of the art does, from one whole pixel to another: a list of places, a tick each, never a
+// glide along a curve. They count from where the thing rests, which is where it is once the list is over. A drawing with
+// a budget (the desktop pane's, whose walkers step on a slower beat still) takes every other one.
+const TICKS = 15
+const held = (place, n) => Array.from({ length: n }, () => place)
+/** `n` places from `a` (left out) to `b`, straight or thrown: `lob` pixels over the middle of the straight way. */
+const way = (a, b, n, lob = 0) => Array.from({ length: n }, (_, i) => {
+  const t = (i + 1) / n
+  return [0, 1].map(k => Math.round(a[k] + (b[k] - a[k]) * t - k * 4 * lob * t * (1 - t)))
+})
+const REST = [0, 0]
+const move = (c, key, places, lag = 0, slow = 0) => {
+  const list = c.surface || slow ? places : places.filter((_, i) => i % 2 || i === places.length - 1)
+  const seconds = slow || list.length * (c.surface ? 1 : 2) / TICKS
+  return `<animateMotion ${cue(c, key, lag)} dur="${r2(seconds)}s" calcMode="discrete" values="${list.map(p => p.join(' ')).join(';')}"/>`
+}
 const show = (c, key, seconds, lag = 0, value = 1) =>
   `<set attributeName="opacity" to="${value}" ${cue(c, key, lag)} dur="${seconds}s"/>`
-const prop = (c, key, name, x, y, seconds, lag, path = '') =>
-  `<g opacity="0">${show(c, key, seconds, lag)}${use(c, name, x, y)}${path ? move(c, key, path, seconds, lag) : ''}</g>`
+/** A thing seen for `seconds`, resting at (x, y); `places` on its way there, or spread over all of its time (`slow`). */
+const prop = (c, key, name, x, y, seconds, lag, places = [], slow = false) =>
+  use(c, name, x, y, ' opacity="0"', show(c, key, r2(seconds), lag) + (places.length ? move(c, key, places, lag, slow ? seconds : 0) : ''))
 
+// What a browser has played, its own page remembers. A pane has no script to: its frame starts over with every new
+// drawing, so there the envelope is for a helper who came in no longer than this before the drawing. Its room is kept
+// in any case (clockSlack): a helper coming in never costs an office near its budget some of its art.
+const JUST_IN = 45_000
+const isNew = (c, intern) => Boolean(c.surface) || c.shownAt == null || c.shownAt - Date.parse(intern.started_at) <= JUST_IN
+
+// The desk's agent holds an envelope up, tosses it over its shoulder, and the helper on the bench catches it on its head
+// and hops: the two lists of places run on the same ticks.
+const HELD = 6
+const FLIGHT = 10
+const CATCH = [[0, 1], [0, 1], [0, -2], [0, -3], [0, -3], [0, -2], [0, -1], REST]
 export function delivery(c, desk, interns, shown) {
   if (!live(c) || !busy(desk) || !shown) return null
   const token = i => stamp(who(desk), i.id, i.type, i.started_at)
   const index = interns.slice(0, shown).reduce((k, i, j) => String(i.started_at || '') >= String(interns[k].started_at || '') ? j : k, 0)
   const key = 'handoff-' + token(interns[index])
-  const target = 2 + index * 12
-  const flight = `M0 0Q${Math.floor((target-22)/2)} -23 ${target-22} 10`
-  const art = prop(c, key, 'co-note', 22, 12, 1.07, .32, flight) +
-    prop(c, key, 'co-spark', target + 1, 18, .57, 1.36, 'M0 0l0 -6')
+  const lag = .15
+  const caught = lag + (HELD + FLIGHT) / TICKS
+  // from over the raised hand down onto the helper's head
+  const x = 2 + index * 12
+  const hand = [18 - x, -17]
+  const places = [...held([hand[0], hand[1] + 2], 2), ...held(hand, HELD - 2), ...way(hand, REST, FLIGHT, 12), ...CATCH]
+  const art = prop(c, key, 'co-note', x, 20, 2, lag, places) +
+    prop(c, key, 'co-spark', x, 19, .5, lag + 2, [REST, [0, -1], [0, -2]], true)
   // Remember even the helpers behind the newest one, so a departure never
   // masquerades as a delegation to the helper still on the bench.
   const roster = c.surface ? ` data-helpers="${interns.slice(0, shown).map(token).join(' ')}"` : ''
-  return { index, key, art: `<g${roster}>${art}</g>`, catch: move(c, key, 'M0 0l0 -3 0 4 0 -1', .48, 1.17) }
+  // the eyes follow it down where there is room for one more pose
+  const actor = (agent, original) => reaction(c, agent, original, key, [['toss', 'upL', HELD / TICKS], ...(c.surface ? [['rest', 'kb', 1.5]] : [])], lag)
+  const scene = { index, key, actor, art: `<g${roster}>${art}</g>`, catch: move(c, key, CATCH, caught) }
+  if (isNew(c, interns[index])) return scene
+  c.clockSlack.chars += (scene.art + scene.catch + actor(desk.agent, '')).length
+  return null
 }
 
-// Swap a pose briefly without restarting the existing typing / reading timeline.
-export function reaction(c, agent, original, key, body, eyes, lag, duration, moveBy = '') {
-  const pose = castPose(c, agent, body, eyes, 22, 12) + c.floors.festive.festiveHat(c, 34, 12)
-  return `<g>${original}${show(c, key, duration, lag, 0)}</g><g opacity="0">${pose}${show(c, key, duration, lag)}${moveBy ? move(c, key, moveBy, .48, lag) : ''}</g>`
+// Swap a pose briefly without restarting the existing typing / reading timeline: `poses`, one after the other, are
+// [body, eyes, seconds].
+export function reaction(c, agent, original, key, poses, lag) {
+  let at = lag
+  const shown = poses.map(([body, eyes, seconds]) => {
+    const pose = castPose(c, agent, body, eyes, 22, 12) + c.floors.festive.festiveHat(c, 34, 12)
+    const g = `<g opacity="0">${pose}${show(c, key, r2(seconds), r2(at))}</g>`
+    at += seconds
+    return g
+  }).join('')
+  return `<g>${original}${show(c, key, r2(at - lag), lag, 0)}</g>${shown}`
 }
 
 export function huddle(c, desk, meeting, n) {
   const done = Number(meeting.agents_done)
   if (!live(c) || !n || !Number.isInteger(done) || done <= 0) return null
   const key = `huddle-${stamp(who(desk), meeting.id ?? meeting.name, meeting.started_at)}-${done}`
-  const art = prop(c, key, 'co-card', 8, 1, .8, .15, 'M0 0Q13 -9 27 4') +
-    prop(c, key, 'co-card', 35, 5, 1.4, .95) + prop(c, key, 'co-spark', 39, 1, .7, .94, 'M0 0l3 -4') +
-    prop(c, key, 'co-marker', n > 1 ? 57 : 70, 12, 1.1, 1.4, n > 1 ? 'M0 0Q18 -15 26 0' : 'M0 0l-16 -3')
-  const bounce = i => move(c, key, 'M0 0l0 -4 0 4', .44, 1 + i * .16)
+  // The nearest of them tosses the card onto the board, where it sticks; everyone hops, one after the other; then, with
+  // no budget to mind, the pen goes over their heads to the next one, or up and back down to the only one there.
+  const hand = [16, 5]
+  const pen = n > 1 ? -27 : 0
+  const art = prop(c, key, 'co-card', 36, 2, 2.75, .15, [...held(hand, 3), ...way(hand, REST, 9, 9), [0, 1], [0, 1], REST]) +
+    prop(c, key, 'co-spark', 36, -4, .5, .95, [REST, [0, -1], [0, -2]], true) +
+    (c.surface ? prop(c, key, 'co-marker', (n > 1 ? 65 : 78) - pen, 7, 1.5, 1.6, [...held([pen, 0], 4), ...way([pen, 0], REST, 11, n > 1 ? 9 : 12), [0, 1], REST]) : '')
+  const bounce = i => move(c, key, [[0, -2], [0, -3], [0, -4], [0, -4], [0, -3], [0, -1]], 1 + i * .16)
   return { art, bounce }
 }
+
+// A cup's way: along the counter to the other one, up, a knock against it, back down, and `wait` ticks later a sip.
+const toast = (near, up, knock, wait, sip) => [...way(REST, near, 5), ...way(near, up, 6), ...held([up[0] - knock, up[1]], 2), ...held(up, 4), ...way(up, REST, 8),
+  ...held(REST, wait), ...way(REST, [sip, -3], 3), ...held([sip, -3], 6), ...way([sip, -3], REST, 3)]
 
 export function coffeePair(c, desks) {
   if (!live(c) || desks.length < 2) return null
   const key = 'coffee-' + stamp(...desks.slice(0, 2).map(d => [...who(d), d.activity?.since]).sort())
   return {
-    lean: i => move(c, key, i ? 'M0 0l-2 0 2 0' : 'M0 0l2 0 -2 0', .85, i ? 1.33 : 1.13),
+    lean: i => move(c, key, [1, 2, 2, 1].map(x => [i ? -x : x, 0]), i ? 1.33 : 1.13, .85),
     cups(x, y) {
-      // The spare cup skims the length of the counter. Both rise, then take
-      // their sips a beat apart. All offsets are relative to resting hands.
-      const cup = (i, steps) => {
+      // The two cups slide together along the counter, rise and clink, go back, then each has its sip, a beat apart.
+      // All offsets are relative to resting hands.
+      const cup = (i, places) => {
         const color = c.color(desks[i].project)
         const glass = use(c, 'co-mug', x + (i ? 34 : 12), y - 5, ` color="${color}"`)
-        return `<g>${glass}${steps.map(([p, d, t]) => move(c, key, p, d, t)).join('')}</g>`
+        return `<g>${glass}${move(c, key, places, 1)}</g>`
       }
       return paint([[x + 3, y, 48, 1, '#ffd183'], [x + 3, y + 1, 48, 2, '#a4653d'], [x + 6, y + 3, 3, 3, '#664432'], [x + 46, y + 3, 3, 3, '#664432']]) +
-        cup(0, [['M0 0L8 -9L11 -9', .66, 1.16], ['M11 -9L0 0', .56, 1.82], ['M0 0l-3 -3 3 3', .74, 2.48]]) +
-        cup(1, [['M-14 0L0 0', .96, 0], ['M0 0L-5 -9', .44, 1.38], ['M-5 -9L0 0', .55, 1.82], ['M0 0l4 -3 -4 3', .7, 3.06]]) +
-        prop(c, key, 'co-heart', x + 26, y - 18, 1.05, 1.8, 'M0 0q-4 -5 0 -10')
+        cup(0, toast([5, 0], [11, -9], 1, 1, -3)) + cup(1, toast([-3, 0], [-5, -9], -1, 9, 4)) +
+        prop(c, key, 'co-heart', x + 26, y - 28, 1.2, 1.8, [[0, 10], [-1, 8], [-2, 6], [-2, 4], [-1, 2], REST], true)
     },
   }
 }
+
+// The cat's ways: a run up to the desk, a leap onto its edge and from there onto the monitor; and down again, to a spot
+// `x` from where it ends up.
+const CLIMB = 40 / TICKS
+const climb = run => [...way([-run, 27], [0, 27], 28), ...way([0, 27], [13, 15], 6, 6), ...way([13, 15], REST, 6, 5)]
+const down = x => [...held([x - 20, -27], 2), ...way([x - 20, -27], [x, 0], 11, 8), ...held([x, 0], 3)]
 
 export function catVisit(c, xs, seats, floor, left, width) {
   if (!live(c) || c.catWalks) return null
@@ -198,24 +264,21 @@ export function catVisit(c, xs, seats, floor, left, width) {
     const run = Math.min(98, far)
     const flip = fromRight ? ' scale(-1 1)' : ''
     const clip = c.id + 'co-run'
-    const art = prop(c, 'cat', 'co-trot', -run, -7, 1.9, 0, `M0 0h${run}`) +
-      prop(c, 'cat', 'co-trot', 0, -7, .78, 1.9, 'M0 0q7 -17 13 -12q-1 -23 -13 -15') +
+    const art = prop(c, 'cat', 'co-trot', 0, -34, CLIMB, 0, climb(run)) +
       prop(c, 'cat', 'co-nap', 0, -33, 4.5, 2.68) +
-      prop(c, 'cat', 'co-trot', 0, -34, 1.1, 7.18, 'M0 0q15 -5 20 27') +
-      prop(c, 'cat', 'co-trot', 20, -7, 1.4, 8.28, 'M0 0h65')
+      prop(c, 'cat', 'co-trot', 85, -7, 2.5, 7.18, [...down(-65), ...way([-65, 0], REST, 21)])
     const room = `<clipPath id="${clip}"><rect x="${left+1}" y="${floor-52}" width="${width-2}" height="53"/></clipPath>`
     const visit = `<g transform="translate(${x} ${floor})${flip}">${art}</g>` +
-      prop(c, 'cat', 'zz', x + (fromRight ? 0 : 11), floor - 38, 3.55, 3.1, 'M0 0l1 -3') +
-      prop(c, 'cat', 'co-heart', x + 22, floor - 30, 1.1, 3.35, 'M0 0l1 -6')
+      prop(c, 'cat', 'zz', x + (fromRight ? 0 : 11), floor - 39, 3.55, 3.1) +
+      prop(c, 'cat', 'co-heart', x + 23, floor - 36, 1.1, 3.35, [[-1, 6], [-1, 4], [0, 2], REST], true)
     return { index, react, art: room + `<g pointer-events="none" clip-path="url(#${clip})"><title>the office cat</title>${visit}</g>` }
   }
   const start = Math.max(xs[0], x - 96)
   const walk = x - start
-  const art = prop(c, 'cat', 'co-trot', start, floor - 7, 1.9, 0, `M0 0h${walk}`) +
-    prop(c, 'cat', 'co-trot', x, floor - 7, .78, 1.9, 'M0 0q9 -13 13 -12q-2 -20 -13 -15') +
+  const art = prop(c, 'cat', 'co-trot', x, floor - 34, CLIMB, 0, climb(walk)) +
     prop(c, 'cat', 'co-nap', x, floor - 33, 4.5, 2.68) +
-    prop(c, 'cat', 'zz', x + 11, floor - 38, 3.55, 3.1, 'M0 0l1 -3') +
-    prop(c, 'cat', 'co-trot', x, floor - 33, 1.1, 7.18, 'M0 0q15 -5 20 26')
+    prop(c, 'cat', 'zz', x + 12, floor - 39, 3.55, 3.1) +
+    prop(c, 'cat', 'co-trot', x + 20, floor - 7, 1.1, 7.18, down(0))
   return { index, react, art: `<g pointer-events="none"><title>the office cat</title>${art}</g>` }
 }
 

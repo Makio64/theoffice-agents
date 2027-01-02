@@ -68,6 +68,13 @@ test('the voxel office follows the coworking gestures along their paths while th
   assert.deepEqual(at(3), paths.map(() => [0, 0, 0]))
 })
 
+test('a gesture told as places goes from one to the next and never between them', () => {
+  const { parts } = buildRelief(readDrawing(svg('<g><rect width="2" height="2" fill="#fff"/>' +
+    '<animateMotion values="-6 3;-4 -5;0 1;0 0" calcMode="discrete" begin="1s" dur="2s"/></g>')))
+  const at = t => sampleParts(parts, t).slice(1).map(s => [s.dx, s.dy])[0]
+  assert.deepEqual([0.9, 1, 1.49, 1.5, 1.99, 2, 2.5, 3].map(at), [[0, 0], [-6, 3], [-6, 3], [-4, -5], [-4, -5], [0, 1], [0, 0], [0, 0]])
+})
+
 test('seen from the front the relief is the drawing, pixel for pixel, by night and by day', () => {
   for (const night of [true, false]) {
     const drawing = readDrawing(renderSvg({ ...facts, now: { ...facts.now, is_night: night, hour: night ? 1 : 13 } }, { view: 'live', width: 1088, animate: false, idPrefix: 'v' }), { prefix: 'v-' })

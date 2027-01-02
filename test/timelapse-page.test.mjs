@@ -411,7 +411,10 @@ describe('the frame baker', () => {
     assert.equal(animSpec('animateTransform', get({ attributeName: 'transform', type: 'rotate', values: '0;90' })).type, 'rotate')
     assert.deepEqual(animSpec('animate', get({ attributeName: 'x', from: '1', to: '5' })).spec.values, ['1', '5'])
     assert.equal(animSpec('animate', get({ attributeName: 'x', to: '5' })).fromBase, true)
-    assert.equal(animSpec('animateMotion', get({ attributeName: 'x', values: '1;2' })), null)
+    assert.equal(animSpec('animateMotion', get({ attributeName: 'x', to: '1' })), null)
+    // a move from place to place, as the live floors' gestures go: a translate of its own values
+    const steps = animSpec('animateMotion', get({ values: '0 0;3 -2', calcMode: 'discrete', dur: '1s' }))
+    assert.deepEqual([steps.attr, steps.type, steps.additive, steps.path, steps.spec.values, steps.spec.calcMode], ['transform', 'translate', true, undefined, '0 0;3 -2', 'discrete'])
     assert.equal(animSpec('animate', get({ values: '1;2' })), null)
     // a move along a path: a translate added to the target's own transform, keyed by the share of the way
     const motion = animSpec('animateMotion', get({ path: 'M0 0H10', keyPoints: '0;1;0', keyTimes: '0;.5;1', calcMode: 'linear', dur: '2s' }))

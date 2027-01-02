@@ -272,7 +272,7 @@ export function createCanvasRenderer(scheduleMoments) {
     var repeat = el.getAttribute('repeatCount') === 'indefinite'
     var anim = {
       id: id,
-      kind: tag === 'set' ? 'set' : el.getAttribute('path') ? 'path' : 'hop',
+      kind: tag === 'set' ? 'set' : el.getAttribute('path') || el.getAttribute('values') ? 'path' : 'hop',
       target: target,
       attr: el.getAttribute('attributeName') || '',
       to: el.getAttribute('to') || '',
@@ -288,6 +288,7 @@ export function createCanvasRenderer(scheduleMoments) {
       hx: 0,
       hy: 0,
       pts: null,
+      steps: false,
       keyPoints: null,
       keyTimes: null,
       path2d: null,
@@ -299,7 +300,12 @@ export function createCanvasRenderer(scheduleMoments) {
       anim.hy = pts[1] || 0
     } else if (anim.kind === 'path') {
       var d = el.getAttribute('path') || ''
-      anim.pts = samplePath(d, sampleSvg).pts
+      // places one after the other (the live floors' gestures), or a way along a path
+      anim.steps = !d
+      anim.pts = d ? samplePath(d, sampleSvg).pts : el.getAttribute('values').split(';').map(function (v) {
+        var at = parseNums(v)
+        return [at[0] || 0, at[1] || 0]
+      })
       var kp = el.getAttribute('keyPoints')
       var kt = el.getAttribute('keyTimes')
       if (kp && kt) {
@@ -327,6 +333,7 @@ export function createCanvasRenderer(scheduleMoments) {
     var pts = anim.pts
     if (!pts || !pts.length) return [0, 0]
     var f = u < 0 ? 0 : u > 1 ? 1 : u
+    if (anim.steps) return pts[Math.min(pts.length - 1, Math.floor(f * pts.length + 1e-6))]
     if (anim.keyPoints && anim.keyTimes && anim.keyTimes.length === anim.keyPoints.length) {
       var kt = anim.keyTimes, kp = anim.keyPoints
       var j = 0
@@ -1581,6 +1588,14 @@ export function createCanvasRenderer(scheduleMoments) {
         nextDelay = raw < 0.02 ? 0.25 : Math.max(0.25, raw + 0.008)
       }
       if (scene.continuous.length) nextDelay = Math.min(nextDelay, 1.0)
+      // A gesture in flight is shown place by place: on the beat alone, a thrown envelope would be seen four times a second.
+      for (var gi = 0; gi < activeCues.length; gi++) {
+        var g = activeCues[gi]
+        if (!g.steps || !(g.startTime >= 0) || simT < g.startTime || simT >= g.activeUntil) continue
+        var tick = g.dur / g.pts.length
+        var due = g.startTime + (Math.floor((simT - g.startTime) / tick + 1e-6) + 1) * tick
+        nextDelay = Math.min(nextDelay, Math.max(0.03, due - simT + 0.002))
+      }
       if (!isFinite(nextDelay)) return
       timer = setTimeout(function () {
         if (!active || active.canvas !== canvas || isPaused || document.hidden) return

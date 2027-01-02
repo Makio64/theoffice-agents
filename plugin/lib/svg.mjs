@@ -222,6 +222,8 @@ export function renderSvg(facts, { width = 640, animate = true, view = 'live', i
   // (the bulkhead, the chimney, the vents, the pigeons), never to the lean roof; then the level that keeps the basement
   // furnished wins
   const ladder = [...CAPS.map((caps) => [caps, animate !== false]), [CAPS.at(-1), false]]
+  // when a drawing kept live goes on screen (what is news then); null for one that stands alone, which always plays
+  const shownAt = live ? (clockAt == null ? Date.parse(f.now?.iso) : Number(clockAt)) : null
   const renderCache = { subway: new Map(), basement: new Map(), basementH: new Map(), liveBody: new Map() }
   let out = ''
   for (const [caps, anim, line] of ladder.flatMap((t) => [[...t, true], [...t, false]])) {
@@ -236,7 +238,7 @@ export function renderSvg(facts, { width = 640, animate = true, view = 'live', i
         const ctx = {
           f, exact, W, px, animate: anim, id, now, night: Boolean(f.now?.is_night), color: palette(f), desks, view: v, caps: { ...caps, art, dress }, roof, sky, fine,
           defs: new Map(), brick: false, minHeight: clamp(Math.round(Number(minHeight) || 0), 0, 8000), skyFill: skyFill === true, tall: tall === true, transparent: transparent === true,
-          card: card === true, liveClock: live, clock: clockFor(f, live && anim, clockAt == null ? NaN : Number(clockAt)), floors: FLOORS,
+          card: card === true, liveClock: live, shownAt, clock: clockFor(f, live && anim, clockAt == null ? NaN : Number(clockAt)), floors: FLOORS,
           // who sits in the drawings' generic seats (what they did's rooms…): the cast mixed by agent-time
           pick: castPicker(exact),
           // what the live clocks drawn are short of their longest moment (svg-kit clockSlack)

@@ -84,7 +84,7 @@ test('a version just installed looks for itself: what an older copy kept may nam
   assert.deepEqual(await look(next, now + 1000), { current: '2.0.5', latest: null, available: false }, 'offline, it offers nothing it did not see itself')
   await look(next, now + 1000 + RETRY_MS - 1)
   assert.equal(looks, 3)
-  answer = async () => ({ latest: '2.0.7' })
+  answer = async () => ({ latest: '2.0.8' })
   assert.equal((await look(next, now + 1000 + RETRY_MS)).available, true)
 })
 

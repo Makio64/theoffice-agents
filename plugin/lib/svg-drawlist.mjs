@@ -461,6 +461,7 @@ function sampleMotionByLen(pts, u) {
 
 function interpPath(anim, u) {
   let f = u < 0 ? 0 : u > 1 ? 1 : u
+  if (anim.steps) return anim.pts[Math.min(anim.pts.length - 1, Math.floor(f * anim.pts.length + 1e-6))]
   if (anim.keyPoints && anim.keyTimes && anim.keyTimes.length === anim.keyPoints.length) {
     const kt = anim.keyTimes, kp = anim.keyPoints
     let j = 0
@@ -851,7 +852,7 @@ export function compileDrawList(svgText, options = {}) {
     const item = {
       id: a.id || null,
       kind: el.low === 'set' ? 'set'
-        : el.low === 'animatemotion' ? (a.path ? 'path' : 'hop')
+        : el.low === 'animatemotion' ? (a.path || a.values ? 'path' : 'hop')
           : el.low === 'animatetransform' ? 'animTf'
             : 'anim',
       target,
@@ -875,6 +876,7 @@ export function compileDrawList(svgText, options = {}) {
       hx: 0,
       hy: 0,
       pts: null,
+      steps: false,
       _dbox: null,
     }
     if (item.kind === 'hop') {
@@ -882,7 +884,12 @@ export function compileDrawList(svgText, options = {}) {
       item.hx = nums[0] || 0
       item.hy = nums[1] || 0
     } else if (item.kind === 'path') {
-      item.pts = compilePolyline(a.path || '')
+      // places one after the other (the live floors' gestures), or a way along a path
+      item.steps = !a.path
+      item.pts = a.path ? compilePolyline(a.path) : item.values.map((v) => {
+        const at = parseNums(v)
+        return [at[0] || 0, at[1] || 0]
+      })
       if (cue) {
         let list = cues.get(cue)
         if (!list) { list = []; cues.set(cue, list) }
@@ -1739,6 +1746,13 @@ export function compileDrawList(svgText, options = {}) {
         next = raw < 0.02 ? 0.25 : Math.max(0.25, raw + 0.008)
       }
       if (continuous.length || continuousVal.length) next = Math.min(next, 0.25)
+      // a gesture in flight is shown place by place, as on the page (svg-canvas.mjs)
+      for (const g of activeCues) {
+        if (!g.steps || !(g.startTime >= 0) || tSeconds < g.startTime || tSeconds >= g.activeUntil) continue
+        const tick = g.dur / g.pts.length
+        const due = g.startTime + (Math.floor((tSeconds - g.startTime) / tick + 1e-6) + 1) * tick
+        next = Math.min(next, Math.max(0.03, due - tSeconds + 0.002))
+      }
       return Number.isFinite(next) ? next : null
     },
     stats() {

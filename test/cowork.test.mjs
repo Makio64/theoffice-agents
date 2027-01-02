@@ -25,6 +25,56 @@ test('the animated Live drawing carries four scenes through the dashboard beat p
   assert.doesNotMatch(browser(SAMPLE, { animate: false }), /data-cue|<animate|<set\b/)
 })
 
+// Every browser and every player of these drawings shows what is written: so the art stays on its pixels only if nothing
+// in it is smooth, neither a shape nor a move.
+test('the live floors are pixels through and through: no slanted or curved edge, no move between two pixels', () => {
+  for (const surface of [undefined, 'browser', 'voxel']) for (const hour of [1, 11, 18]) for (const theme of ['classic', 'christmas', 'nye']) {
+    const svg = renderSvg({ ...SAMPLE, now: { ...SAMPLE.now, hour, is_night: hour === 1 } }, { surface, theme, width: 960 })
+    for (const [, name, art] of svg.matchAll(/<g id="to-(co-\w+)">(.*?)<\/g>(?=<g id|<clipPath|<\/defs>)/gs)) {
+      for (const [, d] of art.matchAll(/ d="([^"]+)"/g)) assert.match(d, /^(?:[Mm]-?\d+[ -]\d+|[hvHV]-?\d+|z|(?<=[hv]-?\d+) )+$/, `${name}: ${d}`)
+    }
+    for (const [tag] of svg.matchAll(/<animateMotion[^>]*>/g)) {
+      assert.match(tag, / calcMode="discrete" values="(?:-?\d+ -?\d+;?)+"/, tag)
+    }
+  }
+})
+
+test('the envelope goes from the hand to the head of the helper, who hops under it', () => {
+  const f = emptyFacts()
+  const boss = clone(SAMPLE.live.desks.find(d => d.interns.length))
+  f.live.desks = [boss]
+  const places = tag => / values="([^"]+)"/.exec(tag)[1].split(';').map(p => p.split(' ').map(Number))
+  for (const surface of ['browser', undefined]) {
+    const svg = renderSvg(f, { surface, width: 960 })
+    const note = /<use href="#to-co-note"[^>]*>.*?<\/use>/.exec(svg)[0]
+    const way = places(/<animateMotion[^>]*>/.exec(note)[0])
+    const hop = places(/<animateMotion[^>]*>/.exec(/<use href="#to-[\w-]*I\d"[^>]*><animateMotion.*?<\/use>/.exec(svg)[0])[0])
+    // thrown up first, then down onto the head, where both lists are one
+    const top = Math.min(...way.map(p => p[1]))
+    assert.ok(top < way[0][1] && way.findIndex(p => p[1] === top) < way.length - hop.length)
+    assert.deepEqual(way.slice(-hop.length), hop)
+    assert.deepEqual(way.at(-1), [0, 0])
+  }
+})
+
+test('a pane, which starts over with every drawing, throws the envelope only for a helper who just came in', () => {
+  const f = emptyFacts()
+  const boss = clone(SAMPLE.live.desks.find(d => d.interns.length))
+  f.live.desks = [boss]
+  const now = Date.parse(f.now.iso)
+  const pane = (seconds, clockAt = now) => {
+    for (const i of boss.interns) i.started_at = new Date(now - seconds * 1000).toISOString()
+    return renderSvg(f, { width: 960, card: true, liveClock: true, clockAt })
+  }
+  const thrown = svg => svg.includes('href="#to-co-note"')
+  assert.ok(thrown(pane(3)))
+  assert.ok(!thrown(pane(300)))
+  // compared with a later answer at the clock it was drawn from, the same drawing: nothing to redraw once it has played
+  assert.equal(pane(3), renderSvg({ ...f, now: { ...f.now, iso: new Date(now + 300_000).toISOString() } }, { width: 960, card: true, liveClock: true, clockAt: now }))
+  // one that stands alone, a file or a page, plays what it shows
+  assert.ok(thrown(renderSvg(f, { width: 960 })))
+})
+
 test('a helper, a completed step, a pair on break and a warm screen each need their own evidence', () => {
   const f = emptyFacts()
   assert.deepEqual(cues(browser(f)), [])

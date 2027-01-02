@@ -938,6 +938,7 @@ export const FIGURE_BODY = {
   doze2: { arms: ['droop', 'droop'], sink: 2, dark: true },
   nod: { arms: ['out', 'out'], sink: 1 },
   point: { arms: ['out', 'point'] },
+  toss: { arms: ['raise', 'out'] },
   boss: { arms: ['up', 'up'] },
   scratch: { arms: ['out', 'up'] },
   stand: { arms: ['out', 'out'], legs: true },
